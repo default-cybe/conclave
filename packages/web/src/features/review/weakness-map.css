@@ -1,0 +1,39 @@
+/* The catalogue map. A filled mark is swept by a hunt, a hollow one is not; everything else stays quiet. */
+.wm-canvas { height: clamp(440px, calc(100dvh - 400px), 900px); }
+.wm-map { background: var(--bg-sunk); touch-action: none; }
+.wm-svg { position: absolute; top: 0; left: 0; overflow: visible; }
+.wm-svg :is(circle, path) { vector-effect: non-scaling-stroke; }
+
+.wm-group { fill: color-mix(in srgb, var(--fg) 2.5%, transparent); stroke: var(--rule); }
+.wm-line { fill: none; stroke: var(--rule-2); }
+.wm-line.is-dim { opacity: 0.35; }
+.wm-link { fill: none; stroke: var(--fg-2); stroke-width: 2; }
+.wm-shared { fill: none; stroke: var(--syn-type); stroke-width: 1.5; stroke-dasharray: 5 4; }
+
+.wm-mark { fill: var(--bg-sunk); stroke: var(--fg-4); stroke-width: 1.4; pointer-events: all; cursor: pointer; transition: opacity var(--dur-1); }
+.wm-mark.is-swept { fill: var(--signal); stroke: var(--signal); }
+.wm-mark.is-pillar { fill: var(--bg-raise); stroke: var(--fg-2); stroke-width: 2; }
+.wm-mark:hover { stroke: var(--fg); stroke-width: 2.5; }
+.wm-mark.is-dim { opacity: 0.16; }
+.wm-mark.is-picked { stroke: var(--fg); stroke-width: 3; }
+
+/* words carry a ring of the ground colour, so a line under them never cuts through a letter */
+.wm-svg text { text-anchor: middle; paint-order: stroke; stroke: var(--bg-sunk); stroke-linejoin: round; }
+.wm-name { fill: var(--fg-2); pointer-events: none; }
+.wm-name.is-picked { fill: var(--fg); font-weight: 620; }
+.wm-pillar { fill: var(--fg); font-weight: 620; pointer-events: all; cursor: pointer; outline: none; transition: opacity var(--dur-1); }
+.wm-pillar .wm-count { fill: var(--fg-3); font-weight: 450; }
+.wm-pillar.is-dim { opacity: 0.45; }
+.wm-pillar:is(:hover, :focus-visible) text { text-decoration: underline; text-underline-offset: 0.2em; }
+
+.wm-key { flex: none; width: 10px; height: 10px; border: 1.4px solid var(--fg-4); border-radius: 50%; }
+.wm-key.is-swept { border-color: var(--signal); background: var(--signal); }
+.wm-key.is-link { width: 16px; height: 0; border: 0; border-top: 2px solid var(--fg-2); border-radius: 0; }
+.wm-key.is-shared { width: 16px; height: 0; border: 0; border-top: 2px dashed var(--syn-type); border-radius: 0; }
+
+[data-graph-frame]:fullscreen .wm-canvas { height: calc(100dvh - 24px); }
+[data-graph-frame]:fullscreen:has(.wm-canvas) { padding: 12px; overflow: auto; background: var(--bg); }
+
+@media (max-width: 640px) {
+  .wm-canvas { height: 62vh; }
+}

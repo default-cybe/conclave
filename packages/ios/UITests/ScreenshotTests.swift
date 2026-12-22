@@ -152,9 +152,9 @@ final class ScreenshotTests: XCTestCase {
     /// h3 against h2: a repeat, a state change, one new, one not seen (not fixed).
     @MainActor func testReviewCompareLight() throws { try securityDesk("reviewcompare", "light", "Compare") { $0.staticTexts["Not seen in the later session (1)"] } }
     @MainActor func testReviewCompareDark() throws { try securityDesk("reviewcompare", "dark", "Compare") { $0.staticTexts["Not seen in the later session (1)"] } }
-    /// The evidence map: projects, locations, findings and the shared fix.
-    @MainActor func testReviewGraphLight() throws { try securityDesk("reviewgraph", "light", "Graph") { $0.descendants(matching: .any)["Evidence map"] } }
-    @MainActor func testReviewGraphDark() throws { try securityDesk("reviewgraph", "dark", "Graph") { $0.descendants(matching: .any)["Evidence map"] } }
+    /// h2's evidence map: its project, location, findings and the shared fix.
+    @MainActor func testReviewGraphLight() throws { try reviewGraph("light") }
+    @MainActor func testReviewGraphDark() throws { try reviewGraph("dark") }
     /// A note saved over f1's revision.
     @MainActor func testReviewSaveLight() throws { try reviewNote("reviewsave", "f1") { $0.staticTexts["Saved on the hub."] } }
     /// f2 was saved elsewhere: 409, the saved text beside what was typed, nothing overwritten.
@@ -1429,6 +1429,14 @@ final class ScreenshotTests: XCTestCase {
         try page("reviewdesk", appearance, ["-openChat", "h2"]) { app in
             Self.tap(app.buttons["desk-item-f:f1"])
             return app.buttons["Show in chat"]
+        }
+    }
+
+    @MainActor
+    private func reviewGraph(_ appearance: String) throws {
+        try page("reviewgraph", appearance, ["-openChat", "h2"]) { app in
+            Self.tap(app.buttons["desk-view-Map"])
+            return app.descendants(matching: .any)["Evidence map"]
         }
     }
 

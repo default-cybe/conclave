@@ -6,8 +6,9 @@
  * opened beside them: it is read in this page only, never sent to the model
  * or the hub, and goes when the session changes.
  *
- * Tabs above it open the views across projects (ProjectViews.tsx): every
- * finding, assets, a comparison of two sessions and the graph. A finding's
+ * Tabs above it open this hunt's map (HuntMap.tsx) and the views across
+ * projects (ProjectViews.tsx): every finding, assets and a comparison of two
+ * sessions. A finding's
  * notes are saved on the hub when the hub keeps them (hubRows.ts); an
  * imported file's notes and an incognito session's stay in this window.
  */
@@ -30,6 +31,7 @@ import { hrefOf } from '@/lib/recents';
 import { LocalTools } from './LocalTools';
 import { FindingParts } from './Evidence';
 import { HubNotes } from './HubNotes';
+import { HuntMap } from './HuntMap';
 import { ProjectViews, VIEW_WORDS, type ProjectView } from './ProjectViews';
 import { loadSession, setFocus, takeFocus, useReviewRows, type FocusWhere, type ReviewRow } from './hubRows';
 import type { ReviewReport } from './imports';
@@ -38,7 +40,7 @@ import { breakdown, draftMarkdown, filterItems, findingItems, importItems, nextI
 const FILL: Record<StateTone, string> = { ok: 'var(--ok)', warn: 'var(--warn)', fault: 'var(--fault)', dim: 'var(--fg-4)', neutral: 'var(--fg-2)', signal: 'var(--signal)' };
 const ACCEPT = '.sarif,.json,.jsonl,.ktap,.tap,.txt,application/json,text/plain';
 
-export type DeskView = 'session' | ProjectView;
+export type DeskView = 'session' | 'map' | ProjectView;
 /** The view each session's desk was left on, in memory only. */
 const DESK_VIEWS = new Map<string, DeskView>();
 
@@ -155,7 +157,7 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
       <div className="@container mx-auto w-full max-w-[1180px] px-8 pt-6 pb-10 phone:px-4 phone:pt-4">
         <input ref={fileInput} type="file" accept={ACCEPT} hidden aria-hidden tabIndex={-1} onChange={(e) => void onFile(e.target.files?.[0]).finally(() => (e.target.value = ''))} />
-        <header className={view === 'graph' ? 'hidden' : 'flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:gap-6'}>
+        <header className={view === 'map' ? 'hidden' : 'flex flex-col gap-3 @3xl:flex-row @3xl:items-end @3xl:gap-6'}>
           <div className="min-w-0 flex-1">
             <p className="text-[12px] text-fg-3 phone:text-[13px]">Review desk</p>
             <h2 className="t-title truncate text-fg" title={session.cwd}>
@@ -185,16 +187,19 @@ export default function ReviewDesk({ session, onShowChat }: { session: Session; 
           label="Security desk views"
           value={view}
           onChange={setView}
-          className={cn('flex-wrap gap-y-6 pb-1 phone:gap-x-3', view !== 'graph' && 'mt-4')}
+          className={cn('flex-wrap gap-y-6 pb-1 phone:gap-x-3', view !== 'map' && 'mt-4')}
           options={[
             { value: 'session' as const, label: <><span className="phone:hidden">This session</span><span className="hidden phone:inline">Session</span></> },
+            { value: 'map' as const, label: 'Map' },
             { value: 'inbox' as const, label: <><span className="phone:hidden">All findings</span><span className="hidden phone:inline">Inbox</span></> },
-            ...(['assets', 'compare', 'graph'] as const).map((v) => ({ value: v, label: VIEW_WORDS[v] })),
+            ...(['assets', 'compare'] as const).map((v) => ({ value: v, label: VIEW_WORDS[v] })),
           ]}
         />
 
-        {view !== 'session' ? (
-          <ProjectViews view={view} currentProject={session.incognito ? undefined : session} onOpen={openRow} />
+        {view === 'map' ? (
+          <HuntMap session={session} onOpen={openRow} />
+        ) : view !== 'session' ? (
+          <ProjectViews view={view} onOpen={openRow} />
         ) : (
           <>
         {error && (

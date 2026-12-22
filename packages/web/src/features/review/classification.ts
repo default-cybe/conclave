@@ -20,6 +20,9 @@ export interface Weakness {
   terms: string[];
   /** Hunt classes that list it, or list a weakness above it. */
   hunts: string[];
+  /** Where the map draws it. */
+  x: number;
+  y: number;
 }
 
 export interface Weaknesses {
@@ -37,16 +40,19 @@ export interface CweFile {
   date: string;
   hunt: Record<string, number[]>;
   rows: Row[];
+  /** The map place of each row, worked out by scripts/cwe.ts. */
+  at: Array<[x: number, y: number]>;
 }
 
 export function indexWeaknesses(file: CweFile): Weaknesses {
   const byId = new Map<number, Weakness>();
   const byCve = new Map<string, number[]>();
-  for (const [id, name, level, usage, parents, cves, bf, terms] of file.rows) {
+  file.rows.forEach(([id, name, level, usage, parents, cves, bf, terms], i) => {
     const full = cves.map((c) => `CVE-${c}`);
-    byId.set(id, { id, name, level, usage, parents, children: [], cves: full, bf, terms, hunts: [] });
+    const [x, y] = file.at[i];
+    byId.set(id, { id, name, level, usage, parents, children: [], cves: full, bf, terms, hunts: [], x, y });
     for (const c of full) byCve.set(c, [...(byCve.get(c) ?? []), id]);
-  }
+  });
   for (const w of byId.values()) for (const p of w.parents) byId.get(p)?.children.push(w.id);
   for (const [hunt, ids] of Object.entries(file.hunt)) {
     const seen = new Set<number>();

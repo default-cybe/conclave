@@ -1,5 +1,5 @@
 /**
- * The attack map of a project, on React Flow like the workflow canvas: its
+ * The attack map of one hunt (HuntMap.tsx), on React Flow like the workflow canvas: its
  * endpoints and files, the findings on them, the weaknesses and fixes they
  * share, and the chains worth testing (graphModel.ts). It draws what the hunts
  * recorded and calls nothing. Map is a network with the project in the middle
@@ -17,12 +17,12 @@
 import '@xyflow/react/dist/base.css';
 import './evidence-graph.css';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Maximize2, Minus, Plus, Scan } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { BaseEdge, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react';
 import type { ReviewRow, ReviewSurface } from '@conclave/core/client/review';
 import { cn } from '@/lib/text';
 import { useIsMobile } from '@/lib/hooks';
-import { Button, IconButton } from '@/components/ui/Button';
+import { Button } from '@/components/ui/Button';
 import { Checkbox, Input, Segmented } from '@/components/ui/Field';
 import { ListRow, MetaLine, StateWord } from '@/components/ui/List';
 import { Notice, SectionHeading, TextAction } from '@/components/ui/Section';
@@ -30,6 +30,7 @@ import { FilterLinks } from '@/components/ui/Tags';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useWeaknesses } from './classification';
 import { DRAW_LIMIT, STATES, STATE_TONE, buildGraph, chainsOf, clean, datasetKey, filterRows, groupRows, heat, locationInfo, related, sharedFixes, stateOf, stateWords, weaknessOf, type Chain, type EvGraph, type EvKind, type EvNode, type StateFilter } from './graphModel';
+import { MapControls } from './MapControls';
 import { layoutNetwork, markOf, placeLabel } from './networkLayout';
 
 export interface EvidenceGraphProps {
@@ -263,7 +264,7 @@ function Board({ rows, surface, onSelect, onClear }: EvidenceGraphProps) {
   if (!rows.length && !surface?.length)
     return (
       <EmptyState wave={false} className="mt-2">
-        Nothing to map for this project yet. A hunt adds its endpoints when recon ends, and its findings as it records them.
+        Nothing to map for this hunt yet. It adds its endpoints when recon ends, and its findings as it records them.
       </EmptyState>
     );
 
@@ -394,7 +395,6 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
   );
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
-  const zoomPercent = useStore((s) => Math.round(s.transform[2] * 100));
 
   const home = () => {
     const { w, h } = graph.bounds;
@@ -424,12 +424,6 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
     }, 60);
     return () => clearTimeout(t);
   }, [shape, width, height]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const fullScreen = () => {
-    // the frame ProjectViews draws holds the open finding too
-    const frame = box.current?.closest('[data-graph-frame]') ?? box.current;
-    void (document.fullscreenElement ? document.exitFullscreen() : frame?.requestFullscreen());
-  };
 
   return (
     <div ref={box} role="region" aria-label="Attack map" aria-describedby="cv-evidence-map-help" className="ev-canvas relative overflow-hidden rounded-[var(--r-2)] border border-rule">
@@ -478,13 +472,7 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
           nodeColor={(n) => (n.selected ? 'var(--signal)' : { project: 'var(--fg-2)', asset: 'var(--fg-4)', finding: { hot: 'var(--fault)', warm: 'var(--warn)', '': 'var(--fg-4)' }[heat(n.data.node.rows) ?? ''], weakness: 'var(--syn-kw)', fix: 'var(--ok)' }[n.data.node.kind])}
         />}
       </ReactFlow>
-      <div role="toolbar" aria-label="Map controls" className="absolute right-2 bottom-2 flex items-center gap-0.5 rounded-[var(--r-2)] border border-rule-2 bg-raise p-0.5">
-        <IconButton label="Zoom out" size="sm" tooltip={false} onClick={() => void flow.zoomOut({ duration: 150 })}><Minus aria-hidden /></IconButton>
-        <button type="button" className="num w-11 text-center text-[12px] text-fg-2 hov:text-fg" aria-label={`Reset view, now ${zoomPercent}%`} title="Reset view" onClick={home}>{zoomPercent}%</button>
-        <IconButton label="Zoom in" size="sm" tooltip={false} onClick={() => void flow.zoomIn({ duration: 150 })}><Plus aria-hidden /></IconButton>
-        <IconButton label="Fit all" title="Fit all" size="sm" tooltip={false} onClick={() => void flow.fitView({ padding: 0.06, maxZoom: 1.1, duration: 180 })}><Scan aria-hidden /></IconButton>
-        {document.fullscreenEnabled && <IconButton label="Full screen" title="Full screen" size="sm" tooltip={false} onClick={fullScreen}><Maximize2 aria-hidden /></IconButton>}
-      </div>
+      <MapControls box={box} home={home} onFit={() => void flow.fitView({ padding: 0.06, maxZoom: 1.1, duration: 180 })} />
     </div>
   );
 }

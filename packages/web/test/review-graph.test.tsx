@@ -192,7 +192,7 @@ describe('attack map rendered', () => {
   test('empty: a sentence, no canvas', async () => {
     const { EvidenceGraph } = await import('../src/features/review/EvidenceGraph');
     const html = renderToStaticMarkup(<EvidenceGraph rows={[]} onSelect={() => {}} />);
-    expect(html).toContain('Nothing to map for this project yet');
+    expect(html).toContain('Nothing to map for this hunt yet');
     expect(html).not.toContain('react-flow');
   });
 });

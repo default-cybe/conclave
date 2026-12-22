@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// One Security session's review desk (web features/review/ReviewDesk.tsx): its finding notices as
 /// read-only rows with their evidence, an imported SARIF, garak or KTAP file beside them, notes and
 /// remediation, and the Markdown draft. An imported file is read on this device only, never sent to
-/// the hub or the model, and goes when the session changes. Tabs above open the views across projects.
+/// the hub or the model, and goes when the session changes. Tabs above open this session's evidence
+/// map and the views across projects.
 struct ReviewDeskView: View {
     let hub: HubModel
     let chat: ChatModel
@@ -16,7 +17,7 @@ struct ReviewDeskView: View {
     /// Open another session (a row from the views across projects).
     let openSession: (String) -> Void
 
-    enum DeskView: Hashable { case session, board(ReviewBoardView.Tab) }
+    enum DeskView: Hashable { case session, map, board(ReviewBoardView.Tab) }
     @State private var view = DeskView.session
     @State private var source = ReviewDesk.Source.session
     @State private var imported: ReviewDesk.Imported?
@@ -40,10 +41,11 @@ struct ReviewDeskView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                Segmented(options: [(DeskView.session, "This session")] + ReviewBoardView.Tab.allCases.map { (DeskView.board($0), $0.label) },
+                Segmented(options: [(DeskView.session, "This session"), (DeskView.map, "Map")] + ReviewBoardView.Tab.allCases.map { (DeskView.board($0), $0.label) },
                           selection: $view, id: "desk-view")
                 switch view {
                 case .session: sessionDesk(m)
+                case .map: huntMap
                 case .board(let tab): ReviewBoardView(hub: hub, tab: tab, open: open)
                 }
             }
@@ -58,7 +60,7 @@ struct ReviewDeskView: View {
         .background(Tone.bg)
         .sheet(isPresented: $tools) { LocalToolsSheet() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json, .plainText, .data]) { readFile($0) }
-        .task(id: "\(chat.loaded)|\(findings.count)") { await loadHubRows() }
+        .task(id: "\(chat.loaded)|\(findings.count)|\(view == .map)") { await loadHubRows() }
         .task(id: chat.loaded) {
             await chat.loadIfNeeded()
             takeFocus()
@@ -190,6 +192,33 @@ struct ReviewDeskView: View {
         }
     }
 
+    // MARK: - Map
+
+    /// The findings this session recorded, never another session's (web HuntMap.tsx).
+    @ViewBuilder private var huntMap: some View {
+        let load = store.sessions[session.id]
+        let rows = store.rows(load?.ids ?? [])
+        if session.isIncognito {
+            EmptyLine(text: "An incognito session is not kept on the hub, so it has no map.")
+        } else {
+            switch load?.status ?? .idle {
+            case .unavailable:
+                EmptyLine(text: "This hub cannot read one session at a time yet, so no map is shown.")
+            case .error(let e):
+                ErrorBox(message: "The findings could not be read: \(e).") { Task { await store.loadSession(session.id, force: true) } }
+            case .idle, .loading, .ready:
+                // a later read keeps the map on screen
+                if !rows.isEmpty {
+                    ReviewGraphView(rows: rows) { open($0, .review) }
+                } else if load?.status == .ready {
+                    EmptyLine(text: "No findings in this session yet. When the hunt posts one, it shows here with its evidence.")
+                } else {
+                    LoadingLine()
+                }
+            }
+        }
+    }
+
     // MARK: - One row
 
     @ViewBuilder private func detail(_ i: ReviewDesk.Item) -> some View {
@@ -247,7 +276,8 @@ struct ReviewDeskView: View {
 
     private func loadHubRows() async {
         // an incognito session never syncs: its notes stay on this device
-        guard chat.loaded, !session.isIncognito, !findings.isEmpty else { return }
+        // the map needs the hub's rows even when the transcript shows no finding
+        guard chat.loaded, !session.isIncognito, !findings.isEmpty || view == .map else { return }
         let missing = findings.contains { $0.messageId.map { store.byId[$0] == nil } ?? false }
         await store.loadSession(session.id, force: store.sessions[session.id]?.status == .ready && missing)
     }

@@ -424,57 +424,50 @@ describe('the views as used', () => {
     expect(locationInfo('unmapped component').kind).toBe('Location');
   });
 
-  test('the graph opens on mapped endpoints before a hunt has any finding, and only for its own project', async () => {
-    const surface = [{ sessionId: 'h', device: 'arch', cwd: '/live/billing', createdAt: 1, entries: [{ entry: 'GET /receipts', where: '' }] }];
-    Object.assign(api(), { reviewFindings: async () => ({ items: [], surface }) });
-    const { ProjectViews } = await import('../src/features/review/ProjectViews');
-    const v = await mount(<ProjectViews view="graph" onOpen={() => {}} />);
+  const hunt = (o: Partial<Session> = {}) => ({ id: 'mine', title: 'Hunt', agent: 'security', device: 'arch', cwd: '/live/billing', status: 'idle', model: 'm', stats: {}, ...o }) as unknown as Session;
+  const surfaceOf = (sessionId: string, entry: string) => ({ sessionId, device: 'arch', cwd: '/live/billing', createdAt: 1, entries: [{ entry, where: '' }] });
+
+  test("a hunt's map has its own endpoints and findings, never another hunt's in the same folder", async () => {
+    const items = [row({ sessionId: 'mine', cwd: '/live/billing', title: 'Receipt policy' }), row({ sessionId: 'other', cwd: '/live/billing', title: 'Unrelated note' })];
+    // a hub that ignores sessionId must not mix them either
+    Object.assign(api(), { reviewFindings: async () => ({ items, surface: [surfaceOf('mine', 'GET /receipts'), surfaceOf('other', 'GET /secret')] }) });
+    const { HuntMap } = await import('../src/features/review/HuntMap');
+    const v = await mount(<HuntMap session={hunt()} onOpen={() => {}} />);
     try {
+      expect(v.text()).toContain('Receipt policy');
       expect(v.text()).toContain('/receipts');
+      expect(v.text()).not.toContain('Unrelated note');
+      expect(v.text()).not.toContain('/secret');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('a hunt with endpoints and no finding is mapped, and a finding it posts later is read', async () => {
+    const items: ReviewRow[] = [];
+    Object.assign(api(), { reviewFindings: async () => ({ items, surface: [surfaceOf('mine', 'GET /receipts')] }) });
+    useHub.setState({ messages: { mine: [] } } as never);
+    const { HuntMap } = await import('../src/features/review/HuntMap');
+    const { act } = await import('react');
+    const v = await mount(<HuntMap session={hunt()} onOpen={() => {}} />);
+    try {
       expect(v.text()).toContain('1 with no finding');
-    } finally {
-      await v.unmount();
-    }
-    const other = await mount(<ProjectViews view="graph" currentProject={{ device: 'arch', cwd: '/empty' }} onOpen={() => {}} />);
-    try {
-      expect(other.text()).not.toContain('/receipts');
-      // the mapped project can still be chosen
-      expect(other.text()).toContain('/live/billing on arch-desktop (no findings yet)');
-    } finally {
-      await other.unmount();
-    }
-  });
-
-  test('the graph opens in the session project, not the newest look-alike folder', async () => {
-    const active = row({ cwd: '/archive/billing', sessionId: 'earlier', title: 'Receipt policy' });
-    const other = row({ cwd: '/live/billing', sessionId: 'recent', title: 'Unrelated note' });
-    fakeHub([other, active]);
-    const { ProjectViews } = await import('../src/features/review/ProjectViews');
-    const v = await mount(<ProjectViews view="graph" currentProject={active} onOpen={() => {}} />);
-    try {
-      const options = v.q<HTMLOptionElement>('select[aria-label="Project"] option');
-      expect(options).toHaveLength(2);
-      expect(new Set(options.map((o) => o.textContent)).size).toBe(2);
-      expect(v.text()).toContain('Hunt one (1)');
-      expect(v.q('select[aria-label="Session"] option').map((o) => o.getAttribute('value'))).toEqual(['all', 'earlier']);
-      await v.type(v.q('select[aria-label="Project"]')[0], 'arch\u0000/live/billing');
-      expect(v.q('select[aria-label="Session"] option').map((o) => o.getAttribute('value'))).toEqual(['all', 'recent']);
+      items.push(row({ sessionId: 'mine', title: 'Receipt policy' }));
+      await act(async () => void useHub.setState({ messages: { mine: [{ id: 'm', kind: 'notice', meta: { type: 'finding' } }] } } as never));
+      await act(async () => Bun.sleep(500));
+      expect(v.text()).toContain('Receipt policy');
     } finally {
       await v.unmount();
     }
   });
 
-  test('an empty active project never silently maps a different project', async () => {
-    fakeHub([row({ title: 'Different project' })]);
-    const { ProjectViews } = await import('../src/features/review/ProjectViews');
-    const v = await mount(<ProjectViews view="graph" currentProject={{ device: 'arch', cwd: '/empty' }} onOpen={() => {}} />);
-    try {
-      expect(v.text()).toContain('No loaded findings for this project');
-      expect(v.q('select[aria-label="Session"] option')).toHaveLength(1);
-      expect(v.text()).not.toContain('Different project');
-    } finally {
-      await v.unmount();
-    }
+  test('an incognito hunt has no map and asks the hub nothing', async () => {
+    const { calls } = fakeHub([row({ sessionId: 'mine' })]);
+    const { HuntMap } = await import('../src/features/review/HuntMap');
+    const v = await mount(<HuntMap session={hunt({ incognito: true })} onOpen={() => {}} />);
+    expect(v.text()).toContain('An incognito session is not kept on the hub, so it has no map.');
+    expect(calls).toEqual([]);
+    await v.unmount();
   });
 
   test('an older hub: the views say so and point at the session desk', async () => {
@@ -492,7 +485,7 @@ describe('the views as used', () => {
   test('no findings yet: an empty state, no error', async () => {
     fakeHub([]);
     const { ProjectViews } = await import('../src/features/review/ProjectViews');
-    const v = await mount(<ProjectViews view="graph" onOpen={() => {}} />);
+    const v = await mount(<ProjectViews view="inbox" onOpen={() => {}} />);
     expect(v.text()).toContain('No findings from Security sessions yet.');
     await v.unmount();
   });
@@ -511,13 +504,13 @@ describe('where the desk is', () => {
     expect(app).toContain('<Route path="/security" component={SecurityPage} />');
   });
 
-  test('the page has the four views and the weaknesses as tabs, and says when Security is off', async () => {
+  test('the page has the views across projects and the weaknesses as tabs, no map of findings, and says when Security is off', async () => {
     fakeHub([]);
     useHub.setState({ me: { preferences: { modes: { security: false } } } } as never);
     const { default: SecurityPage } = await import('../src/features/review/SecurityPage');
     const { act } = await import('react');
     const v = await mount(<SecurityPage />);
-    expect(v.q('[role=tablist] [role=tab]').map((t) => t.textContent)).toEqual(['All findings', 'Assets', 'Compare', 'Graph', 'Weaknesses']);
+    expect(v.q('[role=tablist] [role=tab]').map((t) => t.textContent)).toEqual(['All findings', 'Assets', 'Compare', 'Weaknesses']);
     expect(v.text()).toContain('Security is off in Settings.');
     await act(async () => void useHub.setState({ me: { preferences: { modes: { security: true } } } } as never));
     expect(v.text()).not.toContain('Security is off in Settings.');
@@ -531,6 +524,21 @@ describe('where the desk is', () => {
     expect(calls).toEqual([]);
     expect(v.text()).toContain('Hunt classes sweep 356 of 957 weaknesses. 601 are not swept.');
     expect(v.text()).toContain('It does not mean your code was tested or is safe.');
+
+    // it opens on the map: a mark for each weakness, a button for each pillar
+    expect(v.q('.wm-mark')).toHaveLength(957);
+    expect(v.q('.wm-mark.is-swept').length).toBeGreaterThan(300);
+    expect(v.q('.wm-pillar')).toHaveLength(10);
+    await v.click(v.q('[data-id="89"]')[0]);
+    expect(v.q('article[aria-label="CWE-89"]')).toHaveLength(1);
+    expect(v.q('[data-id="89"]')[0].getAttribute('class')).toContain('is-picked');
+    // its parent stays lit, an unrelated one dims
+    expect(v.q('[data-id="943"]')[0].getAttribute('class')).not.toContain('is-dim');
+    expect(v.q('[data-id="787"]')[0].getAttribute('class')).toContain('is-dim');
+    await v.click(v.button('Close'));
+    expect(v.q('.is-dim')).toHaveLength(0);
+
+    await v.click(v.button('List'));
     expect(v.q('[aria-label="Weakness tree"] > li')).toHaveLength(10);
     await v.click(v.q('[aria-label="Open CWE-664"]')[0]);
     expect(v.q('[aria-label="Under CWE-664"] > li')).toHaveLength(29);
@@ -561,7 +569,7 @@ describe('where the desk is', () => {
     const s = { id: 'sd', title: 'Hunt', agent: 'security', device: 'arch', cwd: '/h', status: 'idle', model: 'm', stats: {} } as unknown as Session;
     useHub.setState({ messages: { sd: [] }, messagesLoaded: { sd: true } } as never);
     const h = renderToStaticMarkup(<ReviewDesk session={s} onShowChat={() => {}} />);
-    for (const w of ['This session', 'All findings', 'Assets', 'Compare', 'Graph']) expect(h).toContain(w);
+    for (const w of ['This session', 'Map', 'All findings', 'Assets', 'Compare']) expect(h).toContain(w);
     const src = readFileSync(join(import.meta.dir, '../src/features/review/ReviewDesk.tsx'), 'utf8');
     expect(src).toContain('Local only: kept in this window for the imported file, never sent to the hub or the model.');
     expect(src).toContain('Incognito: kept in this window only, never synced to the hub.');

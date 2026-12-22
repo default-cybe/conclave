@@ -8,6 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findWeaknesses, indexWeaknesses, type CweFile } from '../src/features/review/classification';
+import { groupsOf, linkedTo, markRadius, placeNames, shortName } from '../src/features/review/WeaknessMap';
 
 const review = join(import.meta.dir, '../src/features/review');
 const file = JSON.parse(readFileSync(join(review, 'cwe.json'), 'utf8')) as CweFile;
@@ -63,7 +64,7 @@ describe('the bundled data', () => {
   });
 
   test('a cycle in the data does not hang the index', () => {
-    const loop = indexWeaknesses({ version: 'x', date: '', hunt: { h: [1] }, rows: [[1, 'One', 'Base', 'Allowed', [2], [], '', []], [2, 'Two', 'Base', 'Allowed', [1], [], '', []]] });
+    const loop = indexWeaknesses({ version: 'x', date: '', hunt: { h: [1] }, rows: [[1, 'One', 'Base', 'Allowed', [2], [], '', []], [2, 'Two', 'Base', 'Allowed', [1], [], '', []]], at: [[0, 0], [1, 1]] });
     expect([...loop.byId.values()].map((w) => w.hunts)).toEqual([['h'], ['h']]);
   });
 
@@ -76,6 +77,38 @@ describe('the bundled data', () => {
     expect(table).toHaveLength(21);
     expect(Object.keys(file.hunt).sort()).toEqual(table.map((c) => c[1]).sort());
     for (const c of table) expect(file.hunt[c[1]]).toEqual((c[4].match(/\d+/g) ?? []).map(Number));
+  });
+});
+
+describe('the map', () => {
+  test('every weakness has a place, no mark covers another and no group another', () => {
+    expect(file.at).toHaveLength(957);
+    const list = [...all.byId.values()];
+    let over = 0;
+    for (let i = 0; i < list.length; i++) for (let j = 0; j < i; j++) if (Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y) < markRadius(list[i]) + markRadius(list[j]) - 1.5) over++;
+    expect(over).toBe(0);
+    const groups = groupsOf(all);
+    expect(groups.reduce((n, g) => n + g.list.length, 0)).toBe(957);
+    for (const a of groups) for (const b of groups) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+  });
+
+  test('a pick lights everything above it, what is right under it, and what shares a CVE with it', () => {
+    const link = linkedTo(all, get(89));
+    for (const id of [89, 943, 74, 707, 564]) expect(link.ids.has(id)).toBe(true);
+    expect(link.ids.has(787)).toBe(false);
+    for (const id of link.shared) expect(get(id).cves.some((c) => get(89).cves.includes(c))).toBe(true);
+    expect(link.shared.length).toBeGreaterThan(0);
+  });
+
+  test('names never cover each other, and the picked one, first in the list, always shows', () => {
+    const list = [get(787), ...all.byId.values()].filter((w, i, l) => l.indexOf(w) === i);
+    for (const zoom of [0.3, 1]) {
+      const placed = placeNames(list, zoom);
+      expect(placed[0].id).toBe(787);
+      expect(placed.length).toBeLessThan(list.length);
+    }
+    expect(shortName(get(89))).toBe('SQL Injection');
+    for (const w of list) expect(shortName(w).length).toBeLessThanOrEqual(36);
   });
 });
 

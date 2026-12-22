@@ -1,15 +1,17 @@
 /**
- * The Weaknesses view of the Security desk: MITRE's CWE tree with the hunt
- * classes that sweep each weakness, its NIST BF class and the CVEs MITRE cites.
+ * The Weaknesses view of the Security desk: MITRE's CWE catalogue as a map
+ * (WeaknessMap.tsx) or a tree, with the hunt classes that sweep each weakness,
+ * its NIST BF class and the CVEs MITRE cites.
  * Everything comes from the bundled cwe.json (classification.ts); it needs no hub rows.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/text';
 import { plural } from '@/lib/format';
-import { useLoad } from '@/lib/hooks';
-import { FilterLinks, IconButton, Input, ListRow, LoadingRows, SectionHeading } from '@/components/ui';
+import { useIsMobile, useLoad } from '@/lib/hooks';
+import { FilterLinks, IconButton, Input, ListRow, LoadingRows, SectionHeading, Segmented } from '@/components/ui';
 import { findWeaknesses, loadWeaknesses, type Weakness, type Weaknesses } from './classification';
+import { WeaknessMap } from './WeaknessMap';
 
 const T13 = 'text-[13px] leading-[1.5] phone:text-[14px]';
 const FIRST_CVES = 8;
@@ -68,6 +70,8 @@ export default function ClassificationReference() {
 }
 
 function Catalogue({ all }: { all: Weaknesses }) {
+  const phone = useIsMobile();
+  const [view, setView] = useState<'map' | 'list'>(phone ? 'list' : 'map');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -83,7 +87,7 @@ function Catalogue({ all }: { all: Weaknesses }) {
 
   const q = query.trim();
   const found = useMemo(() => (q ? findWeaknesses(all, q) : every), [all, every, q]);
-  const shown = found.filter((w) => passes(w, filter));
+  const shown = useMemo(() => found.filter((w) => passes(w, filter)), [found, filter]);
   const foundSwept = found.filter((w) => w.hunts.length).length;
   const chosen = picked === undefined ? undefined : all.byId.get(picked);
 
@@ -101,6 +105,12 @@ function Catalogue({ all }: { all: Weaknesses }) {
   const search = (text: string) => {
     setQuery(text);
     setFilter('all');
+    setReading(false);
+    // the map lights what was found, so the pick lets go of it
+    if (view === 'map') setPicked(undefined);
+  };
+  const clear = () => {
+    setPicked(undefined);
     setReading(false);
   };
   const toggle = (path: string, on: boolean) =>
@@ -155,9 +165,29 @@ function Catalogue({ all }: { all: Weaknesses }) {
     </ul>
   );
 
+  const matches = (
+    <>
+      <SearchNote all={all} q={q} found={found.length} />
+      {found.length > 0 && !shown.length && (
+        <p className={cn('m-0 text-fg-3', T13)}>
+          None of them pass this filter.{' '}
+          <button type="button" className="link" onClick={() => setFilter('all')}>
+            Show all
+          </button>
+        </p>
+      )}
+      <ul className="rows" aria-label="Matching weaknesses">
+        {shown.map((w) => (
+          <li key={w.id}>{row(w)}</li>
+        ))}
+      </ul>
+    </>
+  );
+  const detail = chosen && <Detail all={all} w={chosen} titleRef={titleRef} onPick={pick} onSearch={search} />;
+
   return (
     <div className="mt-4">
-      <div className={cn(reading && '@max-3xl:hidden')}>
+      <div className={cn(reading && view === 'list' && '@max-3xl:hidden')}>
         <p className={cn('m-0 max-w-[80ch] text-fg-3', T13)}>
           Hunt classes sweep {swept} of {every.length} weaknesses. {every.length - swept} are not swept. Swept means a hunt class looks for it when its trigger shows in the target. It does not mean your code was tested or is safe.
         </p>
@@ -178,60 +208,84 @@ function Catalogue({ all }: { all: Weaknesses }) {
               setReading(false);
             }}
           />
-          <FilterLinks<Filter>
-            label="Filter by hunt"
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { value: 'all', label: 'All', count: found.length },
-              { value: 'swept', label: 'Swept by a hunt', count: foundSwept },
-              { value: 'not', label: 'Not swept', count: found.length - foundSwept },
-            ]}
-          />
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <FilterLinks<Filter>
+              label="Filter by hunt"
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'all', label: 'All', count: found.length },
+                { value: 'swept', label: 'Swept by a hunt', count: foundSwept },
+                { value: 'not', label: 'Not swept', count: found.length - foundSwept },
+              ]}
+            />
+            <Segmented size="sm" label="View" value={view} onChange={setView} options={[{ value: 'map', label: 'Map' }, { value: 'list', label: 'List' }]} />
+          </div>
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-8 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div ref={listRef} className={cn(reading && '@max-3xl:hidden')}>
-          {q ? (
-            <>
-              <SearchNote all={all} q={q} found={found.length} />
-              {found.length > 0 && !shown.length && (
-                <p className={cn('m-0 text-fg-3', T13)}>
-                  None of them pass this filter.{' '}
-                  <button type="button" className="link" onClick={() => setFilter('all')}>
-                    Show all
+      {view === 'map' ? (
+        <>
+          <div data-graph-frame className={cn('mt-3 grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4', (detail || q) && '@3xl:grid-cols-[minmax(0,1fr)_minmax(280px,34%)]')} onKeyDown={(e) => e.key === 'Escape' && clear()}>
+            <div className="min-w-0">
+              <WeaknessMap all={all} found={q || filter !== 'all' ? shown : undefined} picked={chosen} onPick={pick} onClear={clear} />
+              <MapKey />
+            </div>
+            {(detail || q) && (
+              <aside key={picked} aria-label={detail ? 'Picked weakness' : 'Search results'} className="min-w-0 @3xl:max-h-[calc(100dvh-14rem)] @3xl:overflow-y-auto">
+                {detail && (
+                  <button type="button" className={cn('link mb-3', T13)} onClick={clear}>
+                    {q ? 'Back to the results' : 'Close'}
                   </button>
-                </p>
-              )}
-              <ul className="rows" aria-label="Matching weaknesses">
-                {shown.map((w) => (
-                  <li key={w.id}>{row(w)}</li>
-                ))}
-              </ul>
-            </>
-          ) : (
-            branch(all.roots, [])
-          )}
+                )}
+                {detail || matches}
+              </aside>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-8 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div ref={listRef} className={cn(reading && '@max-3xl:hidden')}>
+            {q ? matches : branch(all.roots, [])}
+          </div>
+          <div className={cn('@3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100dvh-6rem)] @3xl:self-start @3xl:overflow-y-auto', !reading && '@max-3xl:hidden')} key={picked}>
+            {detail ? (
+              <>
+                <button type="button" className={cn('link mb-3 @3xl:hidden', T13)} onClick={() => setReading(false)}>
+                  Back to the list
+                </button>
+                {detail}
+              </>
+            ) : (
+              <p className={cn('m-0 pt-2 text-fg-3', T13)}>Pick a weakness to see where it sits, which hunts sweep it and the CVEs MITRE cites for it.</p>
+            )}
+          </div>
         </div>
-        <div className={cn('@3xl:sticky @3xl:top-4 @3xl:max-h-[calc(100dvh-6rem)] @3xl:self-start @3xl:overflow-y-auto', !reading && '@max-3xl:hidden')} key={picked}>
-          {chosen ? (
-            <>
-              <button type="button" className={cn('link mb-3 @3xl:hidden', T13)} onClick={() => setReading(false)}>
-                Back to the list
-              </button>
-              <Detail all={all} w={chosen} titleRef={titleRef} onPick={pick} onSearch={search} />
-            </>
-          ) : (
-            <p className={cn('m-0 pt-2 text-fg-3', T13)}>Pick a weakness to see where it sits, which hunts sweep it and the CVEs MITRE cites for it.</p>
-          )}
-        </div>
-      </div>
+      )}
 
       <p className="m-0 mt-8 border-t border-rule pt-3 text-[12px] leading-[1.5] text-fg-3 phone:text-[13px]">
         CWE {all.version}, The MITRE Corporation. Example CVEs are MITRE's, not a full list. BF classes from NIST, which publishes them for input and memory bugs only.
       </p>
     </div>
+  );
+}
+
+/** What the marks of the map mean. */
+function MapKey() {
+  const key = (mark: string, words: string) => (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={cn('wm-key', mark)} aria-hidden />
+      {words}
+    </span>
+  );
+  return (
+    <p aria-label="What the marks mean" className="m-0 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-3 phone:text-[13px]">
+      {key('is-swept', 'Swept by a hunt')}
+      {key('', 'Not swept')}
+      <span>Bigger: more example CVEs</span>
+      {key('is-link', 'Above or under the picked one')}
+      {key('is-shared', 'Shares an example CVE with it')}
+    </p>
   );
 }
 

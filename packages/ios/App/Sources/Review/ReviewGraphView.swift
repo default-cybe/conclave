@@ -1,10 +1,11 @@
 import ConclaveKit
 import SwiftUI
 
-/// The evidence map (web features/review/EvidenceGraph.tsx): projects, recorded locations, findings and
-/// shared remediation in four columns, wired only where the rows record a link. No attack paths:
-/// findings are never linked to each other. Pan by scrolling, pinch or the buttons to zoom, tap a node
-/// to light its neighbours, tap a project to fold it, and open a finding's detail below.
+/// One hunt's evidence map, the Map tab of its desk (web features/review/EvidenceGraph.tsx): its project,
+/// recorded locations, findings and shared remediation in four columns, wired only where the rows record
+/// a link. No attack paths: findings are never linked to each other. Pan by scrolling, pinch or the
+/// buttons to zoom, tap a node to light its neighbours, tap a project to fold it, and tap a finding to
+/// open it in This session.
 struct ReviewGraphView: View {
     let rows: [ReviewRow]
     let pick: (ReviewRow) -> Void

@@ -95,7 +95,8 @@ private fun deviceName(id: String, devices: List<dev.conclave.client.model.Devic
  * One Security session's review desk (web ReviewDesk.tsx): its finding
  * notices read-only with their evidence, an imported SARIF/garak/KTAP file,
  * notes (on the hub, or on this phone for imports, incognito or an older
- * hub), the Markdown draft and local tools; the views across projects in tabs.
+ * hub), the Markdown draft and local tools; its evidence map and the views
+ * across projects in tabs.
  */
 @Composable
 fun ReviewDeskPane(session: Session, messages: List<Message>, focus: String?, onShowChat: (String?) -> Unit, onOpenRow: (ReviewRow, Boolean) -> Unit) {
@@ -104,6 +105,8 @@ fun ReviewDeskPane(session: Session, messages: List<Message>, focus: String?, on
     val context = LocalContext.current
     val vm: ReviewDeskViewModel = viewModel(key = "review-desk:${session.id}") { ReviewDeskViewModel(hub, session.id, session.isIncognito) }
     var view by rememberSaveable(session.id) { mutableStateOf("session") }
+    // a view saved before the graph became this session's map
+    if (view == "graph") view = "map"
     val rows by vm.rows.collectAsState()
     val loads by vm.sessionLoads.collectAsState()
     val imported by vm.imported.collectAsState()
@@ -121,6 +124,8 @@ fun ReviewDeskPane(session: Session, messages: List<Message>, focus: String?, on
         // an incognito session never syncs: its notes stay on this phone
         if (!session.isIncognito && findings.isNotEmpty()) vm.loadSession(session.id, force = findings.any { f -> rows.none { it.id == f.messageId } } && loads[session.id] == Load.READY)
     }
+    // the map needs the hub's rows even when the transcript shows no finding
+    LaunchedEffect(session.id, view) { if (view == "map" && !session.isIncognito) vm.loadSession(session.id) }
     LaunchedEffect(focus) { focus?.let { view = "session"; vm.pickSource(ReviewDesk.Source.SESSION); vm.picked.value = ReviewDesk.keyOf(it) } }
     val notes = vm.notes(findings, rows, memory)
     val draft = { ReviewDesk.draftMarkdown(project, findings, imported, notes) }
@@ -132,15 +137,20 @@ fun ReviewDeskPane(session: Session, messages: List<Message>, focus: String?, on
     val items = if (src == ReviewDesk.Source.IMPORT) imported!!.items else findings
     val shown = ReviewDesk.filterItems(items, group, query)
     val chosen = shown.firstOrNull { it.key == picked }
+    val openHere = { id: String -> view = "session"; vm.pickSource(ReviewDesk.Source.SESSION); vm.query.value = ""; vm.picked.value = ReviewDesk.keyOf(id) }
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-            listOf("session" to "This session (${findings.size})", "inbox" to "All findings", "assets" to "Assets", "compare" to "Compare", "graph" to "Graph").forEach { (k, w) ->
+            listOf("session" to "This session (${findings.size})", "map" to "Map", "inbox" to "All findings", "assets" to "Assets", "compare" to "Compare").forEach { (k, w) ->
                 TextButton(onClick = { view = k }) { Text(w, color = if (view == k) c.fg else c.fg3, style = ConclaveType.meta) }
             }
         }
+        if (view == "map") {
+            HuntMap(vm, onPick = openHere)
+            return@Column
+        }
         if (view != "session") {
-            ProjectViews(view, onOpen = { r, chat -> if (r.sessionId == session.id) { if (chat) onShowChat(r.id) else { view = "session"; vm.pickSource(ReviewDesk.Source.SESSION); vm.picked.value = ReviewDesk.keyOf(r.id) } } else onOpenRow(r, chat) }, onTools = { tools = true })
+            ProjectViews(view, onOpen = { r, chat -> if (r.sessionId == session.id) { if (chat) onShowChat(r.id) else openHere(r.id) } else onOpenRow(r, chat) }, onTools = { tools = true })
             return@Column
         }
         if (chosen != null) {
@@ -224,6 +234,29 @@ fun ReviewDeskPane(session: Session, messages: List<Message>, focus: String?, on
     }
 }
 
+/** The desk's Map tab (web HuntMap.tsx): the findings this session recorded, never another session's. */
+@Composable
+private fun HuntMap(vm: ReviewDeskViewModel, onPick: (String) -> Unit) {
+    val c = Conclave.colors
+    val rows by vm.rows.collectAsState()
+    val loads by vm.sessionLoads.collectAsState()
+    val errors by vm.sessionErrors.collectAsState()
+    val mine = rows.filter { it.sessionId == vm.sessionId }
+    val load = loads[vm.sessionId]
+    val pad = Modifier.padding(16.dp)
+    when {
+        vm.incognito -> Text("An incognito session is not kept on the hub, so it has no map.", style = ConclaveType.body, color = c.fg2, modifier = pad)
+        load == Load.UNAVAILABLE -> Text("This hub cannot read one session at a time yet, so no map is shown.", style = ConclaveType.body, color = c.fg2, modifier = pad)
+        load == Load.ERROR -> Row(pad, verticalAlignment = Alignment.CenterVertically) {
+            Text("The findings could not be read: ${errors[vm.sessionId]}.", style = ConclaveType.body, color = c.fault, modifier = Modifier.weight(1f))
+            TextButton(onClick = { vm.loadSession(vm.sessionId) }) { Text("Try again") }
+        }
+        // a later read keeps the map on screen
+        mine.isEmpty() && load != Load.READY -> Text("Loading the findings…", style = ConclaveType.meta, color = c.fg3, modifier = pad)
+        else -> LazyColumn(Modifier.fillMaxSize()) { item { EvidenceMap(mine) { onPick(it.id) } } }
+    }
+}
+
 @Composable
 private fun DeskDetail(item: ReviewDesk.Item, vm: ReviewDeskViewModel, rows: List<ReviewRow>, load: Load?, local: ReviewDesk.Note?, onShowChat: (String?) -> Unit) {
     val c = Conclave.colors
@@ -262,6 +295,8 @@ fun ReviewPage(onBack: (() -> Unit)?, onOpenRow: (ReviewRow, Boolean) -> Unit) {
     val c = Conclave.colors
     val me by LocalAppContainer.current.hub.me.collectAsState()
     var view by rememberSaveable { mutableStateOf("inbox") }
+    // a view saved before the graph moved to each session's desk
+    if (view == "graph") view = "inbox"
     var tools by remember { mutableStateOf(false) }
     if (tools) LocalToolsSheet { tools = false }
     Scaffold(topBar = { TopBar("Security desk", onBack = onBack, actions = { TextButton(onClick = { tools = true }) { Text("Local tools", color = c.fg2) } }) }, containerColor = c.bg) { padding ->
@@ -269,7 +304,7 @@ fun ReviewPage(onBack: (() -> Unit)?, onOpenRow: (ReviewRow, Boolean) -> Unit) {
             Text("Findings from every Security session, by project. Read from your hub; nothing is scanned.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp))
             if (!Start.modeOn(me?.preferences, "security")) Text("Security is off in Settings. Findings already recorded still show here.", style = ConclaveType.meta, color = c.warn, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-                listOf("inbox" to "All findings", "assets" to "Assets", "compare" to "Compare", "graph" to "Graph").forEach { (k, w) ->
+                listOf("inbox" to "All findings", "assets" to "Assets", "compare" to "Compare").forEach { (k, w) ->
                     TextButton(onClick = { view = k }) { Text(w, color = if (view == k) c.fg else c.fg3, style = ConclaveType.meta) }
                 }
             }
@@ -278,7 +313,7 @@ fun ReviewPage(onBack: (() -> Unit)?, onOpenRow: (ReviewRow, Boolean) -> Unit) {
     }
 }
 
-/** All findings, Assets, Compare and Graph (web ProjectViews.tsx). One view model for the app's life on the page. */
+/** All findings, Assets and Compare (web ProjectViews.tsx). One view model for the app's life on the page. */
 @Composable
 fun ProjectViews(view: String, onOpen: (ReviewRow, Boolean) -> Unit, onTools: () -> Unit) {
     val hub = LocalAppContainer.current.hub
@@ -298,7 +333,7 @@ fun ProjectViews(view: String, onOpen: (ReviewRow, Boolean) -> Unit, onTools: ()
     val pad = Modifier.padding(16.dp)
     when (state) {
         Load.IDLE, Load.LOADING -> return Text("Loading the findings…", style = ConclaveType.meta, color = c.fg3, modifier = pad)
-        Load.UNAVAILABLE -> return Text("This hub does not list findings across sessions yet. Update the hub to use All findings, Assets, Compare and the graph, and to keep notes on the hub. Each session's own desk still works.", style = ConclaveType.body, color = c.fg2, modifier = pad)
+        Load.UNAVAILABLE -> return Text("This hub does not list findings across sessions yet. Update the hub to use All findings, Assets and Compare, and to keep notes on the hub. Each session's own desk still works.", style = ConclaveType.body, color = c.fg2, modifier = pad)
         Load.ERROR -> return Row(pad, verticalAlignment = Alignment.CenterVertically) {
             Text("The findings could not be read: $error.", style = ConclaveType.body, color = c.fault, modifier = Modifier.weight(1f))
             TextButton(onClick = vm::refresh) { Text("Try again") }
@@ -324,12 +359,11 @@ fun ProjectViews(view: String, onOpen: (ReviewRow, Boolean) -> Unit, onTools: ()
             }
             if (error != null) Text("Loading more failed: $error.", style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 16.dp))
         }
-        if (view != "compare") item { Filters(inbox, filter, devices, withState = view != "graph") { f -> filter = f; if (f.session != ReviewDesk.ALL) vm.loadSession(f.session) } }
+        if (view != "compare") item { Filters(inbox, filter, devices) { f -> filter = f; if (f.session != ReviewDesk.ALL) vm.loadSession(f.session) } }
         when (view) {
             "inbox" -> if (shown.isEmpty()) item { NoMatch { filter = ReviewBoard.Filter() } } else items(shown, key = { it.id }) { r -> RowItem(r, vm) { picked = r.id } }
             "assets" -> if (shown.isEmpty()) item { NoMatch { filter = ReviewBoard.Filter() } } else assets(shown, devices, vm) { picked = it.id }
             "compare" -> item { Compare(inbox, sessions, devices, vm) { picked = it.id } }
-            "graph" -> item { EvidenceMap(ReviewBoard.pick(inbox, filter.copy(state = ReviewDesk.ALL, query = ""))) { picked = it.id } }
         }
     }
 }
@@ -343,7 +377,7 @@ private fun NoMatch(onClear: () -> Unit) {
 }
 
 @Composable
-private fun Filters(rows: List<ReviewRow>, f: ReviewBoard.Filter, devices: List<dev.conclave.client.model.Device>, withState: Boolean, onChange: (ReviewBoard.Filter) -> Unit) {
+private fun Filters(rows: List<ReviewRow>, f: ReviewBoard.Filter, devices: List<dev.conclave.client.model.Device>, onChange: (ReviewBoard.Filter) -> Unit) {
     val projects = ReviewBoard.projects(rows)
     val inProject = if (f.project == ReviewDesk.ALL) rows else rows.filter { ReviewBoard.projectKey(it) == f.project }
     val sessions = ReviewBoard.sessions(inProject)
@@ -351,10 +385,8 @@ private fun Filters(rows: List<ReviewRow>, f: ReviewBoard.Filter, devices: List<
     Column(Modifier.padding(horizontal = 8.dp)) {
         ChoiceMenu("Project", f.project, listOf(ReviewDesk.ALL to "All projects (${projects.size})") + projects.map { it.key to "${it.name} on ${deviceName(it.device, devices)} (${it.count})" }, { onChange(f.copy(project = it, session = ReviewDesk.ALL)) })
         ChoiceMenu("Session", f.session, listOf(ReviewDesk.ALL to "All sessions (${sessions.size})") + sessions.map { it.id to "${it.title.ifEmpty { "Untitled session" }} (${it.count})" }, { onChange(f.copy(session = it)) })
-        if (withState) {
-            ChoiceMenu("State", f.state, listOf(ReviewDesk.ALL to "All (${counts.values.sum()})") + ReviewBoard.STATES.map { it to "${cap(it)} (${counts[it]})" }, { onChange(f.copy(state = it)) })
-            OutlinedTextField(f.query, { onChange(f.copy(query = it)) }, placeholder = { Text("Search findings, places, notes") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-        }
+        ChoiceMenu("State", f.state, listOf(ReviewDesk.ALL to "All (${counts.values.sum()})") + ReviewBoard.STATES.map { it to "${cap(it)} (${counts[it]})" }, { onChange(f.copy(state = it)) })
+        OutlinedTextField(f.query, { onChange(f.copy(query = it)) }, placeholder = { Text("Search findings, places, notes") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
     }
 }
 

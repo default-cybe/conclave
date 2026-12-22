@@ -21,7 +21,7 @@ import { setFocus } from './hubRows';
 const Weaknesses = lazy(() => import('./ClassificationReference'));
 
 type PageView = ProjectView | 'weaknesses';
-const VIEWS: PageView[] = ['inbox', 'assets', 'compare', 'graph', 'weaknesses'];
+const VIEWS: PageView[] = ['inbox', 'assets', 'compare', 'weaknesses'];
 
 export default function SecurityPage() {
   const [, navigate] = useLocation();
