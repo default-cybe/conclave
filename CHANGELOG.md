@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.156] - 2026-12-22
 
 ### Added
 - Security review desk: a Security session opens on a desk that lists its findings by state with their evidence, filters, per-row notes and remediation, and a Markdown draft to copy or download. The chat, Stop, approvals and queued messages stay one tab away, and the chat opens by itself when something waits on you.
