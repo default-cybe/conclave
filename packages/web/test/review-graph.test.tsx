@@ -11,8 +11,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReviewRow, ReviewSurface } from '@conclave/core/client/review';
-import { DRAW_LIMIT, buildGraph, chainsOf, clean, datasetKey, filterRows, projectOf, related, sharedFixes, stateWords, weaknessOf } from '../src/features/review/graphModel';
-import { layoutNetwork, markOf } from '../src/features/review/networkLayout';
+import { DRAW_LIMIT, buildGraph, chainsOf, clean, datasetKey, filterRows, projectOf, related, sharedFixes, stateWords, weaknessOf, type EvNode } from '../src/features/review/graphModel';
+import { busiest, layoutNetwork, markOf } from '../src/features/review/networkLayout';
 
 let n = 0;
 const row = (o: Partial<ReviewRow> = {}): ReviewRow => ({ id: `r${++n}`, sessionId: 's1', sessionTitle: 'Audit', device: 'madx', cwd: '/home/k/app', createdAt: n, title: `Finding ${n}`, state: 'confirmed', location: 'src/a.ts:1', summary: '', note: '', fix: '', revision: 1, ...o });
@@ -145,6 +145,17 @@ describe('attack map model', () => {
     const t = performance.now();
     layoutNetwork(big);
     expect(performance.now() - t).toBeLessThan(1500);
+  });
+
+  test('a map too big for its frame opens where the most severe open findings are, not on refuted ones', () => {
+    const at = (id: string, x: number, o: Partial<ReviewRow>) => ({ id, kind: 'finding', label: id, sub: '', rows: [row(o)], x, y: 0, w: 100, h: 60 }) as EvNode;
+    const nodes = [
+      ...Array.from({ length: 9 }, (_, i) => at(`no${i}`, i * 10, { state: 'refuted', severity: 'high' })),
+      ...[0, 1, 2].map((i) => at(`low${i}`, 3000 + i * 110, { severity: 'low' })),
+      ...[0, 1, 2].map((i) => at(`high${i}`, 6000 + i * 110, { severity: 'high' })),
+    ];
+    expect(busiest(nodes, 400, 300)?.id).toBe('high1');
+    expect(busiest(nodes.slice(0, 9), 400, 300)).toBeUndefined();
   });
 
   test('large lists: at most the limit is drawn, the rest counted; a fold keeps its counts', () => {

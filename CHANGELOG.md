@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.159] - 2026-12-22
 
 ### Added
 - Security projects (web and desktop): the Security desk opens on your targets. New project takes a name, a folder on a device, the hosts in and out of scope and a brief. A project page shows what all its chats found together: the attack map, what needs work, every entry point once, the weaknesses, the bugs, the sweeps and the hunt classes not run yet, and it updates while a chat runs. New chat starts in the project's folder.

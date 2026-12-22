@@ -31,7 +31,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { useWeaknesses } from './classification';
 import { DRAW_LIMIT, STATES, STATE_TONE, buildGraph, chainsOf, clean, datasetKey, filterRows, groupRows, heat, locationInfo, related, sharedFixes, stateOf, stateWords, weaknessOf, type Chain, type EvGraph, type EvKind, type EvNode, type StateFilter } from './graphModel';
 import { MapControls } from './MapControls';
-import { layoutNetwork, markOf, placeLabel } from './networkLayout';
+import { busiest, layoutNetwork, markOf, placeLabel } from './networkLayout';
 
 export interface EvidenceGraphProps {
   rows: ReviewRow[];
@@ -416,11 +416,11 @@ function MapView({ net, asked, compact, graph, picked: chosen, onActivate, onTog
   const home = () => {
     const { w, h } = graph.bounds;
     if (net) {
-      // whole when its words stay readable, else around the project
+      // whole when its words stay readable, else where the worst findings are, else around the project
       setMoved({});
       const zoom = Math.max(0.55, Math.min(1.1, (width - 32) / w, (height - 32) / h));
-      const hub = graph.nodes.find((n) => n.kind === 'project');
-      const [cx, cy] = zoom > 0.55 || !hub ? [w / 2, h / 2] : [hub.x + hub.w / 2, hub.y + hub.h / 2];
+      const at = zoom > 0.55 ? undefined : (busiest(graph.nodes, width / zoom, height / zoom) ?? graph.nodes.find((n) => n.kind === 'project'));
+      const [cx, cy] = at ? [at.x + at.w / 2, at.y + at.h / 2] : [w / 2, h / 2];
       return void flow.setViewport({ x: width / 2 - cx * zoom, y: height / 2 - cy * zoom, zoom });
     }
     // a big tree would open unreadable: start at the top left, readable, instead
