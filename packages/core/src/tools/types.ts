@@ -76,6 +76,8 @@ export interface ToolHost {
   assistant?: import('../assistant/service').AssistantService;
   /** The session's account's Bug dashboard (review/bugs.ts), when the hub has it. */
   bugs?: import('../review/bugs').BugStore;
+  /** The security project the session belongs to (security/project-desk.ts); undefined for any other session. */
+  securityProject?: import('../security/project-desk').SessionProject;
   /** Places, directions and map images (maps/service.ts), when the hub has them. */
   maps?: import('../maps/service').MapsService;
   /** Watches (watches/service.ts): WatchReport and WatchCreate. */
@@ -118,6 +120,10 @@ export interface ToolHost {
   shareCheck?(path: string): Promise<import('../files/share').ShareCheck>;
   /** HTTP(S)_PROXY for a Security mode session's shell: its hunt's egress gateway (session/egress.ts), or undefined. Throws when the gateway cannot start. */
   egressEnv?(): Promise<Record<string, string> | undefined>;
+  /** The hunt's gateway for requests the hub sends itself (session/egress.ts), or why the session has none, for LlmProbe. */
+  huntGate?(): Promise<import('../session/egress').HuntGate | { refused: string }>;
+  /** The value of ${env:NAME} or ${secret:name} in a target's header, or undefined when it is not set or is the hub's own credential. */
+  targetSecret?(kind: 'env' | 'secret', name: string): string | undefined;
   /** The session's outputs folder on the hub (<home>/outputs/<sessionId>), made on first use. */
   outputsDir?(): string;
   /** Why `more` bytes would not fit under a member's disk cap (people/disk.ts), or undefined (always for the owner). */

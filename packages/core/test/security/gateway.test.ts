@@ -209,6 +209,8 @@ describe('the gateway on the wire (local listeners only)', () => {
       expect(hits.at(-1)).toMatch(/^app\.acme\.com \/api\/x /);
       expect((await get(gw, 'http://app.acme.com/bil%6cing/x')).status).toBe(403);
       expect((await get(gw, 'http://app.acme.com/a%2f..%2fbilling/x')).status).toBe(403);
+      // servers that merge slashes serve these as /billing/x
+      for (const path of ['//billing/x', '/%2Fbilling/x', '/a/..//billing/x', '/%5Cbilling/x']) expect((await get(gw, `http://app.acme.com${path}`)).status, path).toBe(403);
       expect((await get(gw, 'http://app.acme.com/%zz')).status).toBe(400);
     } finally {
       gw.stop();

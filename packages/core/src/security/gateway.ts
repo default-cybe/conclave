@@ -29,6 +29,20 @@ export interface GatewayVerdict {
   reason: string;
   grant?: ScopeGrant;
   lab?: boolean;
+  /** The host is in no scope file (the browser loads a page's scripts and images from such hosts). */
+  unlisted?: boolean;
+}
+
+/** The path as the server reads it: %6c is l and // is /, so an encoded out_of_scope path is still out. undefined: a broken %-escape. */
+export function servedPath(pathname: string): string | undefined {
+  try {
+    // set as a path, never resolved: "//billing/x" resolved against a base is the host billing
+    const u = new URL('http://h');
+    u.pathname = decodeURIComponent(pathname).replace(/[\\/]+/g, '/');
+    return u.pathname;
+  } catch {
+    return undefined;
+  }
 }
 
 const NO_SCOPE: Scope = { program: '', inScope: [], paths: [], outOfScope: [], lab: [], callback: [], rateLimitRps: 1, requestBudget: 1, accounts: [], no: [] };
@@ -43,7 +57,7 @@ export function gatewayDecide(state: ScopeState, grants: ScopeGrant[], rawHost: 
   if (state.kind !== 'ok') return refuse(state.kind === 'bad' ? `the scope file is not usable (${state.why}); only lab hosts pass` : 'no scope.yaml for this hunt; only lab hosts pass');
   if (c === 'out') return refuse(`${host}${path ?? ''} is out of scope`);
   if (c === 'in-bad-path') return refuse(`${host}${path ?? ''} is outside the in-scope paths`);
-  if (c === 'unknown') return refuse(`${host} is not in scope.yaml; only lab hosts and granted in-scope hosts pass`);
+  if (c === 'unknown') return { ...refuse(`${host} is not in scope.yaml; only lab hosts and granted in-scope hosts pass`), unlisted: true };
   const mine = grants.filter((g) => Array.isArray(g?.hosts) && g.hosts.some((h) => hostMatches(h, host)));
   // the pinned scope decides, so an edit of scope.yaml after the approval cannot widen the grant
   const live = mine.find((g) => grantLive(g, now) && (!g.scope || classify(g.scope, host, path) === 'in'));
@@ -199,13 +213,8 @@ export class EgressGateway {
     if (u.protocol !== 'http:') return deny(400, `${u.protocol} is not proxied here; HTTPS goes through CONNECT`);
     const port = Number(u.port) || 80;
     const host = u.hostname.replace(/^\[|\]$/g, '');
-    // the path as the server reads it: %6c is l, so an encoded out_of_scope path is still out
-    let path: string;
-    try {
-      path = new URL(decodeURIComponent(u.pathname), 'http://h').pathname;
-    } catch {
-      return deny(400, 'the path has a broken %-escape');
-    }
+    const path = servedPath(u.pathname);
+    if (path === undefined) return deny(400, 'the path has a broken %-escape');
     const v = await this.check(req.method ?? 'GET', host, port, path);
     if (!v.allow) return deny(v.status, v.reason);
     const headers = { ...req.headers };

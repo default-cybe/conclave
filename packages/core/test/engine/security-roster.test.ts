@@ -116,7 +116,7 @@ describe('Security roster', () => {
     const t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'ok' }]] });
     try {
       const sec = t.engine.agentNamed('security', t.cwd, 'owner')!;
-      expect(sec.skills).toHaveLength(13);
+      expect(sec.skills).toHaveLength(15);
       expect(sec.description).toContain('Confirms scope');
       const prompt = async (agent: string) => {
         const s = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd, agent })).id)!;
@@ -129,7 +129,7 @@ describe('Security roster', () => {
 
   test('all shipped hunt skills say in-scope and authorised', () => {
     const skills = builtinSkills().filter((s) => s.name !== 'web-studio');
-    expect(skills).toHaveLength(13);
+    expect(skills).toHaveLength(15);
     for (const skill of skills) {
       expect(skill.body).toMatch(/authorised testing of in-scope assets only/i);
       // no pipe-to-shell installers and nothing that looks like a key or token

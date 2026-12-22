@@ -8,8 +8,10 @@
  * transcript, so no export, share, search index or model context reads them. A note goes
  * with its message or session (FK cascade) and with its account (people/tables.ts).
  */
+import { homedir } from 'node:os';
 import type { ReviewPage, ReviewRow, ReviewSurface } from '../client/review';
 import { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE } from '../client/review';
+import type { SecuritySweep } from '../client/security-projects';
 import type { Db } from '../storage/db';
 import { ensureAccountColumn } from '../people/tables';
 
@@ -37,14 +39,31 @@ export class ReviewConflictError extends Error {}
 
 // Every rule of what a row is, in one place: list and save both use it. The incognito test is
 // storage/repos.ts notIncognito, written out: openDb imports this file, and repos imports openDb's.
+const SECURITY_SESSION = `COALESCE(s.incognito, 0) = 0
+    AND json_extract(s.chat, '$.security') = 1
+    AND json_extract(s.meta, '$.friendShare') IS NULL`;
 const NOTICES = `
   FROM messages m
   JOIN sessions s ON s.id = m.session_id
   LEFT JOIN review_notes n ON n.message_id = m.id AND n.account_id = $acct
-  WHERE s.account_id = $acct AND COALESCE(s.incognito, 0) = 0
-    AND json_extract(s.chat, '$.security') = 1
-    AND json_extract(s.meta, '$.friendShare') IS NULL
+  WHERE s.account_id = $acct AND ${SECURITY_SESSION}
     AND m.role = 'assistant' AND m.kind = 'notice'`;
+/** A session of a security project (security/projects.ts): one of the above that works in a folder and is its owner's alone, so no subagent, plain chat or shared one. */
+export const PROJECT_SESSION = `${SECURITY_SESSION} AND s.parent_id IS NULL AND COALESCE(s.kind, 'agent') NOT IN ('chat', 'meeting') AND json_extract(s.meta, '$.seat') IS NULL
+    AND NOT EXISTS (SELECT 1 FROM chat_participants cp WHERE cp.session_id = s.id AND cp.state IN ('invited', 'active'))`;
+export const SESSION_DEVICE = "COALESCE(NULLIF(s.device, ''), 'local')";
+// older sessions on the hub were saved as "~/x"; a paired device's home is not known here, so its "~" stays
+const HOME = homedir().replaceAll("'", "''");
+const FULL_CWD = `CASE WHEN ${SESSION_DEVICE} = 'local' AND (s.cwd = '~' OR s.cwd LIKE '~/%') THEN '${HOME}' || substr(s.cwd, 2) ELSE s.cwd END`;
+/** folderKey in SQL. */
+export const SESSION_FOLDER = `COALESCE(NULLIF(rtrim(${FULL_CWD}, '/\\'), ''), '/')`;
+/** A folder with its trailing slashes gone, as projects compare it. */
+export const folderKey = (cwd: string) => cwd.replace(/[\\/]+$/, '') || '/';
+/** Not a fork's copy of a notice that is still there (engine.forkSession). */
+export const NOT_A_COPY = "NOT EXISTS (SELECT 1 FROM messages o WHERE o.id = json_extract(m.meta, '$.copyOf'))";
+const IN_PROJECT = `AND ${PROJECT_SESSION} AND ${SESSION_DEVICE} = $device AND ${SESSION_FOLDER} = $folder AND ${NOT_A_COPY}`;
+/** Newest surface and sweep notices one project's reads look at. */
+const PROJECT_NOTICES = 500;
 const VISIBLE = `${NOTICES} AND json_extract(m.meta, '$.type') = 'finding'`;
 /** Hunts whose mapped entry points the first page carries. */
 const SURFACES = 20;
@@ -54,6 +73,7 @@ const COLS = 'm.id, m.session_id, m.created_at, m.meta, s.title, s.device, s.cwd
 type Row = { id: string; session_id: string; created_at: number; meta: string | null; title: string; device: string | null; cwd: string; note: string | null; fix: string | null; revision: number | null };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
+const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 
 function toRow(r: Row): ReviewRow {
   let meta: Record<string, unknown> = {};
@@ -117,21 +137,40 @@ export class ReviewNotes {
     const rows = this.db
       .query(
         `SELECT ${COLS} ${VISIBLE}
-          AND ($sid IS NULL OR s.id = $sid)
+          AND (s.id = $sid OR ($sid IS NULL AND ${NOT_A_COPY}))
           AND ($at IS NULL OR m.created_at < $at OR (m.created_at = $at AND m.id < $cid))
         ORDER BY m.created_at DESC, m.id DESC LIMIT $lim`,
       )
       .all(params as never) as Row[];
     const items = rows.slice(0, REVIEW_PAGE_SIZE).map(toRow);
-    const surface = cur ? [] : this.surface(accountId, opts.sessionId);
+    const surface = cur ? [] : this.surface(`AND (s.id = $sid OR ($sid IS NULL AND ${NOT_A_COPY}))`, { acct: accountId, sid: opts.sessionId ?? null }, SURFACES);
     return { items, ...(rows.length > REVIEW_PAGE_SIZE ? { next: encodeCursor(items[items.length - 1]) } : {}), ...(surface.length ? { surface } : {}) };
   }
 
+  /** One project's findings, entry points and sweeps over all its sessions, newest first. No limit reads every finding. */
+  project(accountId: string, at: { device: string; cwd: string }, limit = -1): { findings: ReviewRow[]; surface: ReviewSurface[]; sweeps: SecuritySweep[] } {
+    const params = { acct: accountId, device: at.device, folder: folderKey(at.cwd) };
+    const findings = this.db.query(`SELECT ${COLS} ${VISIBLE} ${IN_PROJECT} ORDER BY m.created_at DESC, m.id DESC LIMIT $lim`).all({ ...params, lim: limit } as never) as Row[];
+    const swept = this.db
+      .query(`SELECT ${COLS} ${NOTICES} AND json_extract(m.meta, '$.type') = 'sweep' ${IN_PROJECT} ORDER BY m.created_at DESC, m.id DESC LIMIT ${PROJECT_NOTICES}`)
+      .all(params as never) as Row[];
+    // the newest sweep of a class stands for it
+    const sweeps = new Map<string, SecuritySweep>();
+    for (const r of swept) {
+      const rows = (JSON.parse(r.meta!) as { rows?: unknown }).rows;
+      for (const w of Array.isArray(rows) ? rows : []) {
+        const huntClass = str(w?.huntClass).slice(0, 60);
+        if (huntClass && !sweeps.has(huntClass)) sweeps.set(huntClass, { huntClass, sites: count(w.sites), checked: count(w.checked), leads: count(w.leads), sessionId: r.session_id, at: r.created_at });
+      }
+    }
+    return { findings: findings.map(toRow), surface: this.surface(IN_PROJECT, params, PROJECT_NOTICES), sweeps: [...sweeps.values()] };
+  }
+
   /** The entry points the caller's newest hunts mapped (lib.notice type "surface"). */
-  private surface(accountId: string, sessionId?: string): ReviewSurface[] {
+  private surface(where: string, params: Record<string, string | null>, limit: number): ReviewSurface[] {
     const rows = this.db
-      .query(`SELECT ${COLS} ${NOTICES} AND json_extract(m.meta, '$.type') = 'surface' AND ($sid IS NULL OR s.id = $sid) ORDER BY m.created_at DESC, m.id DESC LIMIT ${SURFACES}`)
-      .all({ acct: accountId, sid: sessionId ?? null } as never) as Row[];
+      .query(`SELECT ${COLS} ${NOTICES} AND json_extract(m.meta, '$.type') = 'surface' ${where} ORDER BY m.created_at DESC, m.id DESC LIMIT ${limit}`)
+      .all(params as never) as Row[];
     return rows.map((r) => {
       const list = (JSON.parse(r.meta!) as { entries?: unknown }).entries;
       const entries = (Array.isArray(list) ? list : []).map((e) => ({ entry: str(e?.entry), where: str(e?.where) })).filter((e) => e.entry);

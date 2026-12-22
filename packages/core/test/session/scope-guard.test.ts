@@ -81,6 +81,8 @@ describe('host classes', () => {
     expect(classify(scope, 'APP.acme.com:8443', '/login')).toBe('in');
     expect(classify(scope, 'app.acme.com', '/static/x.js')).toBe('in-bad-path');
     expect(classify(scope, 'app.acme.com', '/billing/1')).toBe('out');
+    expect(classify(scope, 'app.acme.com', '//billing//1')).toBe('out');
+    expect(run('Bash', curl('https://app.acme.com//billing/2'), { grants: [grant()] })).toMatchObject({ decision: 'deny' });
     expect(classify(scope, 'admin.acme.com')).toBe('out');
     expect(classify(scope, 'web.sec-lab-acme')).toBe('lab');
     expect(classify(scope, 'localhost')).toBe('lab');

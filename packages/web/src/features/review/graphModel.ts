@@ -239,6 +239,12 @@ function stepsOf(location: string): { loc: LocKind; steps: string[]; method?: st
   return { loc: info.kind, steps: steps.length ? steps : ['/'], method: info.method };
 }
 
+/** One key for a method and path, whatever its parameters are called. */
+export function placeKey(location: string): string {
+  const { loc, steps, method = '' } = stepsOf(location);
+  return [loc, method, steps.join('')].join('\u0000');
+}
+
 function put(root: Map<string, Place>, location: string): Place {
   const { loc, steps, method } = stepsOf(location);
   let level = root;

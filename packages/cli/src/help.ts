@@ -133,7 +133,7 @@ export const HELP: Record<string, CommandHelp> = {
       '          when it changed since, nothing is saved. The side you leave out keeps its text. 4000 characters each.',
       'Read only except note. Nothing is scanned or checked again: this is what the hub recorded.',
     ],
-    flags: [['--state S', 'confirmed, partial or refuted'], ['--session ID', 'ls: one session'], ['--device D, --cwd P', 'ls: one project'], ['--all', 'ls: every page'], ['--revision N', 'note: the revision you saw'], ['--note-file F|-', 'note: the note text'], ['--fix-file F|-', 'note: the fix text'], ['--json', 'Print JSON'], ...HUB_FLAGS],
+    flags: [['--state S', 'confirmed, partial or refuted'], ['--session ID', 'ls: one session'], ['--device D, --cwd P', 'ls: one project'], ['--all', 'ls: every page'], ['--fail-on LEVEL', 'ls: exit 2 on a confirmed finding at high, medium or low and above; one with no severity counts'], ['--sarif', 'ls: SARIF 2.1.0 for code scanning, without refuted findings'], ['--revision N', 'note: the revision you saw'], ['--note-file F|-', 'note: the note text'], ['--fix-file F|-', 'note: the fix text'], ['--json', 'Print JSON'], ...HUB_FLAGS],
     examples: ['conclave review --state confirmed', 'conclave review compare ses_a ses_b', 'conclave review note f_1 --revision 2 --note-file - < note.md'],
   },
   login: {

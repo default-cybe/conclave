@@ -44,6 +44,7 @@ import { useIsOwner } from '@/lib/people';
 import { groupKind, hueOf } from '@/lib/sidebar';
 import { TopicIcon } from './TopicIcon';
 import type { CSSProperties } from 'react';
+import { projectHref, useProjectAt } from '@/features/review/projects';
 import { DELEGATED_KEY, DELEGATED_WORDS, delegatedRows, inFolders, NEW_WORDS, SIDE_GROUP_WORDS, SIDE_SHOW_EMPTY, SIDE_SHOW_WORDS, SIDE_SORT_SHORT, SIDE_SORT_WORDS, sideGroups, sideListWord, type DelegatedRow, type SideGroupBy, type SideGroupOut, type SideMode, type SideRow, type SideShow, type SideSort } from '@/lib/sidebar';
 import { SharedChatsGroup } from '@/features/chat/shared';
 import { isDelegated } from '@conclave/core/session/delegated';
@@ -477,7 +478,9 @@ function Group({ nx, g, folded, foldKey, path, phone, onPick, actions, titled, n
   const [share, setShare] = useState(false);
   const owner = useIsOwner();
   const project = !!g.target || g.key.startsWith('p:') || g.key.startsWith('f:');
+  const hunts = useProjectAt(newIn === 'security' ? g.target : undefined);
   const menu: MenuItem[] = [
+    ...(hunts ? [{ label: 'Open project', onSelect: () => navigate(projectHref(hunts.id)) }] : []),
     ...(g.target ? [{ label: 'New session here', onSelect: () => openNew(newIn, navigate, g.target) }] : []),
     { label: folded ? 'Show its sessions' : 'Fold it', onSelect: () => toggleFolded(foldKey) },
     ...(owner && g.projectId ? [{ label: 'Share with friends…', onSelect: () => setTimeout(() => setShare(true), 0) }] : []),
@@ -485,7 +488,7 @@ function Group({ nx, g, folded, foldKey, path, phone, onPick, actions, titled, n
   return (
     <div role="group" aria-label={g.label} className={cn(titled && GROUP_GAP, nx && 'nx-group')} data-nx-kind={nx ? groupKind(g.key) : undefined} style={nx ? ({ '--h': hueOf(g.key) } as CSSProperties) : undefined}>
       {titled && (
-        <GroupHeading nx={nx ? groupKind(g.key) : undefined} label={g.label} folded={folded} onToggle={() => toggleFolded(foldKey)} phone={phone} actions={project}>
+        <GroupHeading nx={nx ? groupKind(g.key) : undefined} label={hunts?.name ?? g.label} href={hunts && projectHref(hunts.id)} onPick={onPick} folded={folded} onToggle={() => toggleFolded(foldKey)} phone={phone} actions={project}>
           {project && (
             <span className={cn('absolute top-1/2 right-1 flex -translate-y-1/2 items-center gap-0.5 transition-opacity duration-[var(--dur-1)]', !phone && 'opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100 coarse:opacity-100')}>
               {g.target && (
@@ -529,16 +532,28 @@ export const GROUP_HEAD_TEXT = 'font-semibold text-fg';
  * button inside that folds the group, and the chevron shows on hover.
  * `actions`: room at the right for the project's + and ... (children).
  */
-export function GroupHeading({ nx, label, folded, onToggle, phone, actions, children }: { /** The Next look's heading style: dates as quiet small capitals, places by name with their colour. */ nx?: 'date' | 'project' | 'device'; label: string; folded: boolean; onToggle: () => void; phone?: boolean; actions?: boolean; children?: ReactNode }) {
+export function GroupHeading({ nx, label, href, onPick, folded, onToggle, phone, actions, children }: { /** The words open this page; the chevron alone folds the group. */ href?: string; onPick?: () => void; /** The Next look's heading style: dates as quiet small capitals, places by name with their colour. */ nx?: 'date' | 'project' | 'device'; label: string; folded: boolean; onToggle: () => void; phone?: boolean; actions?: boolean; children?: ReactNode }) {
   const Chevron = folded ? ChevronRight : ChevronDown;
   return (
     <div className={cn('group/head relative flex items-center', phone ? 'min-h-10' : 'h-6', nx && `nx-gh nx-gh-${nx}`)}>
       <h3 className="m-0 flex min-w-0 flex-1 self-stretch">
+        {href ? (
+          <span className={cn('flex min-w-0 flex-1 items-center text-left', GROUP_HEAD_TEXT, phone ? 'text-[14px]' : 'text-[13px]', actions && 'pr-14')}>
+            <Link href={href} onClick={onPick} className="flex min-w-0 items-center gap-1 self-stretch pl-2.5 hov:underline">
+              {nx === 'project' && <span aria-hidden className="nx-gh-dot" />}
+              <span className="min-w-0 truncate">{label}</span>
+            </Link>
+            <button type="button" aria-label={`${folded ? 'Show' : 'Fold'} the chats of ${label}`} aria-expanded={!folded} onClick={onToggle} className={cn(HEAD_BTN, 'shrink-0', phone && 'size-9')}>
+              <Chevron className="size-3" strokeWidth={2} aria-hidden />
+            </button>
+          </span>
+        ) : (
         <button type="button" aria-expanded={!folded} onClick={onToggle} className={cn('flex min-w-0 flex-1 items-center gap-1 pl-2.5 text-left', GROUP_HEAD_TEXT, phone ? 'text-[14px]' : 'text-[13px]', actions && 'pr-14')}>
           {nx === 'project' && <span aria-hidden className="nx-gh-dot" />}
           <span className="min-w-0 truncate">{label}</span>
           <Chevron className={cn('size-3 shrink-0 text-fg-4 transition-opacity duration-[var(--dur-1)]', !folded && 'opacity-0 group-hover/head:opacity-100 group-focus-within/head:opacity-100')} strokeWidth={2} aria-hidden />
         </button>
+        )}
       </h3>
       {children}
     </div>

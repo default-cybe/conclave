@@ -4,6 +4,7 @@ import { currentAccount, isMember } from '../people/context';
 import { looksBlocked, proxiedLine, retryCountry, siteName } from '../tools/blocked';
 import { oneLine, sleep } from '../util/text';
 import { LoginRefused } from './autofill';
+import { endpointLines, EndpointRecorder } from './endpoints';
 import { LoginUnreadable, siteHost } from './logins';
 import { normalizeUrl, type BrowserManager, type LoginResult } from './manager';
 import { countryLabel } from './proxy-provider';
@@ -658,8 +659,50 @@ export function browserTools(manager: BrowserManager): Tool[] {
     }),
   };
 
-  // browser_links and browser_login are last so the order of the tools before them stays cache-stable
-  const tools = [navigate, snapshot, click, type, press, select, hover, wait, back, tabs, screenshot, evaluate, profile, links, login] as Tool[];
+  const capture: Tool<{ action: 'start' | 'stop' | 'list'; folder?: string }> = {
+    name: 'browser_capture',
+    description:
+      'Security sessions with a scope.yaml only. Record the endpoints the pages of this session call while you browse: start, browse, then list. It keeps in-scope and lab page loads, fetch, XHR and WebSocket requests as structure only (method, path template, field names and types, response shape, kind of auth), never a value, a token or a full address. list gives one line per endpoint; with folder it also writes targets/<folder>/endpoints.json in the hunt folder. The notes on a line are facts about what was seen, not findings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start', 'stop', 'list'], description: 'start begins a new recording, stop ends it and keeps its list, list shows the endpoints so far.' },
+        // not "target": the scope guard reads that field as a host
+        folder: { type: 'string', description: 'With list: the folder under targets/ to write endpoints.json in.' },
+      },
+      required: ['action'],
+    },
+    readOnly: false,
+    optIn: true,
+    summarize: (input) => (input.action === 'list' ? `List recorded endpoints${input.folder ? ` into targets/${input.folder}/endpoints.json` : ''}` : `${input.action === 'start' ? 'Start' : 'Stop'} recording endpoints`),
+    run: guard(async (input, ctx) => {
+      const scope = manager.scopeFor?.(ctx.sessionId);
+      if (!scope) return { content: 'browser_capture works only in a Security session.', isError: true };
+      await scope.load();
+      const why = scope.unusable();
+      if (why) return { content: `browser_capture needs a usable scope: ${why}.`, isError: true };
+      const rec = manager.captures.get(ctx.sessionId);
+      if (input.action === 'start') {
+        if (rec?.on) return { content: 'Already recording. Browse, then call list.' };
+        manager.captures.set(ctx.sessionId, new EndpointRecorder());
+        return { content: 'Recording endpoints of in-scope and lab hosts. Browse, then call list.' };
+      }
+      if (!rec) return { content: 'Nothing is recorded in this session. Call start first.', isError: true };
+      if (input.action === 'stop') {
+        rec.on = false;
+        return { content: 'Stopped recording. list still shows what was recorded.' };
+      }
+      if (input.action !== 'list') return { content: 'action must be start, stop or list.', isError: true };
+      await rec.settled();
+      const found = rec.list();
+      const saved = input.folder ? `\nWrote ${await scope.saveEndpoints(input.folder, `${JSON.stringify(found, null, 2)}\n`)}.` : '';
+      const more = rec.dropped ? `\n[${rec.dropped} requests to further endpoints were not kept: the limit is ${found.length}.]` : '';
+      return { content: `${found.length} endpoints${rec.on ? ', still recording' : ''}.${saved}${found.length ? `\n${wrapUntrusted('browser capture', endpointLines(found).join('\n'))}` : ''}${more}` };
+    }),
+  };
+
+  // browser_links, browser_login and browser_capture are last so the order of the tools before them stays cache-stable
+  const tools = [navigate, snapshot, click, type, press, select, hover, wait, back, tabs, screenshot, evaluate, profile, links, login, capture] as Tool[];
   // a saved password the hub filled never shows in a result: not in a snapshot, a page's text, a script's answer or an address
   // while the owner holds the browser (live view, Take over) a call waits for Give back, like an approval
   return tools.map((t) => ({
@@ -673,7 +716,10 @@ export function browserTools(manager: BrowserManager): Tool[] {
           return { content: `Browser error: ${cleanError(err)}`, isError: true };
         }
       }
-      return hideIn(manager, ctx.sessionId, await t.run(input, ctx));
+      const out = await t.run(input, ctx);
+      // a page the scope guard blocked fails to load: the result says why
+      if (out.isError && typeof out.content === 'string' && manager.scopeFor?.(ctx.sessionId)) out.content = withNotes(manager, ctx.sessionId, out.content);
+      return hideIn(manager, ctx.sessionId, out);
     },
   }));
 }

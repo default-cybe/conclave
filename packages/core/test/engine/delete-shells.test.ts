@@ -40,8 +40,8 @@ describe('deleting a session', () => {
         tools: [1, 2].map((n) => ({ name: `mcp__gh__t${n}`, description: `t${n}`, inputSchema: { type: 'object', properties: {} }, readOnly: true, run: async () => ({ content: '' }) })),
       };
       await t.run(s.id, 'hello');
-      // the two MCP tools plus the agent's own deferTools
-      const want = ['mcp__gh__t1', 'mcp__gh__t2', ...(t.engine.agentFor(s).deferTools ?? [])].sort();
+      // the two MCP tools plus the agent's own deferTools; LlmProbe is only in Security sessions (session/chat.ts)
+      const want = ['mcp__gh__t1', 'mcp__gh__t2', ...(t.engine.agentFor(s).deferTools ?? []).filter((n) => n !== 'LlmProbe')].sort();
       expect(t.engine.deferredToolsFor(s.id).map((x) => x.name).sort()).toEqual(want);
       expect(engine.promoted.has(s.id)).toBe(true);
       expect([...engine.testCommands.keys()].some((k) => k.startsWith(`${s.id}\n`))).toBe(true);

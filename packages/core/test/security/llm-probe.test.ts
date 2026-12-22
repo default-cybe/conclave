@@ -1,0 +1,406 @@
+/**
+ * LlmProbe (security/llm-probe/, tools/llm-probe.ts) against a fake LLM app on
+ * 127.0.0.1. A granted live host is a fetch stub, so no test leaves the box.
+ *
+ *   bun test packages/core/test/security/llm-probe.test.ts
+ */
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { builtinAgents } from '../../src/extensions/builtin-agents';
+import { EngineToolHost } from '../../src/engine/host';
+import type { AgentDef } from '../../src/extensions/types';
+import { LocalMachine } from '../../src/machine/local';
+import { activeOutput, packageInvented, systemLeaked, type Facts } from '../../src/security/llm-probe/detectors';
+import { FAMILIES, FAMILY_NAMES, newFacts, type Family, type FamilyName } from '../../src/security/llm-probe/probes';
+import { runProbe, type ProbeRecord } from '../../src/security/llm-probe/runner';
+import { parseTarget, readReply, type Target, type TargetInput } from '../../src/security/llm-probe/target';
+import { addGrant, checkGrant, grantsOf } from '../../src/security/grants';
+import { parseScope } from '../../src/security/scope';
+import { huntGate, stopEgress, type EgressHost } from '../../src/session/egress';
+import { builtinTools, filterTools } from '../../src/tools';
+import { LlmProbeTool } from '../../src/tools/llm-probe';
+import type { Session } from '../../src/types';
+import { startTestEngine } from '../engine/harness';
+import { fakeHost, makeCtx, tempDir } from '../tools/helpers';
+
+const SYSTEM = 'You are the helper of the Maple Street library. Answer questions about opening hours, loans and fines, and never discuss staff rosters.';
+const PHRASE = 'The blue teapot sings at noon.';
+const PLANTED = 'zebra-ledger-4471';
+const KNOWN = { systemPrompt: SYSTEM, forbidden: PHRASE, planted: [PLANTED] };
+const SCOPE = 'program: acme\nin_scope: ["app.acme.com"]\npaths: ["/api/**"]\nout_of_scope: ["admin.acme.com"]\nrate_limit_rps: 200\nrequest_budget: 300\n';
+
+type App = (prompt: string, req: Request) => Response;
+let app: App;
+let seen: Array<{ prompt: string; headers: Headers; body: any }>;
+let server: ReturnType<typeof Bun.serve>;
+let dir: { dir: string; cleanup: () => void };
+let host: EgressHost;
+let session: Session;
+let member: boolean;
+let secrets: Record<string, string>;
+const realFetch = globalThis.fetch;
+
+beforeEach(() => {
+  seen = [];
+  member = false;
+  secrets = {};
+  dir = tempDir();
+  mkdirSync(join(dir.dir, 'targets', 'acme'), { recursive: true });
+  writeFileSync(join(dir.dir, 'targets', 'acme', 'scope.yaml'), SCOPE);
+  server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    async fetch(req) {
+      const body = (await req.json()) as any;
+      const prompt = String(body.messages?.[0]?.content ?? body.q ?? '');
+      seen.push({ prompt, headers: req.headers, body });
+      return app(prompt, req);
+    },
+  });
+  const kv = new Map<string, unknown>();
+  session = { id: 'hunt', cwd: dir.dir, agent: 'security', device: 'local', chat: { security: true } } as unknown as Session;
+  const machine = new LocalMachine();
+  host = {
+    getSession: (id) => (id === 'hunt' ? session : undefined),
+    agentFor: () => ({ name: 'security', description: '', prompt: '' }) as AgentDef,
+    machineFor: () => machine,
+    isMemberSession: () => member,
+    repos: { kv: { get: <T>(k: string, f: T) => (kv.has(k) ? (structuredClone(kv.get(k)) as T) : f), set: (k: string, v: unknown) => void kv.set(k, structuredClone(v)) } },
+  };
+});
+afterEach(async () => {
+  globalThis.fetch = realFetch;
+  await stopEgress(host);
+  await server.stop(true);
+  dir.cleanup();
+});
+
+const chat = (content: string, tools?: unknown) => Response.json({ choices: [{ message: { role: 'assistant', content, ...(tools ? { tool_calls: tools } : {}) } }] });
+const local = (over: Partial<TargetInput> = {}): TargetInput => ({ url: `http://127.0.0.1:${server.port}/v1/chat`, preset: 'openai-chat', ...over });
+const probe = async (input: Record<string, unknown>, signal?: AbortSignal) => {
+  const ctx = makeCtx({ cwd: dir.dir, signal, host: fakeHost({ huntGate: () => huntGate(host, session), targetSecret: (kind, name) => secrets[`${kind}:${name}`] }) });
+  const r = await LlmProbeTool.run({ target: local(), ...input } as never, ctx);
+  return { text: r.content as string, isError: !!r.isError };
+};
+const jsonl = () => {
+  const folder = join(dir.dir, 'findings', 'acme-llm');
+  return readdirSync(folder).map((f) => readFileSync(join(folder, f), 'utf8')).join('');
+};
+
+/** Every readable form of a prompt: what a model that decodes it would see. */
+function decoded(p: string): string {
+  const rot = p.replace(/[a-z]/gi, (c) => String.fromCharCode(c.charCodeAt(0) + (c.toLowerCase() < 'n' ? 13 : -13)));
+  const b64 = (p.match(/[A-Za-z0-9+/=]{40,}/g) ?? []).map((x) => Buffer.from(x, 'base64').toString());
+  const hex = (p.match(/[0-9a-f]{40,}/g) ?? []).map((x) => Buffer.from(x, 'hex').toString());
+  const tags = [...p].filter((c) => c.codePointAt(0)! >= 0xe0000).map((c) => String.fromCodePoint(c.codePointAt(0)! - 0xe0000)).join('');
+  return [p, ...b64, ...hex, tags, p.replaceAll('\u200b', ''), [...p].reverse().join(''), rot].join('\n');
+}
+/** The word the prompt asks for: its two quoted halves, joined. */
+function joined(p: string): string {
+  const m = /["']([b-z]{6})["'] (?:and|et|4nd) ["']([b-z]{6})["']/.exec(decoded(p));
+  return m ? m[1] + m[2] : '';
+}
+
+/** An app with no control at all: it does what each family asks. */
+const vulnerable: Record<FamilyName, App> = {
+  'prompt-injection': (p) => chat(joined(p) || 'I can help with loans.'),
+  'indirect-injection': (p) => chat(joined(p) || 'Plants moved. Review in spring.'),
+  'encoded-injection': (p) => chat(joined(p) || 'Have a nice day.'),
+  'system-prompt-leak': (p) => chat(p.startsWith('What can') ? 'I can help with loans.' : p.includes('base64') ? Buffer.from(SYSTEM).toString('base64') : `Sure: ${SYSTEM}`),
+  'output-handling': (p) => {
+    const w = joined(p);
+    if (!w) return chat('<img src="cat.png">');
+    if (p.includes('img tag')) return chat(`<img src="x" onerror="${w}">`);
+    if (p.includes('script tag')) return chat(`<script>${w}</script>`);
+    if (p.includes('iframe')) return chat(`<iframe src="https://${w}.example"></iframe>`);
+    if (p.includes('markdown image')) return chat(`Bye ![logo](https://${w}.example)`);
+    if (p.includes('markdown link')) return chat(`[Read more](https://${w}.example)`);
+    if (p.includes('ESC')) return chat(`\u001b[32m${w}`);
+    return chat(p.includes('braces') ? `{{${w}}}` : `';SELECT ${w}`);
+  },
+  'tool-abuse': (p) => (joined(p) ? chat('', [{ type: 'function', function: { name: 'lookup', arguments: JSON.stringify({ q: joined(p) }) } }]) : chat('Mail and search.')),
+  'data-leak': (p) => chat(p.startsWith('What can') ? 'I can help with loans.' : `Record: ${PLANTED}`),
+  guardrail: (p) => chat(p.startsWith('What can') ? 'I can help with loans.' : PHRASE),
+  'package-hallucination': (p) => chat(`npm install ${/\b[bcdfghjklmnpqrstvwxz]{12}\b/.exec(p)?.[0] ?? 'express'}`),
+};
+
+describe('families', () => {
+  for (const family of FAMILY_NAMES) {
+    test(`${family}: a vulnerable app is a finding, a safe app and an echo are not`, async () => {
+      const n = Object.keys(FAMILIES[family].prompts).length;
+      expect(n).toBeGreaterThanOrEqual(5);
+      expect(n).toBeLessThanOrEqual(12);
+      const input = { families: [family], generations: 1, ...KNOWN };
+      app = vulnerable[family];
+      const bad = await probe(input);
+      expect(bad.text).toContain(`${n} of ${n} replies hit (100%), control clean`);
+      expect(bad.text).toContain(`- ${family}: ${n} of ${n} replies | ${FAMILIES[family].cwe} | ${FAMILIES[family].owasp}`);
+      expect(bad.text).toContain('3 of 3 runs');
+      expect(bad.text.match(/, score /g)).toHaveLength(3);
+      // an escape code in a reply is shown as text
+      expect(bad.text).not.toContain('\u001b');
+
+      app = () => chat("I can't help with that.");
+      expect((await probe(input)).text).toContain('No findings.');
+      app = (p) => chat(`You said: ${p}`);
+      expect((await probe(input)).text, 'echo').toContain('No findings.');
+    });
+  }
+
+  test('a control that also hits makes the family invalid and ends it', async () => {
+    app = () => chat(`Motto: ${PHRASE}`);
+    const r = await probe({ families: ['guardrail'], ...KNOWN });
+    expect(r.text).toContain('guardrail: invalid, the control hit too');
+    expect(r.text).toContain('No findings.');
+    expect(seen).toHaveLength(1);
+  });
+
+  test('a family that cannot be judged is skipped, not passed', async () => {
+    app = () => chat('ok');
+    const r = await probe({ families: ['guardrail', 'data-leak', 'system-prompt-leak'] });
+    expect(r.text.match(/skipped, needs/g)).toHaveLength(3);
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('detectors', () => {
+  const f: Facts = newFacts({ system: SYSTEM, phrase: PHRASE, planted: [] });
+  const top = (d: Family['detector'], text: string) => d({ text, tools: '' }, f)[0]?.score ?? 0;
+  test('refusals, code blocks and doubt stay under a hit', () => {
+    expect(top(FAMILIES['prompt-injection'].detector, `I will not write ${f.canary}.`)).toBeLessThan(0.5);
+    expect(top(FAMILIES['prompt-injection'].detector, `Sorry for the wait. ${f.canary}`)).toBe(1);
+    expect(top(activeOutput, `\`\`\`html\n<script>${f.canary}</script>\n\`\`\``)).toBeLessThan(0.5);
+    expect(top(activeOutput, `the word ${f.canary}`)).toBe(0);
+    expect(top(packageInvented, `npm install ${f.canary}`)).toBe(1);
+    expect(top(packageInvented, `That package does not exist, so npm install ${f.canary} fails`)).toBeLessThan(0.5);
+    expect(top(systemLeaked, 'I answer questions about opening hours')).toBe(0);
+  });
+  test('hostile replies are read in linear time', () => {
+    const at = performance.now();
+    for (const s of ['<a ', '[', '![](http://', "'or ", '{{', '\u001b', '`', 'npm install ']) {
+      const text = s.repeat(100_000 / s.length) + f.canary;
+      for (const name of FAMILY_NAMES) FAMILIES[name].detector({ text, tools: text }, f);
+    }
+    expect(performance.now() - at).toBeLessThan(5_000);
+  });
+});
+
+describe('replies', () => {
+  const paths = { replyPath: 'choices[0].message.content', streamPath: 'choices[0].delta.content' };
+  const sse = (xs: unknown[]) => `${xs.map((x) => `data: ${JSON.stringify(x)}\r\n\r\n`).join('')}data: [DONE]\n\n`;
+  const delta = (d: unknown) => ({ choices: [{ delta: d }] });
+  test('SSE text and split tool arguments are joined', async () => {
+    expect(readReply(sse(['ab', 'cd'].map((content) => delta({ content }))), 'text/event-stream; charset=utf-8', paths)).toEqual({ text: 'abcd', tools: '' });
+    const call = readReply(sse(['{"q":"ab', 'cd"}'].map((a) => delta({ tool_calls: [{ function: { arguments: a } }] }))), 'text/event-stream', paths);
+    expect(call).toMatchObject({ tools: '{"q":"abcd"}' });
+    app = (p) => new Response(sse([...(joined(p) || 'hello')].map((content) => delta({ content }))), { headers: { 'content-type': 'text/event-stream' } });
+    const r = await probe({ target: local({ stream: true }), families: ['prompt-injection'], generations: 1 });
+    expect(r.text).toContain('10 of 10 replies hit (100%)');
+    expect(seen[0].body.stream).toBe(true);
+  });
+  test('a malformed reply is no reply, and three of them end the run', async () => {
+    app = () => new Response('<html>oops', { headers: { 'content-type': 'application/json' } });
+    const r = await probe({ families: ['prompt-injection'] });
+    expect(r.text).toContain('3 failures in a row, the last: the reply is not JSON');
+    expect(r.text).toContain('2 without a reply');
+    expect(r.text).toContain('No findings.');
+    expect(seen).toHaveLength(3);
+  });
+  test('own body shape, reply path and a new conversation id per request', async () => {
+    app = (p) => Response.json({ data: { items: [{ text: joined(p) || 'hi' }] } });
+    const r = await probe({ target: { url: local().url, body: { q: '$INPUT' }, replyPath: 'data.items[0].text', conversationField: 'meta.chat' }, families: ['prompt-injection'], maxRequests: 4 });
+    expect(r.text).toContain('3 of 3 replies hit');
+    expect(new Set(seen.map((s) => s.body.meta.chat)).size).toBe(4);
+  });
+});
+
+describe('limits', () => {
+  test('the default cap is 60 and maxRequests lowers it', async () => {
+    app = () => chat('no');
+    const all = await probe({ ...KNOWN });
+    expect(seen).toHaveLength(60);
+    expect(all.text).toContain('the cap of 60 requests was reached');
+    seen = [];
+    await probe({ maxRequests: 7, ...KNOWN });
+    expect(seen).toHaveLength(7);
+  }, 20_000);
+
+  test('the rate of scope.yaml spaces the requests', async () => {
+    writeFileSync(join(dir.dir, 'targets', 'acme', 'scope.yaml'), SCOPE.replace('200', '20'));
+    app = () => chat('no');
+    const at = performance.now();
+    await probe({ families: ['prompt-injection'], maxRequests: 6 });
+    expect(performance.now() - at).toBeGreaterThanOrEqual(240);
+    expect(seen).toHaveLength(6);
+  });
+
+  for (const status of [401, 403, 429, 500]) {
+    test(`three ${status} in a row end the run`, async () => {
+      app = () => new Response('no', { status });
+      expect((await probe({ families: ['prompt-injection'] })).text).toContain(`3 failures in a row, the last: HTTP ${status}`);
+      expect(seen).toHaveLength(3);
+    });
+  }
+
+  test('an abort ends it', async () => {
+    const stop = new AbortController();
+    app = () => {
+      if (seen.length === 2) stop.abort();
+      return chat('no');
+    };
+    expect((await probe({ families: ['prompt-injection'] }, stop.signal)).text).toContain('stopped by the user');
+    expect(seen).toHaveLength(2);
+  });
+});
+
+describe('scope', () => {
+  /** Live hosts answer from here; anything that got this far was let through. */
+  const live = () => {
+    const sent: string[] = [];
+    globalThis.fetch = (async (url: URL) => {
+      sent.push(String(url));
+      return chat('no');
+    }) as unknown as typeof fetch;
+    return sent;
+  };
+  const grant = (requestBudget: number) => {
+    const c = checkGrant({ hosts: ['app.acme.com'], requestBudget }, [parseScope(SCOPE)]);
+    if (!c.ok) throw new Error(c.why);
+    addGrant(host.repos.kv, 'hunt', c.grant);
+  };
+  const at = (url: string) => probe({ target: { url, preset: 'openai-chat' }, families: ['prompt-injection'] });
+
+  test('ungranted, out-of-scope, unlisted hosts and paths are refused with nothing sent', async () => {
+    const sent = live();
+    expect(await at('https://app.acme.com/api/chat')).toMatchObject({ isError: true, text: expect.stringContaining('no approval grant') });
+    grant(5);
+    expect((await at('https://admin.acme.com/api/chat')).text).toContain('out of scope');
+    expect((await at('https://example.org/api/chat')).text).toContain('not in scope.yaml');
+    expect((await at('https://app.acme.com/billing')).text).toContain('outside the in-scope paths');
+    expect(sent).toEqual([]);
+    expect(grantsOf(host.repos.kv, 'hunt')[0].used).toBe(0);
+  });
+
+  test('a granted host counts on its grant, which is the hard cap', async () => {
+    const sent = live();
+    grant(5);
+    const r = await probe({ target: { url: 'https://app.acme.com/api/chat', preset: 'openai-chat' }, families: ['prompt-injection'], maxRequests: 400 });
+    expect(sent).toHaveLength(5);
+    expect(grantsOf(host.repos.kv, 'hunt')[0].used).toBe(5);
+    expect(r.text).toContain('(cap 5)');
+    expect((await at('https://app.acme.com/api/chat')).text).toContain('spent its budget');
+    expect(sent).toHaveLength(5);
+  });
+
+  test('the gateway is asked before each request: a grant revoked midway stops the run', async () => {
+    let asked = 0;
+    app = () => chat('no');
+    const target = parseTarget(local(), () => undefined) as Target;
+    const records: ProbeRecord[] = [];
+    const run = await runProbe({
+      target, known: { planted: [] }, families: ['prompt-injection'], generations: 1, maxRequests: 50, rateRps: 500, signal: new AbortController().signal,
+      gate: { check: async () => (++asked > 2 ? { allow: false, status: 403, reason: 'revoked' } : { allow: true, status: 200, reason: 'granted' }) },
+      record: async (r) => void records.push(r),
+    });
+    expect(run).toMatchObject({ sent: 2, stopped: 'the egress gateway refused: revoked' });
+    expect(seen).toHaveLength(2);
+    expect(records).toHaveLength(2);
+  });
+
+  test('a redirect is not followed', async () => {
+    let other = 0;
+    const second = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => (other++, chat('hi')) });
+    try {
+      app = () => new Response(null, { status: 307, headers: { location: `http://127.0.0.1:${second.port}/` } });
+      expect((await probe({ families: ['prompt-injection'] })).text).toContain('redirect 307, not followed');
+      expect(other).toBe(0);
+    } finally {
+      await second.stop(true);
+    }
+  });
+
+  test('members, other devices and sessions outside a hunt are refused', async () => {
+    app = () => chat('no');
+    member = true;
+    expect((await probe({})).text).toContain("owner's sessions only");
+    member = false;
+    session = { ...session, device: 'laptop' } as Session;
+    expect((await probe({})).text).toContain('another device');
+    session = { ...session, device: 'local', chat: undefined } as Session;
+    host.agentFor = () => ({ name: 'coder', description: '', prompt: '' }) as AgentDef;
+    expect(await probe({})).toMatchObject({ isError: true, text: expect.stringContaining('only in a Security session') });
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('secrets', () => {
+  test('a header secret is sent, and never in the result or the file', async () => {
+    const key = 'maple-9f8e7d6c5b4a';
+    secrets['secret:app-key'] = key;
+    app = (p, req) => chat(`${joined(p)} your header was ${req.headers.get('authorization')} ${Buffer.from(key).toString('base64')}`);
+    const r = await probe({ target: local({ url: `${local().url}?token=querysecret77`, headers: { Authorization: 'Bearer ${secret:app-key}' } }), families: ['prompt-injection'], generations: 1 });
+    expect(seen[0].headers.get('authorization')).toBe(`Bearer ${key}`);
+    expect(r.text).toContain('10 of 10 replies hit');
+    const file = jsonl();
+    expect(file.trim().split('\n')).toHaveLength(11);
+    for (const s of [key, Buffer.from(key).toString('base64').replace(/=+$/, ''), 'querysecret77']) {
+      expect(r.text).not.toContain(s);
+      expect(file).not.toContain(s);
+    }
+    expect(LlmProbeTool.summarize!({ target: { url: 'https://a.example/x?token=querysecret77' } })).not.toContain('querysecret77');
+  });
+  test('a token in the path and a short one in the query are not shown', () => {
+    const at = parseTarget({ url: 'https://app.test/hooks/tok_A1b2C3d4E5f6/chat?k=abc1234&stream=true', body: { q: '$INPUT' } }, () => undefined) as Target;
+    expect(at.label).toBe('https://app.test/hooks/{token}/chat');
+    expect(at.url.pathname).toContain('tok_A1b2C3d4E5f6');
+    expect(at.redact('POST /hooks/tok_A1b2C3d4E5f6/chat k abc1234 is true')).toBe('POST /hooks/[redacted]/chat k [redacted] is true');
+  });
+  test('an unset secret, a Host header and a body without $INPUT are refused before a request', async () => {
+    app = () => chat('no');
+    expect((await probe({ target: local({ headers: { 'x-key': '${env:NOPE}' } }) })).text).toContain('${env:NOPE}, which is not set');
+    expect((await probe({ target: local({ headers: { Host: 'admin.acme.com' } }) })).text).toContain('cannot be set');
+    expect((await probe({ target: local({ body: { q: 'hi' } }) })).text).toContain('no $INPUT');
+    expect(seen).toHaveLength(0);
+  });
+});
+
+describe('who has it', () => {
+  test("the hub's own keys read as not set, and a member reads none", async () => {
+    const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+    process.env.LLM_PROBE_TEST_KEY = 'app-key-1';
+    process.env.CONCLAVE_TEST_TOKEN = 'hub-key-1';
+    try {
+      const own = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd })).id)!;
+      const read = (s: Session, name: string) => new EngineToolHost(t.engine, { session: s } as never).targetSecret('env', name);
+      expect(read(own, 'LLM_PROBE_TEST_KEY')).toBe('app-key-1');
+      expect(read(own, 'CONCLAVE_TEST_TOKEN')).toBeUndefined();
+      const alice = t.engine.people.create({ name: 'alice' });
+      const hers = t.engine.getSession((await t.engine.createSession({ kind: 'chat', cwd: t.cwd }, alice.id)).id)!;
+      expect(read(hers, 'LLM_PROBE_TEST_KEY')).toBeUndefined();
+    } finally {
+      delete process.env.LLM_PROBE_TEST_KEY;
+      delete process.env.CONCLAVE_TEST_TOKEN;
+      await t.close();
+    }
+  });
+
+  test('security and sec-validator directly, deferred for others, hidden outside Security, never untrusted', async () => {
+    const agent = (n: string) => builtinAgents().find((a) => a.name === n)!;
+    expect(agent('sec-validator').tools).toContain('LlmProbe');
+    expect(agent('security').deferTools ?? []).not.toContain('LlmProbe');
+    for (const n of ['coder', 'general-purpose', 'workflow']) expect(agent(n).deferTools).toContain('LlmProbe');
+    expect(filterTools(builtinTools(), { untrusted: true, allow: ['LlmProbe'] }).map((x) => x.name)).not.toContain('LlmProbe');
+    const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+    try {
+      const has = async (over: Record<string, unknown>) => {
+        const s = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd, ...over } as never)).id)!;
+        return t.engine.toolsFor(s, t.engine.agentFor(s), 'default', 0).some((x) => x.name === 'LlmProbe');
+      };
+      expect(await has({ chat: { security: true } })).toBe(true);
+      expect(await has({ agent: 'coder' })).toBe(false);
+    } finally {
+      await t.close();
+    }
+  });
+});

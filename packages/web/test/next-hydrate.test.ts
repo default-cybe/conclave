@@ -6,13 +6,16 @@
  *
  *   bun test packages/web/test/next-hydrate.test.ts
  */
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
 import { NEXT_DEFAULTS, type MeDto } from '@conclave/core/client/people';
 import { hydrateNext } from '../src/lib/next/prefs';
 import { useHub } from '../src/store/store';
 import { useUi } from '../src/store/ui';
 
 const boot = { id: 'acc_owner', name: 'kai', role: 'owner', next: true, preferences: { next: { ...NEXT_DEFAULTS } } } as unknown as MeDto;
+
+// the store is shared with the other test files: a pin left here shows in their model lists
+afterAll(() => useHub.setState({ me: undefined }));
 
 describe('hydrateNext', () => {
   test('pinning a model after switching to Next keeps Next', () => {

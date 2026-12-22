@@ -76,7 +76,7 @@ Map the surface. Run commands that only read (`rg`, `git log`, `git show`, `ls`,
 - The hunt classes this target triggers (the hunt-classes skill): each with the file:line or command output that shows it, strongest first. Each one starts a sweep, so leave out a class you have no evidence for.
 - The newest and least-audited feature: `git log --since` on the source tree, newest first. Hardened cores are rarely where the bug is.
 - Variant lane: fetch the advisory and the fix commit from a real source (github-mcp, osv-mcp, the vendor's notes) and keep each URL. Never cite an id you did not fetch.
-- Web lane: Caido history and sitemap only. RE lane: REA decompile and diff (tool-rea-ghidra-diff).
+- Web lane: `targets/<t>/endpoints.json` when it is there (what browser_capture recorded), Caido history and sitemap only. RE lane: REA decompile and diff (tool-rea-ghidra-diff).
 
 Write the evidence brief to `targets/<t>/brief.md` and nowhere else. Never write inside the target's own checkout. The brief has four parts: facts (each with file:line or a command and its output), open questions, checks not to repeat, and the version you read (tag or image digest; HEAD often differs from what ships).
 

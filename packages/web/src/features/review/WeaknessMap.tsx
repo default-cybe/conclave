@@ -1,7 +1,7 @@
 /**
  * The weakness catalogue as a map (ClassificationReference.tsx): each of
  * MITRE's weaknesses is a mark, grouped round its pillar and joined to its
- * parent. A filled mark is swept by a hunt class, a hollow one is a gap, and
+ * parent. A filled mark is swept by a hunt class, a hollow one is not, and
  * the more CVEs MITRE cites for it the bigger it is. Places come from cwe.json.
  *
  * React Flow only pans and zooms here: the marks are one SVG, because a DOM
@@ -13,9 +13,10 @@
 import '@xyflow/react/dist/base.css';
 import './weakness-map.css';
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { ReactFlow, ReactFlowProvider, useReactFlow, useStore, ViewportPortal } from '@xyflow/react';
+import { getViewportForBounds, ReactFlow, ReactFlowProvider, useReactFlow, useStore, ViewportPortal } from '@xyflow/react';
 import { cn } from '@/lib/text';
 import { plural } from '@/lib/format';
+import { useIsMobile } from '@/lib/hooks';
 import { MapControls } from './MapControls';
 import type { Weakness, Weaknesses } from './classification';
 
@@ -107,10 +108,43 @@ interface MapProps {
   onClear: () => void;
 }
 
-export function WeaknessMap(props: MapProps) {
+/** The same map for a phone: the groups in centred rows, largest first, each with room for its name at the zoom a phone opens on. */
+export function stacked(all: Weaknesses): Weaknesses {
+  const ROW = 1900;
+  const NAME = 120;
+  // a letter is about 40 units wide there; 4 more for the count
+  const cell = (g: Group) => Math.max(2 * g.r + 40, (shortName(g.root).length + 4) * 40);
+  const wide = (row: Group[]) => row.reduce((n, g) => n + cell(g), 0);
+  const rows: Group[][] = [];
+  for (const g of groupsOf(all).sort((a, b) => b.r - a.r)) {
+    const row = rows.at(-1);
+    if (row && wide(row) + cell(g) <= ROW) row.push(g);
+    else rows.push([g]);
+  }
+  const byId = new Map(all.byId);
+  let top = 0;
+  for (const row of rows) {
+    const high = 2 * row[0].r;
+    let left = -wide(row) / 2;
+    for (const g of row) {
+      const dx = left + cell(g) / 2 - g.x;
+      const dy = top + NAME + high / 2 - g.y;
+      for (const w of g.list) byId.set(w.id, { ...w, x: w.x + dx, y: w.y + dy });
+      left += cell(g);
+    }
+    top += NAME + high;
+  }
+  return { ...all, byId };
+}
+
+export function WeaknessMap({ all: wide, found, picked, ...rest }: MapProps) {
+  const phone = useIsMobile();
+  const all = useMemo(() => (phone ? stacked(wide) : wide), [wide, phone]);
+  // the caller's weaknesses, at the places drawn here
+  const here = useMemo(() => found?.map((w) => all.byId.get(w.id)!), [all, found]);
   return (
     <ReactFlowProvider>
-      <Board {...props} />
+      <Board all={all} found={here} picked={picked && all.byId.get(picked.id)} {...rest} />
     </ReactFlowProvider>
   );
 }
@@ -152,7 +186,9 @@ function Board({ all, found, picked, onPick, onClear }: MapProps) {
     // around one mark or a few, keep enough of the map to see where they are
     const w = Math.max(700, Math.max(...xs) - Math.min(...xs) + 120);
     const h = Math.max(420, Math.max(...ys) - Math.min(...ys) + 120);
-    void flow.fitBounds({ x: middle(xs) - w / 2, y: middle(ys) - h / 2, width: w, height: h }, { padding: 0.02, duration: 250 });
+    // on a narrow map the controls would cover the last group
+    const padding = width < 480 ? ({ x: 0.02, top: 0.02, bottom: '44px' } as const) : 0.02;
+    void flow.setViewport(getViewportForBounds({ x: middle(xs) - w / 2, y: middle(ys) - h / 2, width: w, height: h }, width, height, ZOOM.min, ZOOM.max, padding), { duration: 250 });
   };
 
   // open on everything, or on what the search found
@@ -188,8 +224,8 @@ function Board({ all, found, picked, onPick, onClear }: MapProps) {
         className="wm-map"
         nodes={NONE}
         edges={NONE}
-        minZoom={0.1}
-        maxZoom={3}
+        minZoom={ZOOM.min}
+        maxZoom={ZOOM.max}
         nodesDraggable={false}
         nodesConnectable={false}
         proOptions={{ hideAttribution: true }}
@@ -227,7 +263,7 @@ function Board({ all, found, picked, onPick, onClear }: MapProps) {
                 tabIndex={0}
                 aria-label={`${PILLARS[g.root.id] ?? g.root.name}: ${plural(g.list.length - 1, 'weakness', 'weaknesses')}, ${g.list.filter(swept).length} swept by a hunt`}
                 className={cn('wm-pillar', lit && !lit.has(g.root.id) && 'is-dim')}
-                style={{ fontSize: 14 / zoom, strokeWidth: 5 / zoom }}
+                style={{ fontSize: (width < 480 ? 12 : 14) / zoom, strokeWidth: 5 / zoom }}
                 onClick={() => open(g)}
                 onKeyDown={(e) => {
                   if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -249,5 +285,6 @@ function Board({ all, found, picked, onPick, onClear }: MapProps) {
 }
 
 const middle = (at: number[]) => (Math.min(...at) + Math.max(...at)) / 2;
+const ZOOM = { min: 0.1, max: 3 };
 const NONE: never[] = [];
 const line = (a: Weakness, b: Weakness) => `M${a.x} ${a.y}L${b.x} ${b.y}`;

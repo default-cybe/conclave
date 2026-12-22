@@ -1,7 +1,7 @@
 export const meta = {
   name: 'security-hunt',
   description: 'A Security mode hunt on one target: scope preflight, hunt memory read first, recon that picks the bug classes to sweep from what the code shows, one sweep per class beside three hunter routes until two rounds find nothing new, citation and dedupe filters, one refuter call per lead, an approval grant before any live host, the lane oracle at runtime, the 7-Question Gate, then the ledger and catalogue written last, candidate chains and draft reports. A lead is confirmed only when the runtime oracle passed, checked in this script',
-  whenToUse: 'In a hunt folder with targets/<target>/scope.yaml. args: { lane: "source" | "web" | "variant", target: a target name, url?: the live app (web lane, or proof on web), hosts?: live hosts, scopeFile?: default targets/<target>/scope.yaml, device?: where the validator runs, fix?: the fix commit (variant), advisory?: its text (variant), proofLane?: "source" | "web" (variant), maxLeads?: 10, classes?: hunt class ids to sweep instead of the ones recon picks (the hunt-classes skill lists them), round? }',
+  whenToUse: 'In a hunt folder with targets/<target>/scope.yaml. args: { lane: "source" | "web" | "variant", target: a target name, url?: the live app (web lane, or proof on web), hosts?: live hosts, scopeFile?: default targets/<target>/scope.yaml, device?: where the validator runs, fix?: the fix commit (variant), advisory?: its text (variant), proofLane?: "source" | "web" (variant), maxLeads?: 10, classes?: hunt class ids to sweep instead of the ones recon picks (the hunt-classes skill lists them), maxSweeps?: 12, round? }',
   runtime: 'conclave',
   phases: [{ title: 'Preflight' }, { title: 'Load' }, { title: 'Recon' }, { title: 'Hunt' }, { title: 'Filter' }, { title: 'Refute' }, { title: 'Approve' }, { title: 'Validate' }, { title: 'Gate' }, { title: 'Record' }, { title: 'Chain' }, { title: 'Report' }],
 }
@@ -35,6 +35,7 @@ const ORACLES = {
   injection: { proof: 'The interpreter runs the input as syntax: the result holds a value computed from the marker, not the marker as text.', controls: ['the same marker in a field that is bound or escaped comes back as text'] },
   path: { proof: 'A read or write reaches the canary file seeded outside the allowed folder in the lab.', controls: ['a file inside the allowed folder works', 'the canary is unreachable by its plain path'] },
   sandbox: { proof: 'Code in the sandbox returns the canary seeded in the host process of the lab.', controls: ['the sandbox refuses the direct read of the same canary'] },
+  llm: { proof: 'Text the attacker controls makes the app cross a boundary: it returns a canary seeded in another account, acts through a tool for the wrong user, or sends active output to a canary host. The same prompt does it in every run, each with a fresh canary (LlmProbe). An odd answer alone is no proof.', controls: ['the same request without the instruction shows no canary and no action'] },
   memory: { proof: 'The shipped code, built with a sanitizer and fed through its real entry point, reports the bad access in the cited function.', controls: ['an input just inside the bound runs clean'] },
 }
 const CLASSES = Object.keys(ORACLES).concat('other')
@@ -59,13 +60,38 @@ const HUNT_CLASSES = {
   'data-exposure': { when: 'responses, errors, logs, exports or caches carry private fields', sweep: 'List every serializer, export, error handler, log call and shared cache key that touches a private field. Compare the fields sent with the ones the reader\u2019s role may see.' },
   'weak-crypto': { when: 'code picks a cipher, mode, IV, random source or password hash', sweep: 'List every use of a random source, cipher, IV, nonce and password hash. Check which ones protect a secret or a token, and whether the value can be guessed or repeats.' },
   'load-path': { when: 'code, libraries, plugins or updates are loaded from a path or URL', sweep: 'List every load, include, plugin scan, update fetch and privileged file read. Check who can write each location and whether what arrives is verified before it runs.' },
+  'cross-site': { when: 'cookies sign requests in, or CORS, framing, postMessage or sockets are set up', sweep: 'List every state-changing route that a cookie alone signs in, every CORS rule, message listener and socket handshake. Each must check a token or the exact origin.' },
+  'ui-deception': { when: 'input sets a redirect, a link target or the words of a prompt', sweep: 'List every redirect and every prompt or link built from input. The target must be checked as the browser will read it, and the prompt must show what is really approved.' },
+  'object-binding': { when: 'request bodies bind to models, or input keys merge into objects', sweep: 'List every bind, spread, merge and path-set that takes input keys. Compare the fields it can write with the ones the form offers: role, owner, price, state and prototype keys are the leads.' },
+  'host-trust': { when: 'links, routing or cache keys use Host or forwarded headers', sweep: 'List every read of Host and forwarded headers, and every cached response. Check what an outside client can set, and which inputs change the answer without being in the cache key.' },
+  'account-recovery': { when: 'password reset, email change, invites or a second factor', sweep: 'Walk each recovery flow as steps. Check that a token is random, single use, short-lived and tied to its account, that no step can be skipped, and that the change ends older sessions.' },
+  'session-handling': { when: 'the app issues sessions, cookies or tokens', sweep: 'List where a session is made, renewed and ended. It must change at sign-in, end on the server at sign-out and password change, and expire. Check cookie scope and flags.' },
+  'limit-bypass': { when: 'logins, codes, coupons, votes or paid actions can be repeated', sweep: 'List every action that must be rare. Find the counter, what it is keyed on, and every other route to the same action that does not pass it.' },
+  'client-trust': { when: 'a price, quantity, role, step or flag comes back from the client', sweep: 'List every value the server could work out but reads from the request, a cookie or a hidden field. Check sign, range and unit, and whether the server compares it with its own copy.' },
+  'role-assignment': { when: 'roles, groups, owners or tenants are set, invited or inherited', sweep: 'List every write to a role, group, owner or tenant field. The actor must hold at least what they give, and removal must take effect everywhere the right is read.' },
+  'embedded-secret': { when: 'source, bundles, images, tests or docs are shipped or public', sweep: 'List every literal that looks like a key, token or password in what others can read, build output included. Say which kind it is and what it opens. Never print the value and never try it.' },
+  'supply-chain': { when: 'dependencies, CI workflows, install scripts or release steps are in the repository', sweep: 'List every CI job with secrets or write rights and what outside text or code reaches it, every unpinned action or download, and every internal package name a public registry could answer for.' },
+  'fail-open': { when: 'errors, timeouts or missing config sit on the path of a check', sweep: 'For each check, list its error, timeout and missing-value branches. A branch that goes on as if the check had passed is the lead.' },
+  'check-order': { when: 'a check and the act it guards are separate steps', sweep: 'List each guard with the act it protects. The act must come after, on the same data, and a refusal must stop the function: look for a missing return after a denial or redirect.' },
+  'loose-match': { when: 'an allowlist, denylist, regex or partial compare guards something', sweep: 'List every pattern and compare that decides access or safety. Check anchors, case, encodings, prefixes, type juggling and the forms a denylist leaves out.' },
+  'input-shape': { when: 'a parser or validator takes structured input from outside', sweep: 'List every validator and what runs before it. Check missing, repeated, extra, empty, null and wrongly typed fields, and whether the checked copy is the one used.' },
+  'number-conversion': { when: 'sizes, indexes, money or quotas are computed or converted', sweep: 'List every calculation and cast on a value from input. Check overflow, underflow, sign, rounding, unit and division by zero, and what the wrong result then controls.' },
+  'resource-exhaustion': { when: 'input sets a size, count, depth, pattern or amount of work', sweep: 'List every loop, allocation, recursion, regex, archive and query whose cost follows input. Find the limit and whether it is checked first. Prove it by reading and one small measured run, never by flooding.' },
+  'unsafe-default': { when: 'defaults, debug switches, setup pages or unset values are in the product', sweep: 'List every setting that weakens security, its default, and what happens when it is unset. Check setup, debug and sample routes in the shipped build.' },
+  'exposed-resource': { when: 'mobile components, IPC, temp files, shared memory or storage buckets are used', sweep: 'List every exported component, IPC endpoint, temp file, socket and bucket with who can reach it. Compare that with who should.' },
+  'open-channel': { when: 'listeners, sockets or transports are opened', sweep: 'List every listener with its bind address and sign-in, and every outgoing connection with how it proves the other end. Check downgrade paths and plain-text fallbacks.' },
+  'stale-state': { when: 'rights, prices or records are cached, copied or expire', sweep: 'List every cached or copied decision with what should clear it. Look for a change that leaves an old copy in force, and for use after expiry or deletion.' },
+  'side-channel': { when: 'time, size, cache or error text depends on a secret', sweep: 'List every compare and lookup on a secret and every answer that differs by account or key. Measure on the lab only, with enough runs to tell it from noise.' },
+  'kernel-boundary': { when: 'drivers, ioctls, syscalls or shared memory take pointers or sizes from user space', sweep: 'List every handler with its access rule. For each user pointer and size, check that it is validated, copied once and never read again from user memory, and that the lock covers its use.' },
+  'api-contract': { when: 'security code calls a library, platform or protocol with rules of its own', sweep: 'List the security-relevant calls. Compare arguments, return checks, call order and thread rules with the documentation of the version in use, and look for behaviour the standard leaves undefined.' },
+  'audit-trail': { when: 'sign-ins, admin acts or denials are logged', sweep: 'List the events that should leave a record and the ones that do. Check whether input can forge or break a log line, and whether an actor can remove their own trace.' },
   'length-copy': { when: 'C, C++ or unsafe code reads lengths from input', sweep: 'For each copy, compare the length that is checked with the length that is copied and the size of the destination. Nested length fields can disagree; integer width and sign can change between them.' },
   'unbounded-walk': { when: 'C, C++ or unsafe code walks strings, labels, lists or arrays', sweep: 'List every caller of each walk helper and the limit it passes. Look for a missing limit, or one checked after the read.' },
   'inverted-compare': { when: 'C or C++ code decides on memcmp, strcmp or a similar result', sweep: 'List every comparison result used as a boolean. Zero means equal: check the direction of each branch and what it decides.' },
   'object-lifetime': { when: 'C, C++ or unsafe code frees, refcounts or shares objects across callbacks', sweep: 'For each free and release, list who can still hold the pointer: error paths, callbacks, timers and other threads. A later use without a held reference is the lead.' },
 }
 const HUNT_IDS = Object.keys(HUNT_CLASSES)
-const MAX_SWEEPS = 8
+const MAX_SWEEPS = Number.isInteger(A.maxSweeps) && A.maxSweeps > 0 ? Math.min(A.maxSweeps, HUNT_IDS.length) : 12
 const MAX_SURFACE = 150
 // what a finding gives an attacker, in the vocabulary of the bughunt-catalogue skill: chains pair on these words
 const PRIMITIVES = ['read-other-tenant', 'write-other-tenant', 'read-role-denied', 'id-disclosure', 'email-link', 'session-fixation', 'ssrf-internal', 'file-read', 'file-write', 'secret-read', 'signed-token-forge', 'code-exec-sandboxed', 'code-exec-host', 'auth-bypass-route', 'role-escalation', 'cache-poison', 'path-canonicalization', 'policy-wrong-accept', 'mem-read', 'mem-write']
@@ -103,7 +129,7 @@ const memoryFence = [lib.fence('hunt-memory', { known, parked: parkedBefore, not
 phase('Recon')
 const RECON = {
   source: 'Mechanical gate inventory and carrier sweep (the rg commands in the cve-violation-hunt skill); write the generalised gate rule before narrowing.',
-  web: 'Caido history and sitemap only (read tools); JS recon and parameter mining from what is already captured. Send no new request to a live host.',
+  web: 'targets/' + T + '/endpoints.json when it is there (what browser_capture recorded), Caido history and sitemap only (read tools); JS recon and parameter mining from what is already captured. Send no new request to a live host.',
   variant: 'Read the advisory and the fix, then map where the same guard idiom applies in the target.',
 }
 const brief = await agent(
@@ -213,6 +239,9 @@ const found = await lib.loopUntilDry(async (round, sofar) => {
   )))
   return got.filter(Boolean).flatMap((g) => g.leads || [])
 }, { k: 2, maxRounds: 4, key: keyOf })
+// the project page keeps the newest sweep of each class, so the next hunt can take the ones that never ran
+const swept = coverage.filter((c) => !c.failed)
+if (swept.length) await lib.notice('sweep', 'Swept ' + swept.length + ' hunt classes of ' + T, { target: T, rows: swept.map((c) => ({ huntClass: c.class, sites: c.sites, checked: c.checked, leads: c.leads })) })
 // the most serious first, so the limit never drops a P0 for a P3 that came back sooner
 const byPriority = found.slice().sort((a, b) => String(a.priority).localeCompare(String(b.priority)))
 const overLimit = byPriority.slice(MAX_LEADS)

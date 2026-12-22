@@ -32,8 +32,15 @@ const USAGE: Record<string, { text: string; warn?: boolean }> = {
   Prohibited: { text: 'Prohibited: MITRE says not to map a finding to it. Use a more specific weakness.', warn: true },
 };
 
-type Filter = 'all' | 'swept' | 'not';
-const passes = (w: Weakness, f: Filter) => f === 'all' || !!w.hunts.length === (f === 'swept');
+type Filter = 'all' | 'swept' | 'gap' | 'out';
+const reach = (w: Weakness): Filter => (w.hunts.length ? 'swept' : w.out ? 'out' : 'gap');
+const passes = (w: Weakness, f: Filter) => f === 'all' || reach(w) === f;
+
+const OUT: Record<string, string> = {
+  hardware: 'No hunt looks for it: finding it takes the chip, its design files or lab equipment.',
+  style: 'No hunt looks for it: it is about how code is written or documented, and gives an attacker nothing by itself.',
+  heading: 'No hunt names it: it is a heading. The hunts sweep the weaknesses under it.',
+};
 
 /** Every weakness under this one, once each: a weakness can have several parents. */
 function under(all: Weaknesses, id: number): Weakness[] {
@@ -75,20 +82,22 @@ function Catalogue({ all }: { all: Weaknesses }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [picked, setPicked] = useState<number>();
+  // ?cwe= opens on one weakness: a project's Weaknesses tab links here
+  const [picked, setPicked] = useState<number | undefined>(() => all.byId.get(Number(new URLSearchParams(globalThis.location?.search).get('cwe')))?.id);
   // a narrow desk shows the list or the picked weakness, not both
-  const [reading, setReading] = useState(false);
+  const [reading, setReading] = useState(picked !== undefined);
   const listRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
 
   const every = useMemo(() => [...all.byId.values()], [all]);
   const below = useMemo(() => new Map(every.map((w) => [w.id, under(all, w.id)])), [all, every]);
-  const swept = every.filter((w) => w.hunts.length).length;
+  const count = (list: Weakness[], f: Filter) => list.filter((w) => passes(w, f)).length;
+  const why = (reason: string) => every.filter((w) => w.out === reason).length;
+  const gaps = count(every, 'gap');
 
   const q = query.trim();
   const found = useMemo(() => (q ? findWeaknesses(all, q) : every), [all, every, q]);
   const shown = useMemo(() => found.filter((w) => passes(w, filter)), [found, filter]);
-  const foundSwept = found.filter((w) => w.hunts.length).length;
   const chosen = picked === undefined ? undefined : all.byId.get(picked);
 
   // the pressed row or link can be gone or hidden by now: move focus to what replaced it
@@ -189,7 +198,7 @@ function Catalogue({ all }: { all: Weaknesses }) {
     <div className="mt-4">
       <div className={cn(reading && view === 'list' && '@max-3xl:hidden')}>
         <p className={cn('m-0 max-w-[80ch] text-fg-3', T13)}>
-          Hunt classes sweep {swept} of {every.length} weaknesses. {every.length - swept} are not swept. Swept means a hunt class looks for it when its trigger shows in the target. It does not mean your code was tested or is safe.
+          Hunt classes sweep {count(every, 'swept')} of {every.length} weaknesses.{gaps > 0 && ` ${gaps} are not swept yet.`} No hunt can find the other {count(every, 'out')}: {why('hardware')} need the chip itself, {why('style')} are about code style, {why('heading')} are headings. Swept means a hunt class looks for it when its trigger shows in the target. It does not mean your code was tested or is safe.
         </p>
         <div className="mt-4 grid gap-3">
           <Input
@@ -215,8 +224,9 @@ function Catalogue({ all }: { all: Weaknesses }) {
               onChange={setFilter}
               options={[
                 { value: 'all', label: 'All', count: found.length },
-                { value: 'swept', label: 'Swept by a hunt', count: foundSwept },
-                { value: 'not', label: 'Not swept', count: found.length - foundSwept },
+                { value: 'swept', label: 'Swept by a hunt', count: count(found, 'swept') },
+                ...(gaps ? [{ value: 'gap' as const, label: 'Not swept', count: count(found, 'gap') }] : []),
+                { value: 'out', label: 'Not for hunts', count: count(found, 'out') },
               ]}
             />
             <Segmented size="sm" label="View" value={view} onChange={setView} options={[{ value: 'map', label: 'Map' }, { value: 'list', label: 'List' }]} />
@@ -281,7 +291,7 @@ function MapKey() {
   return (
     <p aria-label="What the marks mean" className="m-0 mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-fg-3 phone:text-[13px]">
       {key('is-swept', 'Swept by a hunt')}
-      {key('', 'Not swept')}
+      {key('', 'Not for hunts: hardware, code style or a heading')}
       <span>Bigger: more example CVEs</span>
       {key('is-link', 'Above or under the picked one')}
       {key('is-shared', 'Shares an example CVE with it')}
@@ -360,7 +370,7 @@ function Detail({ all, w, titleRef, onPick, onSearch }: { all: Weaknesses; w: We
             {w.level === 'Pillar' && <p className="m-0 mt-1.5 text-fg-3">They list this pillar itself, not everything under it.</p>}
           </>
         ) : (
-          'No hunt class sweeps it.'
+          (OUT[w.out ?? ''] ?? 'No hunt class sweeps it yet.')
         )}
       </Part>
 

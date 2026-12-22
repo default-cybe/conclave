@@ -33,10 +33,10 @@ const REST = { has: 120, on: 125, is: 135, fix: 135, chain: 240 } as const;
 /** How hard a link pulls: the tree holds the shape, a chain only leans. */
 const PULL = { has: 0.09, on: 0.09, is: 0.05, fix: 0.04, chain: 0.01 } as const;
 
-/** `tall` for a phone: the map grows down instead of across. */
-export function layoutNetwork(g: EvGraph, tall = false): EvGraph {
+/** `tall` for a phone: the map grows down instead of across. `flat` for a low, wide frame. */
+export function layoutNetwork(g: EvGraph, tall = false, flat = false): EvGraph {
   // a step down counts for more than a step across, so the map takes the shape of its frame
-  const lean = tall ? 0.8 : 1.8;
+  const lean = tall ? 0.8 : flat ? 3.4 : 1.8;
   const nodes = g.nodes.map((n) => ({ ...n, ...sizeOf(n) }));
   const index = new Map(nodes.map((n, i) => [n.id, i]));
   const x = new Float64Array(nodes.length);

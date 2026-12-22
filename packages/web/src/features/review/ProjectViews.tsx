@@ -215,7 +215,7 @@ function Filters({ rows, filter, onChange }: { rows: ReviewRow[]; filter: RowFil
 }
 
 /** The list beside the open row on a wide desk; on a narrow one the list until a row is picked. */
-function ListAndDetail({ chosen, detail, empty, onClear, children }: { chosen: boolean; detail: ReactNode; empty: boolean; onClear: () => void; children: ReactNode }) {
+export function ListAndDetail({ chosen, detail, empty, onClear, children }: { chosen: boolean; detail: ReactNode; empty: boolean; onClear: () => void; children: ReactNode }) {
   if (empty)
     return (
       <p className={cn('mt-6 text-fg-3', T13)}>
@@ -233,16 +233,18 @@ function ListAndDetail({ chosen, detail, empty, onClear, children }: { chosen: b
   );
 }
 
-function RowItem({ row, selected, onClick, extra }: { row: ReviewRow; selected?: boolean; onClick: () => void; extra?: ReactNode }) {
+/** `scoped`: the page is one project's, so the row leaves its name out and says how bad it is. `inset` off: under a section heading. */
+export function RowItem({ row, selected, onClick, extra, scoped, inset }: { row: ReviewRow; selected?: boolean; onClick: () => void; extra?: ReactNode; scoped?: boolean; inset?: boolean }) {
   const live = useReviewRows((s) => s.byId[row.id]) ?? row;
   return (
     <ListRow
       title={live.title || 'Untitled finding'}
-      meta={<MetaLine parts={[live.location && <span className="mono truncate">{live.location}</span>, projectName(live), live.sessionTitle, extra, hasDraft(live.id) ? 'draft' : (live.note || live.fix) && 'noted']} />}
+      meta={<MetaLine parts={[live.location && <span className="mono truncate">{live.location}</span>, scoped ? live.severity : projectName(live), live.sessionTitle, extra, hasDraft(live.id) ? 'draft' : (live.note || live.fix) && 'noted']} />}
       time={live.createdAt ? relTime(live.createdAt) : undefined}
       state={live.state}
       stateTone={ROW_TONE[live.state]}
       selected={selected}
+      inset={inset}
       onClick={onClick}
     />
   );

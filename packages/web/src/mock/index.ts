@@ -31,6 +31,7 @@ import { registerPim } from './pim';
 import { registerProjects } from './projects';
 import { registerReview } from './review';
 import { registerBugs } from './bugs';
+import { registerSecurityProjects } from './security-projects';
 import { registerImport } from './import';
 import { registerWorkflows } from './workflows';
 import { registerFlows } from './flows';
@@ -593,6 +594,7 @@ registerBrowserLive(ctx);
 registerMeetings(ctx);
 registerReview(ctx);
 registerBugs(ctx);
+registerSecurityProjects(ctx);
 // the hub's key, its password and logging in with it; the offline and stranger scenarios
 registerIdentity(ctx);
 // friends: other owners' hubs, requests, a key change, notes both ways

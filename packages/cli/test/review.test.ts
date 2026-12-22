@@ -48,6 +48,14 @@ function fake(rows: ReviewRow[], size = 100) {
       Object.assign(r, body, { revision: r.revision + 1 });
       return r;
     },
+    // s0 is a session and a project with nothing found yet
+    async getSession(id) {
+      if (id !== 's0') throw new ApiError(404, 'not found');
+      return { id, device: 'laptop', cwd: '/code/clean' } as never;
+    },
+    async securityProjects() {
+      return { items: [{ device: 'laptop', cwd: '/code/clean' }] } as never;
+    },
   };
   return { api, calls, saved };
 }
@@ -106,6 +114,53 @@ describe('conclave review', () => {
     await run(f.api, ['ls', '--device', 'server', '--all', '--json']);
     expect(JSON.parse(stdout)).toMatchObject({ truncated: false, items: [{ title: 'C' }] });
     await expect(run(f.api, ['--state', 'fixed'])).rejects.toThrow('--state is one of');
+  });
+
+  test('--fail-on: exit 2 on a confirmed finding at or above it, over every page', async () => {
+    const f = fake([row({ state: 'partial', severity: 'high' }), row({ state: 'refuted', severity: 'high' }), row({ severity: 'medium' })], 1);
+    expect(await run(f.api, ['--fail-on', 'high'])).toBe(0);
+    expect(stdout).toContain('That is not proof there is none.');
+    expect(await run(f.api, ['--fail-on', 'medium'])).toBe(2);
+    expect(await run(f.api, ['--fail-on', 'low', '--json'])).toBe(2);
+    // a confirmed finding nobody rated must not slip through the gate
+    expect(await run(fake([row({})]).api, ['--fail-on', 'high'])).toBe(2);
+    for (const bad of [['--fail-on'], ['--fail-on', 'severe']]) await expect(run(f.api, bad)).rejects.toThrow('--fail-on is one of');
+    // more rows than can be read: no verdict on a part
+    await expect(run(fake(Array.from({ length: 60 }, () => row({ state: 'partial' })), 1).api, ['--fail-on', 'high'])).rejects.toThrow('Too many findings');
+  });
+
+  test('--fail-on: a filter that names nothing is an error, a clean target passes', async () => {
+    const f = fake([row({ severity: 'high' })]);
+    for (const bad of [['--session', 's9'], ['--device', 'latpop'], ['--cwd', '/code/ap'], ['--session', 's0', '--device', 'latpop'], ['--session', 's1', '--cwd', '/code/ap']]) {
+      await expect(run(f.api, ['--fail-on', 'high', ...bad]), bad.join(' ')).rejects.toThrow('nothing to check');
+    }
+    await expect(run(f.api, ['--fail-on', 'high', '--state', 'partial'])).rejects.toThrow('Leave --state out');
+    expect(await run(f.api, ['--fail-on', 'high', '--cwd', '/code/app/'])).toBe(2);
+    for (const clean of [['--session', 's0'], ['--cwd', '/code/clean/'], ['--session', 's0', '--cwd', '/code/clean']]) expect(await run(f.api, ['--fail-on', 'high', ...clean]), clean.join(' ')).toBe(0);
+  });
+
+  test('--sarif: a host with a port is no file, and a broken character does not stop the export', async () => {
+    await run(fake([row({ location: 'api.test:443' }), row({ location: 'src/\ud800.ts:3' }), row({ location: 'Dockerfile:7' })]).api, ['--sarif']);
+    const [host, broken, docker] = JSON.parse(stdout).runs[0].results;
+    expect(host.locations).toBeUndefined();
+    expect(host.message.text).toContain('Where: api.test:443.');
+    expect(broken.locations[0].physicalLocation.artifactLocation.uri).toBe('src/%EF%BF%BD.ts');
+    expect(docker.locations[0].physicalLocation.region.startLine).toBe(7);
+  });
+
+  test('--sarif: files get a location, routes stay in the text, refuted ones are left out', async () => {
+    const f = fake([
+      row({ cwe: 'CWE-89', severity: 'high', summary: 'raw query', entry: 'GET /orders' }),
+      row({ title: 'Open list', state: 'partial', location: 'https://app.example:443', severity: 'low' }),
+      row({ title: 'Not real', state: 'refuted' }),
+    ]);
+    expect(await run(f.api, ['--sarif', '--fail-on', 'high'])).toBe(2);
+    const [r] = JSON.parse(stdout).runs;
+    expect(r.tool.driver.rules).toEqual([{ id: 'CWE-89' }, { id: 'finding' }]);
+    expect(r.results).toHaveLength(2);
+    expect(r.results[0]).toMatchObject({ ruleId: 'CWE-89', level: 'error', message: { text: 'SQL injection. raw query Reached by: GET /orders.' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/db.ts' }, region: { startLine: 12 } } }] });
+    expect(r.results[1]).toMatchObject({ level: 'note', message: { text: 'Not proven yet: Open list. Where: https://app.example:443.' } });
+    expect(r.results[1].locations).toBeUndefined();
   });
 
   test('hub text is printed without escape codes', async () => {

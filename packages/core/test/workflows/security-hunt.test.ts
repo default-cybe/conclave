@@ -169,6 +169,8 @@ test('recon evidence starts the sweeps, a P0 is never dropped for a P3, and the 
   expect(r.leads.map((l) => l.title)).toEqual([LEAD2.title]);
   expect(r.overLimit.map((l) => l.title)).toEqual([LEAD1.title]);
   expect(r.coverage.find((c) => c.class === 'sibling-gap')?.sites).toBe(2);
+  // the project page reads the sweeps from here
+  expect(h.notices.find((m) => m.meta!.type === 'sweep')?.meta!.rows).toContainEqual({ huntClass: 'sibling-gap', sites: 2, checked: 2, leads: 1 });
   const card = h.notices.find((m) => m.meta!.type === 'finding')!.meta!;
   expect([card.cwe, card.huntClass, card.yields, card.needs]).toEqual(['CWE-862', 'sibling-gap', 'write-other-tenant', ['id-disclosure']]);
   const record = t.requests.filter((x) => x.includes('Write back the hunt ledger')).pop() ?? '';
@@ -201,7 +203,7 @@ test('the hunt-classes skill and the workflow list the same classes, and every p
   const body = (name: string) => builtinSkills().find((s) => s.name === name)!.body!;
   const inScript = [...script.matchAll(/^ {2}'([a-z-]+)': \{ when:/gm)].map((m) => m[1]);
   const inSkill = [...body('hunt-classes').matchAll(/^\| ([a-z]+-[a-z-]+|injection) \|/gm)].map((m) => m[1]);
-  expect(inScript.length).toBe(21);
+  expect(inScript.length).toBe(46);
   expect(inSkill).toEqual(inScript);
   const words = [.../const PRIMITIVES = \[(.*)\]/.exec(script)![1].matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
   expect(words.length).toBe(20);

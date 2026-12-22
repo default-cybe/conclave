@@ -40,6 +40,10 @@ export interface EvidenceGraphProps {
   onSelect: (row: ReviewRow) => void;
   /** The pick is no longer a finding, so an open one can close. */
   onClear?: () => void;
+  /** One board for as long as this stays the same: rows that arrive later join it, and its filters, folds, pick and place stay. */
+  board?: string;
+  /** A short map alone: no filters, no key, no other views. */
+  compact?: boolean;
 }
 
 type View = 'map' | 'paths' | 'list';
@@ -222,15 +226,15 @@ const EDGE_TYPES = { tree: TreeEdge, chain: ChainEdge, net: NetEdge };
 export function EvidenceGraph(props: EvidenceGraphProps) {
   // a new set of findings: fresh filters, folds, pick and view
   return (
-    <ReactFlowProvider key={datasetKey(props.rows)}>
+    <ReactFlowProvider key={props.board ?? datasetKey(props.rows)}>
       <Board {...props} />
     </ReactFlowProvider>
   );
 }
 
-function Board({ rows, surface, onSelect, onClear }: EvidenceGraphProps) {
+function Board({ rows, surface, onSelect, onClear, board, compact }: EvidenceGraphProps) {
   const phone = useIsMobile();
-  const [view, setView] = useState<View>(phone ? 'list' : 'map');
+  const [view, setView] = useState<View>(phone && !compact ? 'list' : 'map');
   const [state, setState] = useState<StateFilter>('all');
   const [query, setQuery] = useState('');
   const [hideQuiet, setHideQuiet] = useState(false);
@@ -245,7 +249,14 @@ function Board({ rows, surface, onSelect, onClear }: EvidenceGraphProps) {
     () => buildGraph(shown, { surface: filtering ? [] : surface, hideQuiet, folded: (id, opens) => folds.get(id) ?? opens }),
     [shown, surface, filtering, hideQuiet, folds],
   );
-  const drawn = useMemo(() => (view === 'map' ? layoutNetwork(graph, phone) : graph), [graph, view, phone]);
+  const drawn = useMemo(() => {
+    if (view !== 'map') return graph;
+    if (!compact) return layoutNetwork(graph, phone);
+    // a look at it: places and findings, large enough to read
+    const nodes = graph.nodes.filter((n) => n.kind !== 'weakness' && n.kind !== 'fix');
+    const kept = new Set(nodes.map((n) => n.id));
+    return layoutNetwork({ ...graph, nodes, edges: graph.edges.filter((e) => kept.has(e.from) && kept.has(e.to)) }, phone, !phone);
+  }, [graph, view, phone, compact]);
   const pick = graph.nodes.find((n) => n.id === picked);
   const chains = useMemo(() => chainsOf(shown), [shown]);
 
@@ -264,9 +275,13 @@ function Board({ rows, surface, onSelect, onClear }: EvidenceGraphProps) {
   if (!rows.length && !surface?.length)
     return (
       <EmptyState wave={false} className="mt-2">
-        Nothing to map for this hunt yet. It adds its endpoints when recon ends, and its findings as it records them.
+        {board ? 'Nothing to map yet. A hunt adds its endpoints when recon ends, and its findings as it records them.' : 'Nothing to map for this hunt yet. It adds its endpoints when recon ends, and its findings as it records them.'}
       </EmptyState>
     );
+
+  const asked = board && JSON.stringify([state, query, hideQuiet, [...folds]]);
+  const map = <MapView key={view} net={view === 'map'} asked={asked} compact={compact} graph={drawn} picked={pick?.id} onActivate={activate} onToggle={(n) => setFolds((f) => new Map(f).set(n.id, !n.collapsed))} onClear={clear} />;
+  if (compact) return map;
 
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-2" onKeyDown={(e) => e.key === 'Escape' && clear()}>
@@ -307,7 +322,7 @@ function Board({ rows, surface, onSelect, onClear }: EvidenceGraphProps) {
               <Button size="sm" variant="quiet" onClick={() => foldAll(true)}>Collapse all</Button>
             </span>
           </div>
-          <MapView key={view} net={view === 'map'} graph={drawn} picked={pick?.id} onActivate={activate} onToggle={(n) => setFolds((f) => new Map(f).set(n.id, !n.collapsed))} onClear={clear} />
+          {map}
           {view === 'map' && <Legend chains={chains.length > 0} quiet={graph.quiet > 0} />}
           {pick && <Linked key={pick.id} node={pick} chains={chains} onSelect={onSelect} onList={() => setView('list')} onClear={clear} />}
           {graph.omitted > 0 && (
@@ -347,7 +362,7 @@ function Legend({ chains, quiet }: { chains: boolean; quiet: boolean }) {
   );
 }
 
-function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: { net: boolean; graph: EvGraph; picked?: string; onActivate: (n: EvNode) => void; onToggle: (n: EvNode) => void; onClear: () => void }) {
+function MapView({ net, asked, compact, graph, picked: chosen, onActivate, onToggle, onClear }: { net: boolean; /** The filters and folds asked for, on a board that takes new rows: what changes without them is news. */ asked?: string; compact?: boolean; graph: EvGraph; picked?: string; onActivate: (n: EvNode) => void; onToggle: (n: EvNode) => void; onClear: () => void }) {
   const flow = useReactFlow();
   const names = useWeaknesses()?.byId;
   const box = useRef<HTMLDivElement>(null);
@@ -366,6 +381,8 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
         position: moved[n.id] ?? { x: n.x, y: n.y },
         initialWidth: n.w,
         initialHeight: n.h,
+        // without it React Flow drops a node's line ends each time the nodes are built again, and may not find them back
+        measured: { width: n.w, height: n.h },
         draggable: net,
         connectable: false,
         selected: n.id === chosen,
@@ -413,10 +430,24 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
   // go home when what is drawn changes (filters, folds); when only the room changes, keep the picked node in sight
   const shape = graph.nodes.map((n) => n.id).join('\n');
   const drawnShape = useRef('');
+  const drawnFor = useRef<string>(undefined);
+  const drawnAt = useRef(byId);
   useEffect(() => {
+    const id = chosen ?? graph.nodes[0]?.id;
+    const from = moved[id] ?? drawnAt.current.get(id);
+    const to = moved[id] ?? byId.get(id);
+    drawnAt.current = byId;
+    if (asked !== undefined && drawnFor.current === asked && drawnShape.current !== shape) {
+      // news from a running hunt: the picked mark, or the project, stays where it is on screen
+      drawnShape.current = shape;
+      const v = flow.getViewport();
+      if (from && to) void flow.setViewport({ x: v.x + (from.x - to.x) * v.zoom, y: v.y + (from.y - to.y) * v.zoom, zoom: v.zoom });
+      return;
+    }
     const t = setTimeout(() => {
       const at = chosen && drawnShape.current === shape ? byId.get(chosen) : undefined;
       drawnShape.current = shape;
+      drawnFor.current = asked;
       if (at) {
         const { x, y } = moved[at.id] ?? at;
         void flow.setCenter(x + at.w / 2, y + at.h / 2, { zoom: flow.getZoom(), duration: 180 });
@@ -426,7 +457,7 @@ function MapView({ net, graph, picked: chosen, onActivate, onToggle, onClear }: 
   }, [shape, width, height]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div ref={box} role="region" aria-label="Attack map" aria-describedby="cv-evidence-map-help" className="ev-canvas relative overflow-hidden rounded-[var(--r-2)] border border-rule">
+    <div ref={box} role="region" aria-label="Attack map" aria-describedby="cv-evidence-map-help" className={cn('ev-canvas relative overflow-hidden rounded-[var(--r-2)] border border-rule', compact && 'ev-compact')}>
       <p id="cv-evidence-map-help" className="sr-only">
         Each project's endpoints and files, the findings on them, and the weaknesses and fixes they share. A chain joins two findings when one gives what the other needs; it is not proven. Tab to a node and press Enter to pick it; a finding opens its evidence. Escape clears the pick. The List view has the same findings.
       </p>

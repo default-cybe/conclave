@@ -7,7 +7,8 @@
  */
 import { BUG_BATCH_MAX, BUG_SEVERITIES, BUG_STATUSES, BUG_TEXT_MAX, isHttpsUrl, type Bug, type BugSeverity, type BugStatus } from '../client/bugs';
 import type { Db } from '../storage/db';
-import { ensureAccountColumn } from '../people/tables';
+import { ensureAccountColumn, ensureColumn } from '../people/tables';
+import { cvssBase } from '../security/cvss';
 import { newId } from '../util/ids';
 
 /** Made from openDb, so the table exists before any account purge or schema check. */
@@ -32,6 +33,7 @@ export function ensureBugs(db: Db): void {
     updated_at INTEGER NOT NULL
   )`);
   ensureAccountColumn(db, 'bugs');
+  ensureColumn(db, 'bugs', 'cvss_vector', "TEXT NOT NULL DEFAULT ''");
 }
 
 /** A bad item: the message names it, and nothing was saved. */
@@ -40,9 +42,9 @@ export class BugInputError extends Error {}
 type Fields = Omit<Bug, 'id' | 'createdAt' | 'updatedAt'>;
 const TEXT = Object.keys(BUG_TEXT_MAX) as Array<keyof typeof BUG_TEXT_MAX>;
 const KNOWN = new Set<string>(['id', 'status', 'severity', 'cvss', ...TEXT]);
-const EMPTY = { vendor: '', severity: 'unknown', cvss: null, cwe: '', ref: '', url: '', foundAt: '', reportedAt: '', reward: '', note: '' } as const;
+const EMPTY = { vendor: '', severity: 'unknown', cvss: null, cvssVector: '', cwe: '', ref: '', url: '', foundAt: '', reportedAt: '', reward: '', note: '' } as const;
 
-const COLS = 'id, title, target, vendor, status, severity, cvss, cwe, ref, url, found_at AS foundAt, reported_at AS reportedAt, reward, note, created_at AS createdAt, updated_at AS updatedAt';
+const COLS = 'id, title, target, vendor, status, severity, cvss, cvss_vector AS cvssVector, cwe, ref, url, found_at AS foundAt, reported_at AS reportedAt, reward, note, created_at AS createdAt, updated_at AS updatedAt';
 
 function isDate(s: string): boolean {
   const t = /^\d{4}-\d{2}-\d{2}$/.test(s) ? Date.parse(s) : NaN;
@@ -125,12 +127,18 @@ export class BugStore {
       if (twin) throw new BugInputError(`it is already there as ${twin.id}, pass that id to change it`);
       bug = { ...EMPTY, ...fields, title, target, status, id: newId('bug'), createdAt: now, updatedAt: now };
     }
+    if (bug.cvssVector) {
+      const base = cvssBase(bug.cvssVector);
+      if (!base.ok) throw new BugInputError(`cvssVector is not a CVSS base vector: ${base.why}`);
+      if (fields.cvss !== undefined && fields.cvss !== base.score) throw new BugInputError(`cvss ${fields.cvss} does not match ${bug.cvssVector}, which scores ${base.score.toFixed(1)}. Leave cvss out, or change the vector`);
+      bug.cvss = base.score;
+    }
     this.db
       .query(
-        `INSERT INTO bugs (id, account_id, title, target, vendor, status, severity, cvss, cwe, ref, url, found_at, reported_at, reward, note, created_at, updated_at)
-         VALUES ($id, $acct, $title, $target, $vendor, $status, $severity, $cvss, $cwe, $ref, $url, $foundAt, $reportedAt, $reward, $note, $createdAt, $updatedAt)
+        `INSERT INTO bugs (id, account_id, title, target, vendor, status, severity, cvss, cvss_vector, cwe, ref, url, found_at, reported_at, reward, note, created_at, updated_at)
+         VALUES ($id, $acct, $title, $target, $vendor, $status, $severity, $cvss, $cvssVector, $cwe, $ref, $url, $foundAt, $reportedAt, $reward, $note, $createdAt, $updatedAt)
          ON CONFLICT(id) DO UPDATE SET title = excluded.title, target = excluded.target, vendor = excluded.vendor, status = excluded.status, severity = excluded.severity,
-           cvss = excluded.cvss, cwe = excluded.cwe, ref = excluded.ref, url = excluded.url, found_at = excluded.found_at, reported_at = excluded.reported_at,
+           cvss = excluded.cvss, cvss_vector = excluded.cvss_vector, cwe = excluded.cwe, ref = excluded.ref, url = excluded.url, found_at = excluded.found_at, reported_at = excluded.reported_at,
            reward = excluded.reward, note = excluded.note, updated_at = excluded.updated_at
          WHERE bugs.account_id = $acct`,
       )

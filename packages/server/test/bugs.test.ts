@@ -73,7 +73,7 @@ test('each account reads only its own bugs, newest updated first', async () => {
 
 test('the client method returns whole rows', async () => {
   const { items } = await new ConclaveClient({ baseUrl: running.url, token: people.alice.token }).bugs();
-  expect(items[0]).toEqual({ id: items[0].id, title: 'Alice one', target: 'Acme', vendor: '', status: 'reported', severity: 'unknown', cvss: null, cwe: '', ref: '', url: '', foundAt: '', reportedAt: '', reward: '', note: '', createdAt: 1000, updatedAt: 3000 });
+  expect(items[0]).toEqual({ id: items[0].id, title: 'Alice one', target: 'Acme', vendor: '', status: 'reported', severity: 'unknown', cvss: null, cvssVector: '', cwe: '', ref: '', url: '', foundAt: '', reportedAt: '', reward: '', note: '', createdAt: 1000, updatedAt: 3000 });
 });
 
 test('no token is 401, and there is no write route', async () => {

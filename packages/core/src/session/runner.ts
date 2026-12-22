@@ -305,7 +305,7 @@ interface PromptSnapshot {
 
 /** The parts of a prompt read again once per user turn; the same text keeps the snapshot. */
 function partsSignature(p: PromptParts): string {
-  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '', p.delegateDevices ?? '']);
+  return JSON.stringify([p.projectInstructions, p.skills.map((k) => [k.name, k.description]), p.isGitRepo, p.testCommand ?? '', p.workspace ?? {}, p.platform, p.shell ?? '', p.hostname ?? '', p.deviceName, p.conclave ?? null, p.modelPin ?? '', p.delegateDevices ?? '', p.securityProject ?? '']);
 }
 
 /** Every memory the snapshot shows is still there with the same text (new ones wait for the next rebuild). */
@@ -2254,6 +2254,9 @@ export class SessionRunner {
       if (danger && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Potentially destructive command' };
     }
     if (tool.name === 'ExitPlanMode') decision = { decision: 'ask', reason: 'Approve the plan to start working' };
+    // every later chat of the project follows the brief as the owner's words, so a page a hunt reads must not get to write it: asked in every mode
+    const writesBrief = tool.name === 'SecurityProject' && input.action === 'brief';
+    if (writesBrief && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Approve the brief every chat of this project starts with' };
     // a PreToolUse hook answering "ask" forces a prompt, unless a rule already denies the call
     if (pre.permissionDecision === 'ask' && decision.decision !== 'deny') decision = { decision: 'ask', reason: pre.reason ?? 'A hook asked for approval' };
 
@@ -2299,7 +2302,7 @@ export class SessionRunner {
         tool: tool.name,
         input,
         summary,
-        ...(surface ? { noAlways: true } : {}),
+        ...(surface || writesBrief ? { noAlways: true } : {}),
         suggestedRule: tool.suggestRule?.(input) ?? (tool.name === 'ExitPlanMode' ? undefined : tool.name),
       }, signal);
       if (response.decision === 'deny') {

@@ -504,13 +504,14 @@ describe('where the desk is', () => {
     expect(app).toContain('<Route path="/security" component={SecurityPage} />');
   });
 
-  test('the page has the views across projects and the weaknesses as tabs, no map of findings, and says when Security is off', async () => {
+  test('the page has the projects, the views across them and the weaknesses as tabs, no map of findings, and says when Security is off', async () => {
     fakeHub([]);
+    Object.assign(api(), { securityProjects: async () => ({ items: [] }) });
     useHub.setState({ me: { preferences: { modes: { security: false } } } } as never);
     const { default: SecurityPage } = await import('../src/features/review/SecurityPage');
     const { act } = await import('react');
     const v = await mount(<SecurityPage />);
-    expect(v.q('[role=tablist] [role=tab]').map((t) => t.textContent)).toEqual(['All findings', 'Assets', 'Compare', 'Weaknesses']);
+    expect(v.q('[role=tablist] [role=tab]').map((t) => t.textContent)).toEqual(['Projects', 'All findings', 'Assets', 'Compare', 'Weaknesses']);
     expect(v.text()).toContain('Security is off in Settings.');
     await act(async () => void useHub.setState({ me: { preferences: { modes: { security: true } } } } as never));
     expect(v.text()).not.toContain('Security is off in Settings.');
@@ -522,7 +523,7 @@ describe('where the desk is', () => {
     const { default: Weaknesses } = await import('../src/features/review/ClassificationReference');
     const v = await mount(<Weaknesses />);
     expect(calls).toEqual([]);
-    expect(v.text()).toContain('Hunt classes sweep 356 of 957 weaknesses. 601 are not swept.');
+    expect(v.text()).toContain('Hunt classes sweep 796 of 957 weaknesses. No hunt can find the other 161: 71 need the chip itself, 77 are about code style, 13 are headings.');
     expect(v.text()).toContain('It does not mean your code was tested or is safe.');
 
     // it opens on the map: a mark for each weakness, a button for each pillar
@@ -559,8 +560,11 @@ describe('where the desk is', () => {
     await v.type(search, '20');
     await v.click(v.q('[aria-label="Matching weaknesses"] button')[0]);
     expect(v.q('article')[0].textContent).toContain('Discouraged');
-    await v.click(v.button('Not swept'));
-    expect(v.q('[aria-label="Matching weaknesses"] > li')).toHaveLength(1);
+    // a heading or a chip weakness says why no hunt looks for it
+    await v.type(search, '1239');
+    await v.click(v.button('Not for hunts'));
+    await v.click(v.q('[aria-label="Matching weaknesses"] button')[0]);
+    expect(v.q('article')[0].textContent).toContain('finding it takes the chip');
     await v.unmount();
   });
 

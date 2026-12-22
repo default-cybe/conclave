@@ -171,3 +171,6 @@
 @media (max-width: 640px) {
   .ev-canvas { height: 62vh; }
 }
+
+/* the Overview of a project: a look at the map, the Map tab is the whole of it */
+.ev-canvas.ev-compact { height: 400px; }

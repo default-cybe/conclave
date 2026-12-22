@@ -35,5 +35,5 @@
 [data-graph-frame]:fullscreen:has(.wm-canvas) { padding: 12px; overflow: auto; background: var(--bg); }
 
 @media (max-width: 640px) {
-  .wm-canvas { height: 62vh; }
+  .wm-canvas { height: 72vh; }
 }

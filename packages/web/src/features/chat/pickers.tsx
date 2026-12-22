@@ -37,6 +37,7 @@ export function DeviceFolderPicker({
   bare,
   showCwd = true,
   closeOnDevice = false,
+  emptyCwd,
 }: {
   device: string | undefined;
   cwd?: string;
@@ -50,6 +51,8 @@ export function DeviceFolderPicker({
   showCwd?: boolean;
   /** Close once a device is picked: a session moves and its folder is found there (FolderChooser.tsx). */
   closeOnDevice?: boolean;
+  /** Said while no folder is picked, for a form that needs one. */
+  emptyCwd?: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -75,6 +78,7 @@ export function DeviceFolderPicker({
       >
         {device ? placeName(d, device) : 'hub'}
         {showCwd && cwd && cwd !== '~' && <span className="mono ml-1.5 text-fg-3">{cwd.length > 22 ? `…${cwd.slice(-20)}` : cwd}</span>}
+        {!cwd && emptyCwd && <span className="ml-1.5 text-fg-3">{emptyCwd}</span>}
       </PickerButton>
       <Popover anchor={ref} open={open} onClose={() => setOpen(false)} width={340} label="Device and folder" sheetTitle="Device and folder">
         {onCwd && (

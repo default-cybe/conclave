@@ -8,7 +8,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { findWeaknesses, indexWeaknesses, type CweFile } from '../src/features/review/classification';
-import { groupsOf, linkedTo, markRadius, placeNames, shortName } from '../src/features/review/WeaknessMap';
+import { groupsOf, linkedTo, markRadius, placeNames, shortName, stacked } from '../src/features/review/WeaknessMap';
 
 const review = join(import.meta.dir, '../src/features/review');
 const file = JSON.parse(readFileSync(join(review, 'cwe.json'), 'utf8')) as CweFile;
@@ -35,7 +35,6 @@ describe('the bundled data', () => {
   });
 
   test('a sweep reaches what is under a listed weakness', () => {
-    expect(file.hunt['outbound-fetch']).toEqual([918]);
     // 564 (Hibernate) sits under 89, which injection lists
     expect(file.hunt.injection).not.toContain(564);
     expect(get(564).parents).toContain(89);
@@ -47,6 +46,17 @@ describe('the bundled data', () => {
     expect(get(693).hunts).toContain('dead-guard');
     expect(get(693).children.length).toBeGreaterThan(0);
     expect(get(693).children.filter((c) => get(c).hunts.includes('dead-guard'))).toEqual([]);
+  });
+
+  test('every weakness is swept by a hunt or has a reason why none can, never both', () => {
+    const list = [...all.byId.values()];
+    expect(list.filter((w) => !w.hunts.length && !w.out).map((w) => w.id)).toEqual([]);
+    expect(list.filter((w) => w.hunts.length && w.out)).toEqual([]);
+    expect(Object.keys(file.out).sort()).toEqual(['hardware', 'heading', 'style']);
+    // a chip weakness under a swept one stays out
+    expect(get(1239)).toMatchObject({ hunts: [], out: 'hardware' });
+    // what is out is never one MITRE cites often: a real bug class would be
+    for (const w of list) if (w.out === 'style') expect(w.cves.length).toBeLessThan(8);
   });
 
   test('no weakness has itself as an ancestor', () => {
@@ -64,7 +74,7 @@ describe('the bundled data', () => {
   });
 
   test('a cycle in the data does not hang the index', () => {
-    const loop = indexWeaknesses({ version: 'x', date: '', hunt: { h: [1] }, rows: [[1, 'One', 'Base', 'Allowed', [2], [], '', []], [2, 'Two', 'Base', 'Allowed', [1], [], '', []]], at: [[0, 0], [1, 1]] });
+    const loop = indexWeaknesses({ version: 'x', date: '', hunt: { h: [1] }, out: {}, rows: [[1, 'One', 'Base', 'Allowed', [2], [], '', []], [2, 'Two', 'Base', 'Allowed', [1], [], '', []]], at: [[0, 0], [1, 1]] });
     expect([...loop.byId.values()].map((w) => w.hunts)).toEqual([['h'], ['h']]);
   });
 
@@ -74,7 +84,7 @@ describe('the bundled data', () => {
       .split('\n')
       .filter((l) => l.startsWith('| ') && !l.startsWith('| Id ') && !l.startsWith('| ---'))
       .map((l) => l.split('|').map((c) => c.trim()));
-    expect(table).toHaveLength(21);
+    expect(table).toHaveLength(46);
     expect(Object.keys(file.hunt).sort()).toEqual(table.map((c) => c[1]).sort());
     for (const c of table) expect(file.hunt[c[1]]).toEqual((c[4].match(/\d+/g) ?? []).map(Number));
   });
@@ -90,6 +100,26 @@ describe('the map', () => {
     const groups = groupsOf(all);
     expect(groups.reduce((n, g) => n + g.list.length, 0)).toBe(957);
     for (const a of groups) for (const b of groups) if (a !== b) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+  });
+
+  test('on a phone the groups stack taller than wide, and no group or name covers another', () => {
+    const tall = groupsOf(stacked(all));
+    expect(tall.reduce((n, g) => n + g.list.length, 0)).toBe(957);
+    const edge = (f: (g: (typeof tall)[number]) => number) => tall.map(f);
+    const w = Math.max(...edge((g) => g.x + g.r)) - Math.min(...edge((g) => g.x - g.r));
+    const h = Math.max(...edge((g) => g.y + g.r)) - Math.min(...edge((g) => g.y - g.r));
+    expect(h).toBeGreaterThan(w);
+    // the names at the zoom a 350 px wide map opens on
+    const half = (g: (typeof tall)[number]) => (shortName(g.root).length + 4) * 20;
+    for (const a of tall)
+      for (const b of tall)
+        if (a !== b) {
+          expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.r + b.r);
+          const level = Math.abs(a.y - a.r - (b.y - b.r)) < 90;
+          if (level) expect(Math.abs(a.x - b.x)).toBeGreaterThanOrEqual(half(a) + half(b) - 1);
+        }
+    // the wide map keeps its places
+    expect(get(89).x).toBe(file.at[file.rows.findIndex((r) => r[0] === 89)][0]);
   });
 
   test('a pick lights everything above it, what is right under it, and what shares a CVE with it', () => {

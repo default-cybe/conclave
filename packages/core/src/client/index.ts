@@ -256,6 +256,7 @@ export type * from './updates';
 import type { ReviewNoteInput, ReviewPage, ReviewRow } from './review';
 export type * from './review';
 export type * from './bugs';
+export type * from './security-projects';
 // ----- hook recipes DTOs: block "hook recipes", docs/design/ECOSYSTEM.md 2.2 -----
 import type { HookRecipe, RecipeTarget } from '../extensions/hook-recipes';
 import type { RecipeTestResult } from '../catalog/types';
@@ -2256,6 +2257,13 @@ export class ConclaveClient {
   saveReviewNote = (id: string, body: ReviewNoteInput) => this.request<ReviewRow>('PATCH', `/api/review/findings/${encodeURIComponent(id)}`, body);
   /** The caller's Bug dashboard, newest updated first (review/bugs.ts). */
   bugs = () => this.request<import('./bugs').BugList>('GET', '/api/bugs');
+  /** The caller's security projects, last worked in first (security/projects.ts). */
+  securityProjects = () => this.request<import('./security-projects').SecurityProjectList>('GET', '/api/security/projects');
+  /** One project with its scope, chats, findings, entry points and sweeps. */
+  securityProject = (id: string) => this.request<import('./security-projects').SecurityProjectDetail>('GET', `/api/security/projects/${encodeURIComponent(id)}`);
+  /** Makes the folder and its scope.yaml when missing; a folder that has a project throws ApiError 409. */
+  createSecurityProject = (input: import('./security-projects').SecurityProjectInput) => this.request<import('./security-projects').SecurityProject>('POST', '/api/security/projects', input);
+  updateSecurityProject = (id: string, patch: import('./security-projects').SecurityProjectPatch) => this.request<import('./security-projects').SecurityProject>('PATCH', `/api/security/projects/${encodeURIComponent(id)}`, patch);
   /** Put a chat in a folder (out of any other), or in none with null. */
   fileChat = (sessionId: string, folderId: string | null) => this.request<import('./folders').ChatFolder[]>('PUT', `/api/chat-folders/items/${encodeURIComponent(sessionId)}`, { folderId });
   setAssistantPrefs = (patch: PrefsPatch) => this.request<AssistantSettingsDto>('PATCH', '/api/assistant/prefs', patch);

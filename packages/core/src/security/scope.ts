@@ -212,8 +212,10 @@ function splitEntry(e: string): { host?: string; path?: string } {
 export type HostClass = 'lab' | 'out' | 'in' | 'in-bad-path' | 'unknown';
 
 /** One host (and the path when known) against one scope. Out of scope wins over everything. */
-export function classify(scope: Scope, rawHost: string, path?: string): HostClass {
+export function classify(scope: Scope, rawHost: string, rawPath?: string): HostClass {
   const host = normHost(rawHost);
+  // many servers merge slashes, so //billing is /billing
+  const path = rawPath?.replace(/\/{2,}/g, '/');
   for (const e of scope.outOfScope) {
     const { host: h, path: p } = splitEntry(e);
     if (h && !hostMatches(h, host)) continue;
