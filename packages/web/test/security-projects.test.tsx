@@ -10,14 +10,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { ReactNode } from 'react';
-import { Route, Router } from 'wouter';
+import { Route, Router, useParams } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 import { ApiError, type ReviewRow } from '@conclave/core/client';
 import type { SecurityProjectDetail, SecurityScopeView } from '@conclave/core/client/security-projects';
 import { api, connectClient } from '../src/lib/api';
 import { useHub } from '../src/store/store';
 import { resetReviewRows } from '../src/features/review/hubRows';
-import { endpointsOf, hostsOf, needsWork, notRun, resetProjects, samePlace, weaknessGroups, type ProjectItem } from '../src/features/review/projects';
+import { endpointsOf, hostsOf, needsWork, notRun, resetProjects, samePlace, useProject, weaknessGroups, type ProjectItem } from '../src/features/review/projects';
 import { phoneTitle } from '../src/components/PhoneFrame';
 
 const saved: Record<string, unknown> = {};
@@ -101,6 +101,10 @@ async function mount(path: string, el: ReactNode, route = '/security') {
     settle,
     text: () => document.body.textContent ?? '',
     history: () => where.history as string[],
+    go: async (to: string) => {
+      await act(async () => where.navigate(to));
+      await settle(480);
+    },
     button: (label: string) => all('button').find((b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label)!,
     click: async (e: HTMLElement) => {
       await act(async () => void e.dispatchEvent(new Event('click', { bubbles: true, cancelable: true })));
@@ -336,6 +340,69 @@ describe('the project page', () => {
       expect(v.all('ul[aria-label="Findings"] button')).toHaveLength(2);
       expect(v.all('ul[aria-label="Findings"] [aria-pressed=true]').map((b) => b.textContent)).toEqual([expect.stringContaining('Invoice leak')]);
       expect(v.text()).toContain('Reads any invoice');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  const hunt = (id: string, cwd = '~/hunts/acme') => ({ id, title: id, agent: 'security', device: 'arch', cwd, status: 'running', stats: {}, updatedAt: 2 });
+  const posted = (id: string) => [{ id, kind: 'notice', meta: { type: 'finding' } }];
+
+  test('opening reads once when its chats are known here already, then once per later finding', async () => {
+    let reads = 0;
+    Object.assign(api(), { securityProject: async () => (reads++, detail()) });
+    useHub.setState({ sessions: { s1: hunt('s1') }, messages: { s1: posted('m1') } } as never);
+    const v = await page();
+    try {
+      await v.settle(480);
+      expect(reads).toBe(1);
+      await v.hub({ messages: { s1: posted('m2') } });
+      await v.settle(480);
+      expect(reads).toBe(2);
+      await v.hub({ messages: { s1: posted('m3') } });
+      await v.settle(480);
+      expect(reads).toBe(3);
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('a finding posted during the first read is read once more', async () => {
+    let reads = 0;
+    let answer = () => {};
+    Object.assign(api(), { securityProject: () => (reads++ ? Promise.resolve(detail()) : new Promise((r) => (answer = () => r(detail())))) });
+    useHub.setState({ sessions: { s1: hunt('s1') }, messages: { s1: posted('m1') } } as never);
+    const v = await page();
+    try {
+      await v.hub({ messages: { s1: posted('m2') } });
+      expect(reads).toBe(1);
+      answer();
+      await v.settle(480);
+      await v.settle(480);
+      expect(reads).toBe(2);
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('going from one project to another reads each once and follows only the open one', async () => {
+    const reads: string[] = [];
+    const base = detail().project;
+    const of: Record<string, SecurityProjectDetail> = { p1: detail({ sessions: [chat('s1', 's1')] }), p2: detail({ project: { ...base, id: 'p2', cwd: '~/hunts/globex' }, sessions: [chat('s2', 's2')] }) };
+    Object.assign(api(), { securityProject: async (id: string) => (reads.push(id), of[id]) });
+    useHub.setState({ sessions: { s1: hunt('s1'), s2: hunt('s2', '~/hunts/globex') }, messages: { s1: posted('m1'), s2: posted('m2') } } as never);
+    // one hook across both ids: ProjectPage mounts a new one for each
+    const Probe = () => <i>{useProject(useParams<{ id: string }>().id).status}</i>;
+    const v = await mount('/p/p1', <Probe />, '/p/:id');
+    try {
+      await v.go('/p/p2');
+      await v.settle(480);
+      expect(reads).toEqual(['p1', 'p2']);
+      await v.hub({ messages: { s1: posted('m3'), s2: posted('m2') } });
+      expect(reads).toEqual(['p1', 'p2']);
+      await v.hub({ messages: { s1: posted('m3'), s2: posted('m4') } });
+      await v.settle(480);
+      expect(reads).toEqual(['p1', 'p2', 'p2']);
     } finally {
       await v.unmount();
     }
