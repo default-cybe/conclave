@@ -14,7 +14,6 @@ const MAX_LEADS = Number.isInteger(A.maxLeads) && A.maxLeads > 0 ? Math.min(A.ma
 const SCOPE_FILE = typeof A.scopeFile === 'string' && A.scopeFile.trim() ? A.scopeFile.trim() : 'targets/' + T + '/scope.yaml'
 const LIVE = (Array.isArray(A.hosts) && A.hosts.length ? A.hosts : A.url ? [A.url] : []).map(String)
 const HUNT = 'findings/' + T + '-hunt'
-const RESULT = HUNT + '/RESULT.txt'
 const ON = A.device ? { device: String(A.device) } : {}
 const LANE_NAME = { source: 'white-box source', web: 'web black-box (Caido)', variant: 'variant' }
 
@@ -25,7 +24,7 @@ const stop = (step, reason) => {
 
 // Bug-class oracles (3.2): the observable proof and the negative controls the validator must run.
 const ORACLES = {
-  'read-authz': { proof: 'The low role or tenant A gets tenant B\u2019s seeded canary.', controls: ['A on its own object succeeds', 'a forbidden sibling endpoint (for example /members) returns 403'] },
+  'read-authz': { proof: 'The low role or tenant A gets tenant B\u2019s seeded canary.', controls: ['A on its own object succeeds', 'a guarded sibling endpoint refuses A (401, 403 or 404)'] },
   'write-authz': { proof: 'A\u2019s request changes B\u2019s object, and B\u2019s own session then reads the new value.', controls: ['the same write on A\u2019s object succeeds', 'B\u2019s object is unchanged when A sends no request'] },
   'auth-bypass': { proof: 'A protected resource returns its content with no or wrong credentials.', controls: ['the same request with valid credentials of a user without access is denied'] },
   xss: { proof: 'A unique marker runs in a second Playwright browser session (a window flag or a call to a lab listener).', controls: ['the same input with an inert payload renders as text and the marker never fires'] },
@@ -301,7 +300,9 @@ if (LANE === 'web') {
 // ----- 3. Hunt: one sweep per class in round 1, beside three routes in parallel, until two rounds find nothing new -----
 phase('Hunt')
 const ROUTES = ['continue the leader: take the strongest lead so far, or the most promising route from the brief, and push it to a proof plan', 'isolate the blocker: find what stops the leader (a guard, a later filter, a role check) and test whether it holds everywhere', 'try an alternative: a different route, carrier or bug class from the brief']
-const keyOf = (l) => (l.file || '') + ':' + (l.line || '') + ':' + (l.class || '')
+// a web lead has no line: testers and hunters who saw one bug agree on its route, class and CWE, or else its weakness
+const webKey = (l) => [String(l.entry || l.file).trim().toLowerCase().replace(/\/(:\w+|\{[^}]*\})/g, '/{id}'), l.class, l.cwe || l.huntClass || ''].join(' ')
+const keyOf = (l) => LANE === 'web' ? webKey(l) : (l.file || '') + ':' + (l.line || '') + ':' + (l.class || '')
 const coverage = []
 const sweep = async (id) => {
   const seen = evidenceOf(id)
@@ -331,7 +332,7 @@ const found = await lib.loopUntilDry(async (round, sofar) => {
         'Each lead needs file:line with the exact quote, the invariant it breaks, its class, its CWE, what it yields and needs, and a proof plan the validator can run. Read code, Caido history and the lab stack only; send nothing to a live host.' + (rule ? ' You never see the fixed build: hunt the target with the violation rule below.' : ''),
         rule ? lib.fence('violation-rule', rule.rule) : '',
         lib.fence('recon-brief', brief),
-        sofar.length ? lib.fence('leads-so-far', sofar.map((l) => keyOf(l) + ' ' + l.title).join('\n')) : '',
+        liveLeads.concat(sofar).length ? lib.fence('leads-so-far', liveLeads.concat(sofar).map((l) => keyOf(l) + ' ' + l.title).join('\n')) : '',
         memoryFence,
       ].filter(Boolean).join('\n\n'),
       { label: 'hunt r' + round + ' route ' + (i + 1), agentType: 'sec-hunter', schema: LEADS, conclave: ON },
@@ -343,18 +344,19 @@ const found = await lib.loopUntilDry(async (round, sofar) => {
 const swept = coverage.filter((c) => !c.failed)
 if (swept.length) await lib.notice('sweep', 'Swept ' + swept.length + ' hunt classes of ' + T, { target: T, rows: swept.map((c) => ({ huntClass: c.class, sites: c.sites, checked: c.checked, leads: c.leads })) })
 // the most serious first, so the limit never drops a P0 for a P3 that came back sooner
-const byPriority = liveLeads.concat(found).sort((a, b) => String(a.priority).localeCompare(String(b.priority)))
+const everyLead = liveLeads.concat(found).sort((a, b) => String(a.priority).localeCompare(String(b.priority)))
+// one bug once, before the limit: copies of it must not push another bug out
+const byPriority = LANE === 'web'
+  ? everyLead.filter((l, i) => everyLead.findIndex((x) => webKey(x) === webKey(l)) === i).map((l) => l.entry ? Object.assign({}, l, { file: l.entry, line: 1 }) : l)
+  : lib.dedupe(everyLead)
+const merged = everyLead.filter((l) => !byPriority.some((k) => k.title === l.title))
+if (merged.length) log('Taken as the same bug as another lead at that place: ' + merged.map((l) => keyOf(l) + ' ' + l.title).join('; '))
 const overLimit = byPriority.slice(MAX_LEADS)
 if (overLimit.length) log('Hunt found ' + byPriority.length + ' leads; kept the ' + MAX_LEADS + ' most serious. Not checked: ' + overLimit.map((l) => keyOf(l) + ' ' + l.title).join('; '))
-const hunted = byPriority.slice(0, MAX_LEADS)
+let kept = byPriority.slice(0, MAX_LEADS)
 
 // ----- 4. Filter: citations at the shipped version, dismissed before, dedupe against the memory and the ledger -----
 phase('Filter')
-// a web lead has no line, so two bugs on one route differ only by their weakness
-const kinds = LANE === 'web' ? [...new Set(hunted.map((l) => l.huntClass || ''))] : []
-let kept = LANE === 'web' ? kinds.flatMap((k) => lib.dedupe(hunted.filter((l) => (l.huntClass || '') === k))).sort((a, b) => String(a.priority).localeCompare(String(b.priority))) : lib.dedupe(hunted)
-const merged = hunted.filter((l) => !kept.some((k) => k.title === l.title))
-if (merged.length) log('Taken as the same bug as another lead at that place: ' + merged.map((l) => keyOf(l) + ' ' + l.title).join('; '))
 if (LANE !== 'web') kept = (await lib.checkCitations(kept)).kept
 kept = await lib.dropDismissed(kept)
 const closed = new Set(ledger.filter((e) => e.verdict === 'fixed' || e.verdict === 'rejected' || e.verdict === 'wontfix').map((e) => e.id))
@@ -409,6 +411,14 @@ log('Refuter: ' + live.length + ' of ' + leads.length + ' leads hold; votes neve
 
 // ----- 6 and 7. Approve and validate, lead by lead, so one grant covers later leads on this target -----
 const laneChanges = []
+// one evidence file per lead: a shared one is overwritten by the next proof
+const proofOf = (l, name) => HUNT + '/lead-' + l.id + '-' + name
+// agents often give the full path of a file in the hunt folder; it is read in this hunt folder either way
+const inFolder = (p) => {
+  const s = String(p).trim().replace(/^\.\//, '')
+  const at = s.startsWith('/') ? s.lastIndexOf('/' + HUNT + '/') : -1
+  return at < 0 ? s : s.slice(at + 1)
+}
 
 const oracleCheck = async (l, v, proofLane, marker) => {
   if (!v) return { state: 'partial', why: 'the validator returned nothing' }
@@ -432,17 +442,17 @@ const oracleCheck = async (l, v, proofLane, marker) => {
     const ids = pairs.match(/\bx\d+\b/g) || []
     if (ids.length) {
       // looked up in the hub's own record, never taken from the agent
-      const seen = await lib.exchanges(ids, { host: LIVE[0], keep: HUNT + '/lead-' + l.n + '-exchanges.jsonl' })
+      const seen = await lib.exchanges(ids, { host: LIVE[0], keep: proofOf(l, 'exchanges.jsonl') })
       const good = new Set(seen.filter((x) => x.thisRun && x.status > 0).map((x) => x.id))
       const missing = [...new Set(ids)].filter((id) => !good.has(id))
       if (missing.length) return { state: 'partial', why: 'the hub has no answered exchange ' + missing.join(', ') + ' from this run' }
     } else {
-      const path = pairs.replace(/^\.\//, '')
+      const path = inFolder(pairs)
       if (!path.startsWith(HUNT + '/') || path.split('/').includes('..') || (await lib.exec('test -s ' + lib.shq(path))).exitCode !== 0) return { state: 'partial', why: 'the request pairs are not in ' + HUNT + ': ' + path }
     }
   }
   // the evidence file is read here, not taken from the agent: it must exist and hold this lead's marker
-  const file = typeof v.result === 'string' && v.result.trim() ? v.result.trim().replace(/^\.\//, '') : RESULT
+  const file = typeof v.result === 'string' && v.result.trim() ? inFolder(v.result) : proofOf(l, 'RESULT.txt')
   // only a file in this hunt's findings folder: a transcript or database elsewhere holds the marker from the prompt
   if (!file.startsWith(HUNT + '/') || file.split('/').includes('..')) return { state: 'partial', why: file + ' is not in ' + HUNT }
   const cat = await lib.exec('cat ' + lib.shq(file))
@@ -501,8 +511,8 @@ for (const l of live) {
         ? 'Web black-box: in-scope hosts ' + LIVE.join(', ') + ' only, with the owner\u2019s test accounts (' + (scope.accounts.join(', ') || 'none listed') + '), at most ' + grantLeft + ' requests at ' + grant.rateRps + ' per second. Send with HttpSend as the two role logins (HttpRace for a race) and compare the answers; Caido only when the traffic is already there. Give the ids of the stored exchanges, or the path of the exported pairs, as pairs. When a request is refused, say so in that run: it is no result.'
         : 'White-box source: the lab stack on ' + (scope.lab.join(', ') || 'the sec-lab-' + T + ' network') + ' at the shipped version (docker exec checks the compiled code), seeded with two tenants or roles. No live host.',
       row ? 'Oracle for ' + l.class + ': ' + row.proof + ' Negative controls: ' + row.controls.join('; ') + '.' : 'Oracle (written before the run): ' + (l.observable || 'none') + '. Negative control: ' + (l.negativeControl || 'none') + '.',
-      'Seed or use the marker ' + marker + ' as the canary. Run the proof 3 times (fresh session each time), then each negative control. Write every command, request and response pair (auth headers redacted) and exit code to ' + RESULT + ', with the marker in it.',
-      untested.length ? 'Also test these assumptions in the same runs: ' + untested.map((a) => a.text).join('; ') : '',
+      'Seed or use the marker ' + marker + ' as the canary. Run the proof 3 times, each from a fresh state and session where the app allows one, then each negative control. Write every command, request and response pair (auth headers redacted) and exit code to ' + proofOf(l, 'RESULT.txt') + ', with the marker in it.',
+      untested.length ? 'Also test these assumptions where the same runs can, and answer them under assumptions, never under runs or controls: ' + untested.map((a) => a.text).join('; ') : '',
       'Never touch: ' + (scope.no.join(', ') || 'nothing listed') + '. Out of scope: ' + (scope.outOfScope.join(', ') || 'nothing listed') + '.',
       lib.fence('lead', { file: l.file, line: l.line, quote: l.quote, title: l.title, class: l.class, proofPlan: l.proofPlan }),
     ].filter(Boolean).join('\n\n'),
@@ -516,8 +526,9 @@ for (const l of live) {
           reproduced: { type: 'boolean' },
           runs: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, detail: { type: 'string' }, pass: { type: 'boolean' } }, required: ['label', 'detail', 'pass'] } },
           controls: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, detail: { type: 'string' }, pass: { type: 'boolean' } }, required: ['label', 'detail', 'pass'] } },
+          assumptions: { type: 'array', items: { type: 'object', properties: { text: { type: 'string', description: 'The assumption as given' }, state: { type: 'string', enum: ['holds', 'fails', 'untested'] }, how: { type: 'string', description: 'What showed it, or what would test it' } }, required: ['text', 'state', 'how'] } },
           evidence: { type: 'string', description: 'The key request and response, auth redacted' },
-          result: { type: 'string', description: 'Path of RESULT.txt' },
+          result: { type: 'string', description: 'Path of the evidence file' },
           pairs: { type: 'string', description: 'Web lane: ids of the stored exchanges, like x12, x13, or the path of the exported request pairs' },
           requests: { type: 'integer', minimum: 0, description: 'Requests sent to live hosts' },
           on: { type: 'string', description: 'Where it ran: the lab network or the live host' },
@@ -534,7 +545,11 @@ for (const l of live) {
   l.status = verdict.state
   l.reason = verdict.why
   l.proofLane = proofLane
-  l.oracle = v ? { model: (r && r.model) || '', on: v.on || (proofLane === 'web' ? LIVE.join(', ') : scope.lab.join(', ')), runs: (v.runs || []).concat(v.controls || []), evidence: v.evidence || '', result: v.result || RESULT } : null
+  l.oracle = v ? { model: (r && r.model) || '', on: v.on || (proofLane === 'web' ? LIVE.join(', ') : scope.lab.join(', ')), runs: (v.runs || []).concat(v.controls || []), evidence: v.evidence || '', result: v.result ? inFolder(v.result) : proofOf(l, 'RESULT.txt') } : null
+  for (const a of (v && v.assumptions) || []) {
+    const mine = l.assumptions.find((x) => x.text === a.text)
+    if (mine && a.state !== 'untested') Object.assign(mine, { tested: true, how: (a.state === 'fails' ? 'Does not hold: ' : '') + a.how })
+  }
 }
 
 // what the runtime oracle settled replaces what a tester only suspected; refuter votes settle nothing
@@ -546,7 +561,7 @@ if (settled.length) await lib.tests.write(settled.map((l) => ({ entry: String(l.
 phase('Gate')
 for (const l of leads.filter((x) => x.status === 'confirmed')) {
   const g = await agent(
-    ['Answer the 7-Question Gate for this confirmed finding. One answer per question, yes or no, with the reason. Be strict: a guess is a no.', GATE.map((q, i) => i + 1 + '. ' + q).join('\n'), lib.fence('finding', { title: l.title, class: l.class, file: l.file, line: l.line, evidence: l.oracle && l.oracle.evidence, program: scope.program, venue: scope.venue || '' })].join('\n\n'),
+    ['Answer the 7-Question Gate for this confirmed finding. One answer per question, yes or no, with the reason. Be strict: a guess is a no.', GATE.map((q, i) => i + 1 + '. ' + q).join('\n'), lib.fence('finding', { title: l.title, class: l.class, file: l.file, line: l.line, evidence: l.oracle && l.oracle.evidence, assumptions: l.assumptions.map((a) => a.text + ': ' + (a.tested ? a.how : 'untested')), program: scope.program, venue: scope.venue || '' })].join('\n\n'),
     { label: 'gate lead ' + l.n, agentType: 'sec-refuter', schema: { type: 'object', properties: { answers: { type: 'array', items: { type: 'object', properties: { yes: { type: 'boolean' }, why: { type: 'string' } }, required: ['yes', 'why'] } } }, required: ['answers'] }, conclave: ON },
   )
   const answers = (g && g.answers) || []
@@ -585,8 +600,8 @@ const round = Number.isInteger(A.round) ? A.round : ledger.reduce((m, e) => Math
 const VERDICT = { confirmed: 'open', partial: 'open', open: 'open', refuted: 'rejected' }
 const findings = leads.map((l) => ({ id: l.id, file: l.file, line: l.line, quote: l.quote, title: l.title, class: l.class, priority: l.priority, scenario: l.invariant, status: l.status, reason: l.reason || '', parked: l.parked || '', proven: l.status === 'confirmed', votes: l.refuter.votes.map((x) => x.vote), untested: l.assumptions.filter((a) => !a.tested).map((a) => a.text), proofLane: l.proofLane || LANE }))
 await lib.recordFindings(findings)
-await lib.ledger.write('.', leads.map((l) => ({ id: l.id, finding: l.title + ' (' + l.file + ':' + l.line + ')', severity: SEV[l.priority] || 'medium', verdict: VERDICT[l.status] || 'open', round, ...(l.status === 'confirmed' ? { evidence: (l.oracle && l.oracle.result) || RESULT } : {}) })))
-const jsonl = leads.map((l) => JSON.stringify({ target: T, lead: l.id, title: l.title, class: l.class, huntClass: l.huntClass || '', cwe: l.cwe || '', where: l.file + ':' + l.line, status: l.status, yields: l.yields || '', needs: l.needs || [], reason: l.reason || '', result: l.status === 'confirmed' ? (l.oracle && l.oracle.result) || RESULT : '', parked: l.parked || '', round }))
+await lib.ledger.write('.', leads.map((l) => ({ id: l.id, finding: l.title + ' (' + l.file + ':' + l.line + ')', severity: SEV[l.priority] || 'medium', verdict: VERDICT[l.status] || 'open', round, ...(l.status === 'confirmed' ? { evidence: l.oracle.result } : {}) })))
+const jsonl = leads.map((l) => JSON.stringify({ target: T, lead: l.id, title: l.title, class: l.class, huntClass: l.huntClass || '', cwe: l.cwe || '', where: l.file + ':' + l.line, status: l.status, yields: l.yields || '', needs: l.needs || [], reason: l.reason || '', result: l.status === 'confirmed' ? l.oracle.result : '', parked: l.parked || '', round }))
 const written = await agent(
   [
     'Write back the hunt ledger for target ' + T + '. Append these lines, exactly as given, to targets/' + T + '/ledger.jsonl (create it if missing), and add every partial or parked lead to PARKED.md with its reason. Then propose the catalogue changes this run supports (new classes, routes proved safe, guard idioms) as a unified diff of targets/' + T + '/catalogue.md. Do not edit catalogue.md.',
@@ -594,15 +609,6 @@ const written = await agent(
   ].join('\n\n'),
   { label: 'record', agentType: 'sec-recon', schema: { type: 'object', properties: { appended: { type: 'integer', minimum: 0 }, catalogueDiff: { type: 'string' } }, required: ['appended', 'catalogueDiff'] }, conclave: ON },
 )
-let catalogue = 'none proposed'
-if (written && written.catalogueDiff.trim()) {
-  // one question for the whole run; an unattended run keeps the catalogue as it is
-  const pick = await lib.ask('Apply these catalogue changes to targets/' + T + '/catalogue.md?\n\n' + written.catalogueDiff, ['Not now', 'Apply'])
-  if (pick === 'Apply') {
-    await agent(['Apply the approved catalogue changes to targets/' + T + '/catalogue.md exactly as in this diff.', lib.fence('diff', written.catalogueDiff)].join('\n\n'), { label: 'catalogue', agentType: 'sec-recon', conclave: ON })
-    catalogue = 'applied'
-  } else catalogue = 'proposed, not applied'
-}
 
 // ----- 10. Chain: candidates only, from the ledger this run just wrote; a chain is a finding when one run proves it end to end -----
 phase('Chain')
@@ -623,12 +629,24 @@ if (usable.length && usable.length + ledger.filter((e) => e.verdict === 'open').
 // ----- 11. Report: drafts for confirmed findings the gate passed; the owner submits -----
 phase('Report')
 const reportable = leads.filter((l) => l.status === 'confirmed' && !l.parked)
-const drafts = await pipeline(reportable, (l) =>
-  agent(
-    ['Draft REPORT.md for this confirmed finding at ' + HUNT + '/REPORT.md (one section per finding when several). Draft only; never submit. Read ' + ((l.oracle && l.oracle.result) || RESULT) + ' first and refuse without it.', lib.fence('finding', { n: l.n, title: l.title, file: l.file, line: l.line, class: l.class, evidence: l.oracle && l.oracle.evidence, program: scope.program, venue: scope.venue || '' })].join('\n\n'),
+// one after another: they share REPORT.md
+const drafts = []
+for (const l of reportable) {
+  drafts.push(await agent(
+    ['Draft REPORT.md for this confirmed finding at ' + HUNT + '/REPORT.md (one section per finding when several). Draft only; never submit. Read ' + l.oracle.result + ' first and refuse without it.', lib.fence('finding', { n: l.n, title: l.title, file: l.file, line: l.line, class: l.class, evidence: l.oracle.evidence, program: scope.program, venue: scope.venue || '' })].join('\n\n'),
     { label: 'report lead ' + l.n, agentType: 'sec-reporter', conclave: ON },
-  ),
-)
+  ))
+}
+
+// the one question for the whole run comes last, so nothing above waits for an answer; an unattended run keeps the catalogue as it is
+let catalogue = 'none proposed'
+if (written && written.catalogueDiff.trim()) {
+  const pick = await lib.ask('Apply these catalogue changes to targets/' + T + '/catalogue.md?\n\n' + written.catalogueDiff, ['Not now', 'Apply'])
+  if (pick === 'Apply') {
+    await agent(['Apply the approved catalogue changes to targets/' + T + '/catalogue.md exactly as in this diff.', lib.fence('diff', written.catalogueDiff)].join('\n\n'), { label: 'catalogue', agentType: 'sec-recon', conclave: ON })
+    catalogue = 'applied'
+  } else catalogue = 'proposed, not applied'
+}
 
 const count = (s) => leads.filter((l) => l.status === s).length
 return {
