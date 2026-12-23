@@ -178,7 +178,8 @@ struct ReviewBoardView: View {
     }
 }
 
-/// One row in a list: title, state, place and (across projects) project and session.
+/// One row in a list: title, state, place and (across projects) project and session, else how bad it is
+/// and whether it is closed.
 struct ReviewRowItem: View {
     let row: ReviewRow
     let selected: Bool
@@ -188,16 +189,13 @@ struct ReviewRowItem: View {
         Button(action: tap) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(row.title.isEmpty ? "Untitled finding" : row.title).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(2)
+                    Text(verbatim: row.title.isEmpty ? "Untitled finding" : row.title).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 6)
                     StateWord(text: row.state.rawValue, color: row.state.tone)
                 }
-                Text(row.location.isEmpty ? "no location recorded" : row.location).font(.mono(11.5)).foregroundStyle(Tone.fg3).lineLimit(1)
-                if project {
-                    Text("\(ReviewBoard.projectName(row.cwd)) · \(row.sessionTitle.isEmpty ? "Untitled session" : row.sessionTitle)\(row.note.isEmpty && row.fix.isEmpty ? "" : " · noted")")
-                        .font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1)
-                }
+                Text(verbatim: row.location.isEmpty ? "no location recorded" : row.location).font(.mono(11.5)).foregroundStyle(Tone.fg3).lineLimit(1)
+                if !line.isEmpty { Text(verbatim: line).font(.sans(12)).foregroundStyle(Tone.fg3).lineLimit(1) }
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -206,6 +204,13 @@ struct ReviewRowItem: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("review-row-" + row.id)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var line: String {
+        let closed = row.status == .open ? [] : [row.status.rawValue, row.statusReason]
+        let place = project ? [ReviewBoard.projectName(row.cwd), row.sessionTitle.isEmpty ? "Untitled session" : row.sessionTitle] : [row.severity ?? ""]
+        return (closed + place + [row.note.isEmpty && row.fix.isEmpty ? "" : "noted"]).filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
