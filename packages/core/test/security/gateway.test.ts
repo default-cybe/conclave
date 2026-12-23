@@ -302,6 +302,11 @@ describe('around the gateway', () => {
       expect(bash(cmd)).toMatchObject({ decision: 'ask', reason: expect.stringContaining('egress gateway') });
     }
     expect(bash('curl --noproxy "*" http://127.0.0.1:8080/')).toBeUndefined();
+    // a target in a variable is not seen, whatever else is named; one in a header, a body or a path is no target
+    for (const cmd of ['curl --noproxy "*" "$URL"; curl http://localhost/', 'curl --noproxy "*" $(cat host) http://localhost/', 'curl --noproxy "*" `cat host`; curl http://localhost/']) {
+      expect([cmd, bash(cmd)]).toEqual([cmd, expect.objectContaining({ decision: 'ask', never: expect.any(String) })]);
+    }
+    expect(bash('curl --noproxy "*" -H "Authorization: Bearer $TOKEN" -d "$BODY" -o $OUT http://127.0.0.1:8080/$ID')).toBeUndefined();
     expect(bash('curl --noproxy "*" https://admin.acme.com/')).toMatchObject({ decision: 'deny' });
   });
 

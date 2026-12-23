@@ -405,6 +405,18 @@ export function targetsInCommand(cmd: string): Target[] {
   return out;
 }
 
+/** Whether a network command in this line takes an argument that starts with a variable or a substitution: curl "$URL", curl $(cat host). */
+function variableTarget(cmd: string): boolean {
+  // a quoted text with spaces is a header or a body, not a target
+  const plain = cmd.replace(/"[^"]*"|'[^']*'/g, (q) => (/\s/.test(q) ? 'text' : q.slice(1, -1)));
+  const lines = plain.replace(/`([^`]*)`/g, ' $sub ;$1;').replace(/\$\(/g, ' $sub ;');
+  return lines.split(/[;&|\n]+/).some((seg) => {
+    const words = seg.trim().split(/\s+/);
+    const at = words.findIndex((w) => NET_CMDS.test(w.replace(/^.*\//, '')));
+    return at >= 0 && words.some((w, i) => i > at && w.startsWith('$') && !VALUE_FLAG.test(words[i - 1]));
+  });
+}
+
 const SOCKET_RE = /\/dev\/(?:tcp|udp)\/([^/\s'"]+)|\b(?:tcp|udp|ssl|openssl|tcp-connect)[46]?:(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)/gi;
 
 const HOST_KEYS = new Set(['url', 'urls', 'uri', 'href', 'host', 'hosts', 'hostname', 'domain', 'domains', 'target', 'targets', 'address', 'addr', 'ip', 'ips', 'server', 'rhost', 'rhosts', 'endpoint', 'baseurl', 'base_url', 'origin']);
@@ -560,8 +572,10 @@ function decideHosts(call: GuardCall): GuardVerdict | undefined {
   const proxyOff = tool === 'Bash' && typeof call.input.command === 'string' && PROXY_OFF.test(call.input.command);
   const offAsk = (where: string): GuardVerdict => ({ decision: 'ask', asks: ['security-other'], reason: `Scope guard: this command turns off the hunt's egress gateway (proxy variables), so ${where} would not be checked or counted on a grant. Approve only if it reaches lab hosts.` });
 
+  const unseen = { never: "Scope guard: this command goes around the hunt's egress gateway and does not show which host it reaches. Leave the proxy settings alone, or write the lab host out in the command." };
+
   if (!targets.length) {
-    if (proxyOff) return { ...offAsk('its requests'), never: "Scope guard: this command goes around the hunt's egress gateway and does not show which host it reaches. Leave the proxy settings alone, or write the lab host out in the command." };
+    if (proxyOff) return { ...offAsk('its requests'), ...unseen };
     if (race) return { decision: 'deny', reason: 'Scope guard: Caido race_window_send sends from raw sockets around the proxy, and no lab host was named. Run races only against the lab stack.' };
     if (CAIDO_SEND.test(tool)) return { decision: 'ask', asks: ['security-other'], reason: `Scope guard: ${tool} sends traffic and the target host is not in the call. Check it is a lab host or covered by an approval grant.` };
     return undefined;
@@ -603,9 +617,10 @@ function decideHosts(call: GuardCall): GuardVerdict | undefined {
   // a variable port is fine; a variable or a pattern in the name is not
   const hidden = unlisted.find((h) => !/^[\w.:-]+$/.test(h.replace(/:\$[^:]*$/, '')));
   const never = hidden && { never: `Scope guard: ${hidden} does not show which host this reaches, so it cannot be checked against scope.yaml. Write the host out in the command and run it again; a variable in the port or the path is fine.` };
-  if (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab')) {
-    const off = offAsk(targets.map((t) => t.host).join(', '));
-    return { ...off, asks: [...off.asks!, ...asks], ...never };
+  const blind = proxyOff && variableTarget(String(call.input.command));
+  if (blind || (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab'))) {
+    const off = offAsk(blind ? 'its requests' : targets.map((t) => t.host).join(', '));
+    return { ...off, asks: [...off.asks!, ...asks], ...(blind ? unseen : never) };
   }
   if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, asks, ...never, ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
   return undefined;

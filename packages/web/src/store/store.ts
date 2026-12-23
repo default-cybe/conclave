@@ -236,21 +236,31 @@ function ownerOnlyAfter(me: Promise<MeDto | undefined>) {
 /** Bumped by stopLive: an answer read for the connection before (another account, another hub) lands nowhere. */
 let gen = 0;
 
-/** This connection's config saves on their way, and how many ever started: an answer older than one would undo it on screen, and the next save would send that. */
-let saves = { open: 0, started: 0, reload: false };
+/**
+ * This connection's config saves and reads. A config answer older than a save or
+ * than a later read would undo it on screen, and the next save would send that.
+ * base: the config without the saves still on their way, for when one fails.
+ */
+const noSaves = () => ({ open: [] as Array<Record<string, unknown>>, started: 0, base: {} as Record<string, unknown>, reload: false, reads: 0, shown: 0 });
+let saves = noSaves();
 
 /**
  * Load the hub's config. Call what it gives back right before the write: undefined
- * means a save started since, so the held config stays and is loaded again.
+ * means the held config is newer. After a save it is loaded again.
  */
 async function loadConfig(c: ReturnType<typeof api>) {
   const mine = saves;
-  const { open, started } = mine;
+  const { started } = mine;
+  const quiet = !mine.open.length;
+  const read = ++mine.reads;
   const cfg = await settle(c.config(), undefined);
   return () => {
-    if (mine !== saves) return undefined;
-    if (!open && started === mine.started) return cfg;
-    if (mine.open) mine.reload = true;
+    if (mine !== saves || read < mine.shown) return undefined;
+    if (quiet && started === mine.started) {
+      if (cfg) mine.shown = read;
+      return cfg;
+    }
+    if (mine.open.length) mine.reload = true;
     else void reloadConfig();
     return undefined;
   };
@@ -925,7 +935,7 @@ function addressLost(host: string) {
 
 export function stopLive() {
   gen++;
-  saves = { open: 0, started: 0, reload: false };
+  saves = noSaves();
   disconnect?.();
   disconnect = null;
   loads.clear();
@@ -1046,20 +1056,23 @@ export function useIsOwner(): boolean {
 
 /** Merge a patch into the hub config: saves it and updates the store at once. */
 export async function updateConfig(patch: Record<string, unknown>) {
-  const prev = get().config ?? {};
-  set({ config: mergeDeep(structuredClone(prev), patch) as HubConfig });
   const mine = saves;
-  mine.open++;
+  const held = (get().config ?? {}) as Record<string, unknown>;
+  if (!mine.open.length) mine.base = held;
+  mine.open.push(patch);
   mine.started++;
+  set({ config: mergeDeep(structuredClone(held), patch) as HubConfig });
   try {
     await api().updateConfig(patch);
+    mine.base = mergeDeep(structuredClone(mine.base), patch);
   } catch (e) {
-    if (mine === saves) set({ config: prev });
-    // prev may be older than another save that went through
+    // only this change goes: the others are saved, or still on their way
+    if (mine === saves) set({ config: mine.open.filter((p) => p !== patch).reduce((c, p) => mergeDeep(c, structuredClone(p)), structuredClone(mine.base)) as HubConfig });
     mine.reload = true;
     throw e;
   } finally {
-    if (!--mine.open && mine.reload && mine === saves) {
+    mine.open.splice(mine.open.indexOf(patch), 1);
+    if (!mine.open.length && mine.reload && mine === saves) {
       mine.reload = false;
       void reloadConfig();
     }

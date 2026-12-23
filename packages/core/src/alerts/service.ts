@@ -126,6 +126,8 @@ export class AlertService {
   private told = new Map<string, number>();
   /** Write calls that asked first (onFileConflict ask); the owner saw the question, so no Inbox item. */
   private asked = new Map<string, number>();
+  /** Pairs and files whose question bypass mode answered last, not the owner. */
+  private bypassed = new Map<string, number>();
   /** When each session's last turn ended. */
   private ended = new Map<string, number>();
   private timer?: ReturnType<typeof setInterval>;
@@ -202,7 +204,7 @@ export class AlertService {
     const old = now - CONFLICT_WINDOW_MS;
     this.writes.prune(now);
     for (const [k, p] of this.pairs) if (p.lastAt < old) this.pairs.delete(k);
-    for (const m of [this.raised, this.told, this.asked, this.ended]) for (const [k, at] of m) if (at < old) m.delete(k);
+    for (const m of [this.raised, this.told, this.asked, this.bypassed, this.ended]) for (const [k, at] of m) if (at < old) m.delete(k);
   }
 
   /** The stuck threshold for a model in ms, 0 when it is off: limits.stuck.models, else limits.stuck.minutes, else 5 min. */
@@ -236,7 +238,7 @@ export class AlertService {
     // asked once per pair and file per window; a denied write asks again, since nothing was recorded
     const fresh = this.rivals(ctx.session, device, path, now).filter((r) => {
       const last = this.raised.get(pairKey(device, path, ctx.session.id, r.session.id));
-      return last === undefined || now - last >= CONFLICT_WINDOW_MS;
+      return last === undefined || now - last >= CONFLICT_WINDOW_MS || this.bypassed.has(pairKey(device, path, ctx.session.id, r.session.id));
     });
     if (!fresh.length) return undefined;
     this.asked.set(ctx.toolUseId, now);
@@ -249,7 +251,7 @@ export class AlertService {
     // the path the tool wrote (an old path from before a move is mapped to the current folder), else its input
     const path = absolutePath(output.meta?.path ?? ctx.input.file_path ?? ctx.input.notebook_path, ctx.session.cwd);
     if (!path) return undefined;
-    const line = this.onWrite(ctx.session, path, { asked });
+    const line = this.onWrite(ctx.session, path, { asked, bypassed: ctx.bypassed });
     return line ? withLine(output, line) : undefined;
   }
 
@@ -257,7 +259,7 @@ export class AlertService {
    * Record a write and look for other live sessions that wrote the same file
    * in the window. Returns the line for the model when there is news for it.
    */
-  onWrite(session: Session, path: string, opts: { asked?: boolean; at?: number } = {}): string | undefined {
+  onWrite(session: Session, path: string, opts: { asked?: boolean; bypassed?: boolean; at?: number } = {}): string | undefined {
     const now = opts.at ?? Date.now();
     const device = session.device || 'local';
     const rivals = this.rivals(session, device, path, now);
@@ -268,8 +270,11 @@ export class AlertService {
       const pair = this.pairs.get(key);
       if (pair) pair.lastAt = now;
       else this.pairs.set(key, { device, path, first: r.session.id, second: session.id, since: now, lastAt: now });
+      // bypass mode answered and showed no card (session/bypass.ts): the owner gets the item, and the next write asks again
+      if (opts.asked && opts.bypassed) this.bypassed.set(key, now);
+      else if (opts.asked) this.bypassed.delete(key);
       // after a question the owner already knows: that was the one item for this window
-      if (opts.asked) this.raised.set(key, now);
+      if (opts.asked && !opts.bypassed) this.raised.set(key, now);
       else this.raiseConflict(key, r.session, session, device, path, now);
     }
     const newest = rivals[0];

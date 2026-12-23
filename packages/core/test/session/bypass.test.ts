@@ -99,7 +99,7 @@ describe('bypass mode and the checks that ask in every mode', () => {
     });
 
     test('with everything ticked an out-of-scope host is refused, a hidden one too, also beside a change to scope.yaml', async () => {
-      for (const command of ['echo https://admin.example.com/', 'echo https://$H/', `curl --noproxy '*' "$URL"`, 'echo https://admin.example.com/ > scope.yaml', 'echo https://$H/ > scope.yaml']) {
+      for (const command of ['echo https://admin.example.com/', 'echo https://$H/', `curl --noproxy '*' "$URL"`, `curl --noproxy '*' "$URL"; curl https://docs.example.net/`, 'echo https://admin.example.com/ > scope.yaml', 'echo https://$H/ > scope.yaml']) {
         const r = await run([bash(command)], ALL, { scope });
         expect([command, r.cards, r.last.includes('Scope guard')]).toEqual([command, 0, true]);
       }

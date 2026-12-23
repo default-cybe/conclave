@@ -142,6 +142,41 @@ test('a config save made while the chat list still loads is not undone by that l
   expect(paths.filter((p) => p === '/api/config')).toHaveLength(3);
 });
 
+test('a failed save takes back only its own change, not another one still on its way', async () => {
+  answers['/api/config'] = () => json({ config: { deny: ['a'] }, secrets: {} });
+  await loadAll();
+  const pending: Array<(r: Response) => void> = [];
+  answers['/api/config'] = () => new Promise((r) => pending.push(r));
+  const first = updateConfig({ x: 1 }).catch(() => 'failed');
+  const second = updateConfig({ deny: ['a', 'b'] });
+  await until(() => pending.length === 2);
+  pending[0](json({ error: 'no' }, 400));
+  expect(await first).toBe('failed');
+  expect(configOf()).toEqual({ deny: ['a', 'b'] });
+  answers['/api/config'] = () => json({ config: { deny: ['a', 'b'] }, secrets: {} });
+  pending[1](json({ ok: true }));
+  await second;
+  expect(configOf()).toEqual({ deny: ['a', 'b'] });
+});
+
+test('of two loads the later one wins, also when the earlier one is slower', async () => {
+  let hub = { x: 1 };
+  const lists: Array<(r: Response) => void> = [];
+  answers['/api/config'] = () => json({ config: hub, secrets: {} });
+  answers['/api/sessions'] = () => new Promise((r) => lists.push(r));
+  const slow = loadAll();
+  await until(() => lists.length === 1 && paths.includes('/api/config'));
+  await Bun.sleep(10);
+  // another device saved, and the event for it loads again
+  hub = { x: 2 };
+  delete answers['/api/sessions'];
+  await loadAll();
+  expect(configOf()).toEqual({ x: 2 });
+  lists[0](json([]));
+  await slow;
+  expect(configOf()).toEqual({ x: 2 });
+});
+
 test('a save that hangs on one hub does not hold back the config of the next, nor put its own back', async () => {
   let hung!: (r: Response) => void;
   answers['/api/config'] = () => new Promise((r) => (hung = r));
