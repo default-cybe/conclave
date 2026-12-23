@@ -424,10 +424,19 @@ export function preludeSource(opts: { argsJson: string; nested: boolean }): stri
     diff: (seq) => call('diff', { seq }),
     dropDismissed: (list) => call('dropDismissed', { findings: list || [] }),
     recordFindings: (list) => call('recordFindings', { findings: list || [] }),
+    // the security project's record of what was tested; both do nothing outside one
+    tests: Object.freeze({ read: () => call('testsRead', {}), write: (list) => call('testsWrite', { tests: list || [] }) }),
     ledger,
     ask: (question, options) => call('ask', { question, options: options || [], at: here() }),
     // lib.approve({ grant }) or lib.approve(text, { grant }) asks for a Security mode approval grant; resolves to the grant or false, never ends the run
     approve: (p, o) => call('approve', p && typeof p === 'object' ? { grant: p.grant, at: here() } : { text: p, grant: o && o.grant ? o.grant : undefined, at: here() }),
+    // the hunt's stored exchanges with these ids, as the hub recorded them; o.mark sets marked on those that hold it (echoed: in the answer),
+    // o.field sets named on requests that hold that word, o.keep saves a copy in the hunt folder
+    exchanges: (ids, o) => call('exchanges', { ids: ids || [], host: (o && o.host) || '', mark: (o && o.mark) || '', field: (o && o.field) || '', keep: (o && o.keep) || '' }),
+    // the security project's findings the owner fixed or dismissed
+    closedFindings: () => call('closedFindings', {}),
+    // requests left on a grant, by the gateway's own count; 0 when it ended
+    grantLeft: (id) => call('grantLeft', { id }),
     scope: (file, o) => call('scope', { file, hosts: (o && o.hosts) || [] }),
     notice: (type, text, meta) => call('notice', { type, text, meta: meta || {} }),
   };

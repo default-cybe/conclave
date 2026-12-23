@@ -82,7 +82,7 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
 
 /// Settings > Security roles (web settings/security.tsx): the sec-* agents in the order Security mode works.
 public enum SecurityRoles {
-    static let order = ["sec-recon", "sec-hunter", "sec-fuzzer", "sec-validator", "sec-exploiter", "sec-refuter", "sec-chainer", "sec-reporter", "sec-patcher"]
+    static let order = ["sec-recon", "sec-hunter", "sec-tester", "sec-fuzzer", "sec-validator", "sec-exploiter", "sec-refuter", "sec-chainer", "sec-reporter", "sec-patcher"]
 
     public static func ordered(_ agents: [AgentDef]) -> [AgentDef] {
         let rank = { (n: String) in order.firstIndex(of: n) ?? order.count }

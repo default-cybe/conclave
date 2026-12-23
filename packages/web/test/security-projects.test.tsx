@@ -2,7 +2,9 @@
  * Security projects in the app (features/review/projects.ts, ProjectList.tsx,
  * NewProject.tsx, ProjectPage.tsx): the list and its states, New project with
  * a hub error and a 409, the tabs in ?view=, entry points merged across chats,
- * hunt classes not run, live reads, and rows of another project left out.
+ * hunt classes not run, live reads, and rows of another project left out;
+ * a finding closed and opened again, tests per endpoint, retests, and Setup
+ * with role logins whose values never come back.
  *
  *   cd packages/web && bun test test/security-projects.test.tsx
  */
@@ -10,14 +12,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:tes
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import type { ReactNode } from 'react';
-import { Route, Router } from 'wouter';
+import { Route, Router, useParams } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 import { ApiError, type ReviewRow } from '@conclave/core/client';
-import type { SecurityProjectDetail, SecurityScopeView } from '@conclave/core/client/security-projects';
+import type { SecurityLogin, SecurityLoginInput, SecurityProjectDetail, SecurityScopeView, SecurityTest } from '@conclave/core/client/security-projects';
 import { api, connectClient } from '../src/lib/api';
 import { useHub } from '../src/store/store';
-import { resetReviewRows } from '../src/features/review/hubRows';
-import { endpointsOf, hostsOf, needsWork, notRun, resetProjects, samePlace, weaknessGroups, type ProjectItem } from '../src/features/review/projects';
+import { resetReviewRows, useReviewRows } from '../src/features/review/hubRows';
+import { endpointsOf, hostsOf, needsWork, notRun, resetProjects, samePlace, useProject, useProjectStore, weaknessGroups, type ProjectItem } from '../src/features/review/projects';
 import { phoneTitle } from '../src/components/PhoneFrame';
 
 const saved: Record<string, unknown> = {};
@@ -60,6 +62,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await Bun.sleep(100);
+  resetReviewRows();
+  resetProjects();
+  useHub.setState({ devices: {}, sessions: {}, messages: {}, messagesLoaded: {}, me: undefined } as never);
   const g = globalThis as Record<string, unknown>;
   for (const k of GLOBALS) {
     if (saved[k] === undefined) delete g[k];
@@ -101,6 +106,10 @@ async function mount(path: string, el: ReactNode, route = '/security') {
     settle,
     text: () => document.body.textContent ?? '',
     history: () => where.history as string[],
+    go: async (to: string) => {
+      await act(async () => where.navigate(to));
+      await settle(480);
+    },
     button: (label: string) => all('button').find((b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label)!,
     click: async (e: HTMLElement) => {
       await act(async () => void e.dispatchEvent(new Event('click', { bubbles: true, cancelable: true })));
@@ -341,6 +350,69 @@ describe('the project page', () => {
     }
   });
 
+  const hunt = (id: string, cwd = '~/hunts/acme') => ({ id, title: id, agent: 'security', device: 'arch', cwd, status: 'running', stats: {}, updatedAt: 2 });
+  const posted = (id: string) => [{ id, kind: 'notice', meta: { type: 'finding' } }];
+
+  test('opening reads once when its chats are known here already, then once per later finding', async () => {
+    let reads = 0;
+    Object.assign(api(), { securityProject: async () => (reads++, detail()) });
+    useHub.setState({ sessions: { s1: hunt('s1') }, messages: { s1: posted('m1') } } as never);
+    const v = await page();
+    try {
+      await v.settle(480);
+      expect(reads).toBe(1);
+      await v.hub({ messages: { s1: posted('m2') } });
+      await v.settle(480);
+      expect(reads).toBe(2);
+      await v.hub({ messages: { s1: posted('m3') } });
+      await v.settle(480);
+      expect(reads).toBe(3);
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('a finding posted during the first read is read once more', async () => {
+    let reads = 0;
+    let answer = () => {};
+    Object.assign(api(), { securityProject: () => (reads++ ? Promise.resolve(detail()) : new Promise((r) => (answer = () => r(detail())))) });
+    useHub.setState({ sessions: { s1: hunt('s1') }, messages: { s1: posted('m1') } } as never);
+    const v = await page();
+    try {
+      await v.hub({ messages: { s1: posted('m2') } });
+      expect(reads).toBe(1);
+      answer();
+      await v.settle(480);
+      await v.settle(480);
+      expect(reads).toBe(2);
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('going from one project to another reads each once and follows only the open one', async () => {
+    const reads: string[] = [];
+    const base = detail().project;
+    const of: Record<string, SecurityProjectDetail> = { p1: detail({ sessions: [chat('s1', 's1')] }), p2: detail({ project: { ...base, id: 'p2', cwd: '~/hunts/globex' }, sessions: [chat('s2', 's2')] }) };
+    Object.assign(api(), { securityProject: async (id: string) => (reads.push(id), of[id]) });
+    useHub.setState({ sessions: { s1: hunt('s1'), s2: hunt('s2', '~/hunts/globex') }, messages: { s1: posted('m1'), s2: posted('m2') } } as never);
+    // one hook across both ids: ProjectPage mounts a new one for each
+    const Probe = () => <i>{useProject(useParams<{ id: string }>().id).status}</i>;
+    const v = await mount('/p/p1', <Probe />, '/p/:id');
+    try {
+      await v.go('/p/p2');
+      await v.settle(480);
+      expect(reads).toEqual(['p1', 'p2']);
+      await v.hub({ messages: { s1: posted('m3'), s2: posted('m2') } });
+      expect(reads).toEqual(['p1', 'p2']);
+      await v.hub({ messages: { s1: posted('m3'), s2: posted('m4') } });
+      await v.settle(480);
+      expect(reads).toEqual(['p1', 'p2', 'p2']);
+    } finally {
+      await v.unmount();
+    }
+  });
+
   test("New chat does not start on another device when the project's is offline", async () => {
     serve(detail({ project: { ...detail().project, device: 'mac' } }));
     const v = await page();
@@ -381,9 +453,8 @@ describe('the project page', () => {
         return (project = { ...project, ...p, updatedAt: project.updatedAt + 1 });
       },
     });
-    const v = await page();
+    const v = await page('/security/p/p1?view=setup');
     try {
-      await v.click(v.button('Project actions'));
       await v.click(v.button('Edit brief'));
       await v.type(v.all('textarea')[0], 'mine');
       project = { ...project, brief: 'from a chat', updatedAt: 2 };
@@ -413,6 +484,215 @@ describe('the project page', () => {
     expect(v.text()).not.toContain('Globex');
     expect(v.all('[role=alert]')).toHaveLength(1);
     await v.unmount();
+  });
+
+  test('a finding is dismissed only with a reason, leaves the open list, and opens again', async () => {
+    let r = row({ title: 'Leak', note: 'mine', revision: 2 });
+    const sent: Array<Record<string, unknown>> = [];
+    serve(detail({ findings: [r], retests: [{ id: 't1', subject: r.id, result: 'fixed', evidence: 'Older run', sessionId: 's1', at: 1 }, { id: 't2', subject: r.id, result: 'still', evidence: 'Newer run', sessionId: 's1', at: 2 }, { id: 't3', subject: 'other', result: 'still', evidence: 'Not this one', sessionId: 's1', at: 3 }] }));
+    Object.assign(api(), {
+      saveReviewNote: async (_id: string, b: Record<string, string>) => {
+        sent.push(b);
+        const { status, statusReason, ...rest } = r;
+        return (r = { ...rest, revision: r.revision + 1, ...(b.status === 'open' ? {} : { status: b.status as 'dismissed', statusReason: b.statusReason }) });
+      },
+    });
+    const v = await page('/security/p/p1?view=findings');
+    try {
+      await v.click(v.all('ul[aria-label="Findings"] button')[0]);
+      expect(v.all('ul[aria-label="Retests"] > li').map((l) => l.textContent)).toEqual([expect.stringContaining('Newer run'), expect.stringContaining('Older run')]);
+      await v.click(v.button('Dismiss'));
+      const confirm = () => v.all('[role="dialog"] button').find((b) => b.textContent === 'Dismiss')!;
+      await v.click(confirm());
+      expect(sent).toHaveLength(0);
+      expect(v.all('[role="dialog"] [role="alert"]')[0].textContent).toContain('Say why');
+      await v.type(v.all('[role="dialog"] textarea')[0], '  Intended <a href="https://x.test">here</a> ');
+      await v.click(confirm());
+      expect(sent[0]).toEqual({ note: 'mine', fix: '', revision: 2, status: 'dismissed', statusReason: 'Intended <a href="https://x.test">here</a>' });
+      expect(v.text()).toContain('Intended <a href');
+      expect(v.all('a[href*="x.test"]')).toHaveLength(0);
+      expect(v.all('ul[aria-label="Findings"] li')).toHaveLength(0);
+      await v.click(v.button('Reopen'));
+      expect(sent[1]).toEqual({ note: 'mine', fix: '', revision: 3, status: 'open' });
+      expect(v.all('ul[aria-label="Findings"] li')).toHaveLength(1);
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('a stale revision changes nothing here, shows the latest, and the next try goes over it', async () => {
+    const r = row({ title: 'Leak' });
+    const revisions: number[] = [];
+    serve(detail({ findings: [r] }));
+    Object.assign(api(), {
+      saveReviewNote: async (_id: string, b: { revision: number }) => {
+        revisions.push(b.revision);
+        if (b.revision < 5) throw new ApiError(409, 'stale', { row: { ...r, note: 'from my phone', revision: 5 } });
+        return { ...r, note: 'from my phone', revision: 6, status: 'fixed' };
+      },
+    });
+    const v = await page('/security/p/p1?view=findings');
+    try {
+      await v.click(v.all('ul[aria-label="Findings"] button')[0]);
+      await v.click(v.button('Mark fixed'));
+      expect(v.all('[role="alert"]').map((a) => a.textContent).join()).toContain('saved elsewhere first');
+      expect(useReviewRows.getState().byId[r.id]).toMatchObject({ note: 'from my phone', revision: 5 });
+      expect(useReviewRows.getState().byId[r.id].status).toBeUndefined();
+      await v.click(v.button('Mark fixed'));
+      expect(revisions).toEqual([0, 5]);
+      expect(useReviewRows.getState().byId[r.id].status).toBe('fixed');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('closing a finding keeps a note that is typed and not saved, with no conflict', async () => {
+    const r = row({ note: 'old' });
+    serve(detail({ findings: [r] }));
+    Object.assign(api(), { saveReviewNote: async (_id: string, b: object) => ({ ...r, ...b, revision: 1 }) });
+    const v = await page('/security/p/p1?view=findings');
+    try {
+      await v.click(v.all('ul[aria-label="Findings"] button')[0]);
+      await v.type(v.all('[data-hub-notes] textarea')[0], 'typed');
+      await v.click(v.button('Mark fixed'));
+      expect(useReviewRows.getState().byId[r.id]).toMatchObject({ note: 'old', status: 'fixed' });
+      expect(v.text()).toContain('Not saved yet.');
+      expect(v.text()).not.toContain('saved elsewhere');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('Endpoints lists the tests of each endpoint and those nobody tested', async () => {
+    const t = (o: Partial<SecurityTest>): SecurityTest => ({ entry: 'GET /invoices/:id', weakness: 'CWE-639', role: 'tenant-b', result: 'clean', evidence: '', sessionId: 's1', at: 1, ...o });
+    const tests = [t({ entry: 'GET /invoices/{n}', result: 'vulnerable', evidence: 'https://evil.test read', at: 5 }), t({ at: 2 }), t({ role: '', result: 'blocked' }), t({ entry: 'GET /only-tested', result: 'unclear' })];
+    const map = [surface('s1', ['GET /invoices/:id', 'a.ts:1'], ['GET /health', ''])];
+    // the newest test of a weakness and role stands, whatever the parameter is called
+    expect(endpointsOf(map, [], tests).find((e) => e.entry === 'GET /invoices/:id')!.tests.map((x) => `${x.role} ${x.result}`)).toEqual(['tenant-b vulnerable', ' blocked']);
+    serve(detail({ surface: map, tests }));
+    const v = await page('/security/p/p1?view=endpoints');
+    const items = () => v.all('ul[aria-label="Entry points"] > li');
+    try {
+      expect(items()).toHaveLength(3);
+      const invoices = items().find((l) => l.textContent?.includes('/invoices'))!;
+      expect(invoices.textContent).toContain('1 vulnerable, 1 blocked');
+      await v.click(invoices.querySelector('button')!);
+      const rows = v.all('ul[aria-label="Tests of GET /invoices/:id"] button');
+      expect(rows.map((b) => b.textContent)).toEqual([expect.stringMatching(/CWE-639.*as tenant-b.*vulnerable/), expect.stringMatching(/without a login.*blocked/)]);
+      await v.click(rows[0]);
+      expect(v.text()).toContain('https://evil.test read');
+      expect(v.all('a[href*="evil"]')).toHaveLength(0);
+      expect(v.all('a').find((a) => a.textContent === 'Open the chat')!.getAttribute('href')).toBe('/s/s1');
+      await v.click(v.all('button').find((b) => b.textContent?.startsWith('Not tested'))!);
+      expect(items().map((l) => l.textContent)).toEqual([expect.stringMatching(/health.*not tested/)]);
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  const login = (o: Partial<SecurityLogin> = {}): SecurityLogin => ({ id: 'l1', label: 'tenant-b', hosts: ['app.acme.test'], username: 'b', headers: ['Cookie'], password: true, updatedAt: 1, ...o });
+  const setup = (o: Partial<SecurityProjectDetail>) => {
+    serve(detail(o));
+    Object.assign(api(), { pimSettings: async () => ({ accounts: [{ id: 'cal', label: 'Calendar only', calendar: true }, { id: 'm1', label: 'me@mail.test', mail: true }] }) });
+    return page('/security/p/p1?view=setup');
+  };
+
+  test("a login's values are sent once and kept nowhere; an untouched one is left out", async () => {
+    const sent: Array<[SecurityLoginInput, string | undefined]> = [];
+    const v = await setup({ logins: [login()] });
+    Object.assign(api(), {
+      // a hub that sends values back by mistake: they still go nowhere
+      saveSecurityLogin: async (_p: string, i: SecurityLoginInput, id?: string) => (sent.push([i, id]), { ...login({ id: id ?? 'l2', label: i.label }), value: 's3cret-value' }),
+    });
+    const field = (type: string, n = 0) => v.all(`[role="dialog"] input[type="${type}"]`)[n];
+    try {
+      await v.click(v.button('Edit tenant-b'));
+      expect(v.text()).toContain('A password is saved.');
+      expect(v.text()).toContain('Saved: Cookie.');
+      await v.click(v.button('Save'));
+      expect(sent[0]).toEqual([{ label: 'tenant-b', hosts: ['app.acme.test'], username: 'b' }, 'l1']);
+
+      await v.click(v.button('Edit tenant-b'));
+      await v.click(v.button('Remove the saved password'));
+      await v.click(v.button('Save'));
+      expect(sent[1][0]).toHaveProperty('password', null);
+
+      await v.click(v.button('Edit tenant-b'));
+      await v.type(field('password'), 's3cret-pass');
+      await v.click(v.button('Replace headers'));
+      expect(v.all('[role="dialog"] input[type="password"]').every((i) => (i.getAttribute('autocomplete') ?? i.getAttribute('autoComplete')) === 'off')).toBe(true);
+      await v.click(v.button('Save'));
+      expect(sent).toHaveLength(2);
+      expect(v.all('[role="alert"]').map((a) => a.textContent).join()).toContain('Give every header a value');
+      await v.type(field('password', 1), 's3cret-value');
+      await v.click(v.button('Save'));
+      expect(sent[2]).toEqual([{ label: 'tenant-b', hosts: ['app.acme.test'], username: 'b', password: 's3cret-pass', headers: { Cookie: 's3cret-value' } }, 'l1']);
+      const kept = document.body.outerHTML + [useProjectStore, useReviewRows, useHub].map((s) => JSON.stringify(s.getState())).join();
+      expect(kept).not.toContain('s3cret');
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('removing a login asks first, and a read that began before does not bring it back', async () => {
+    const gone: string[] = [];
+    let answer!: (d: SecurityProjectDetail) => void;
+    const v = await setup({ logins: [login()] });
+    Object.assign(api(), {
+      removeSecurityLogin: async (_p: string, id: string) => (gone.push(id), { ok: true }),
+      securityProject: () => new Promise((r) => (answer = r)),
+    });
+    try {
+      const { loadProject } = await import('../src/features/review/projects');
+      const read = loadProject('p1');
+      await v.click(v.button('Remove tenant-b'));
+      expect(gone).toEqual([]);
+      await v.click(v.all('[role="dialog"] button, [role="alertdialog"] button').find((b) => b.textContent === 'Remove')!);
+      expect(gone).toEqual(['l1']);
+      answer(detail({ logins: [login()] }));
+      await read;
+      await v.settle();
+      expect(v.button('Edit tenant-b')).toBeUndefined();
+    } finally {
+      await v.unmount();
+    }
+  });
+
+  test('members do not see the logins; the test inbox offers only accounts with mail', async () => {
+    const project = { ...detail().project, inbox: '' };
+    useHub.setState({ me: { role: 'member' } } as never);
+    const v = await setup({ project, logins: [login()] });
+    const sent: unknown[] = [];
+    Object.assign(api(), { updateSecurityProject: async (_id: string, p: object) => (sent.push(p), { ...project, ...p, updatedAt: 2 }) });
+    try {
+      expect(v.text()).not.toContain('Role logins');
+      expect(v.all('select option').map((o) => o.textContent)).toEqual(['None', 'me@mail.test']);
+      const select = v.all('select')[0];
+      const key = Object.keys(select).find((k) => k.startsWith('__reactProps$'))!;
+      const { act } = await import('react');
+      await act(async () => (select as unknown as Record<string, { onChange: (e: unknown) => void }>)[key].onChange({ target: { value: 'm1' } }));
+      expect(sent).toEqual([{ inbox: 'm1', updatedAt: 1 }]);
+      expect(useProjectStore.getState().details.p1.detail?.project.inbox).toBe('m1');
+    } finally {
+      useHub.setState({ me: undefined } as never);
+      await v.unmount();
+    }
+  });
+
+  test('an older hub without tests, retests, logins or an inbox shows none of those parts', async () => {
+    const v = await setup({ surface: [surface('s1', ['GET /health', ''])], findings: [row()] });
+    try {
+      expect(v.text()).toContain('Brief');
+      expect(v.text()).not.toContain('Role logins');
+      expect(v.text()).not.toContain('Test inbox');
+      await v.go('/security/p/p1?view=endpoints');
+      expect(v.text()).not.toContain('ot tested');
+      await v.go('/security/p/p1?view=findings');
+      await v.click(v.all('ul[aria-label="Findings"] button')[0]);
+      expect(v.text()).not.toContain('Retests');
+    } finally {
+      await v.unmount();
+    }
   });
 
   test('an unusable scope, an offline device, an unknown project and an older hub say so', async () => {

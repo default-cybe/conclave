@@ -49,6 +49,8 @@ export interface FillPlan {
   settle: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Asks the owner for a sign-in code. undefined: they would rather sign in themselves. */
   askCode?: (q: { host: string; username: string }) => Promise<string | undefined>;
+  /** Told the code before it is typed, to keep it out of recorded traffic. */
+  onCode?: (code: string) => void;
 }
 
 export interface FillOutcome {
@@ -355,6 +357,7 @@ export async function fillSavedLogin(plan: FillPlan): Promise<FillOutcome> {
       out.code = code ? 'owner' : 'declined';
     }
     if (!code) return;
+    plan.onCode?.(code);
     // the owner may have taken a while: read the page again
     const o = onSite();
     let now = out.code === 'owner' ? await readFields(page) : fields;

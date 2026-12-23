@@ -5,12 +5,13 @@
  *   bun test packages/server/test/security-projects.test.ts
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine, type Engine } from '@conclave/core/engine/index.ts';
 import { ConclaveClient } from '@conclave/core/client';
 import { SecurityProjects } from '@conclave/core/security/projects.ts';
+import { TargetLogins } from '@conclave/core/security/target-logins.ts';
 import { startServer, type RunningServer } from '../src/app';
 
 const OWNER = 'owner-token-projects-0123456789abcdef';
@@ -80,6 +81,44 @@ test('the owner makes, reads and archives one; another account gets 404 like an 
   expect((await call(OWNER, 'PATCH', `/api/security/projects/${p.id}`, { device: 'x' })).status).toBe(400);
   expect((await call(OWNER, 'DELETE', `/api/security/projects/${p.id}`)).status).toBe(404);
   expect((await call(undefined, 'GET', '/api/security/projects')).status).toBe(401);
+});
+
+test('role logins: the values come in and never go out, on disk they are sealed, and only the owner has them', async () => {
+  const api = client(OWNER);
+  const p = await api.createSecurityProject({ name: 'Logins', device: 'local', cwd: join(root, 'logins') });
+  const base = `/api/security/projects/${p.id}/logins`;
+  const SECRETS = ['Bearer maple-9f8e7d6c5b4a', 'hunter2-horse', 'sid=c0ffee12'];
+  const a = await api.saveSecurityLogin(p.id, { label: 'tenant-a', hosts: ['app.acme.example', '*.api.acme.example'], username: 'kai+a@example.com', headers: { Authorization: SECRETS[0] }, password: SECRETS[1] });
+  expect(a).toMatchObject({ label: 'tenant-a', headers: ['Authorization'], password: true, username: 'kai+a@example.com' });
+  const logins = new TargetLogins(engine.repos.db, 'owner', p.id, join(root, 'home'));
+  // a change keeps what it leaves out
+  await api.saveSecurityLogin(p.id, { headers: { Cookie: SECRETS[2] } }, a.id);
+  expect(logins.role('Tenant-A', 'v2.api.acme.example')).toEqual({ label: 'tenant-a', username: 'kai+a@example.com', headers: { Cookie: SECRETS[2] }, password: SECRETS[1] });
+  // never to a host it is not for
+  expect(logins.role('tenant-a', 'evil.example')).toEqual({ error: 'the login tenant-a is not for evil.example' });
+  expect(logins.role('tenant-z', 'app.acme.example')).toEqual({ error: 'there is no login tenant-z; this project has tenant-a' });
+
+  const seen = [JSON.stringify(await api.securityProject(p.id)), JSON.stringify(engine.repos.db.query('SELECT * FROM security_logins').all())];
+  for (const body of [{ label: 'two words' }, { label: 'TENANT-A' }, { label: 'b' }, { label: 'b', hosts: ['a.example'] }, { label: 'b', hosts: ['a.example'], headers: { Host: SECRETS[0] } }, { label: 'b', hosts: ['a.example'], headers: { X: `${SECRETS[0]}\n` } }, { label: 'b', hosts: ['a.example'], password: 5 }]) {
+    const r = await call(OWNER, 'POST', base, body);
+    expect([400, 409]).toContain(r.status);
+    seen.push(await r.text());
+  }
+  for (const s of SECRETS) expect(seen.join('\n')).not.toContain(s);
+
+  expect((await call(alice.token, 'POST', base, { label: 'x', hosts: ['a.example'], password: 'p' })).status).toBe(400);
+  expect((await call(alice.token, 'DELETE', `${base}/${a.id}`)).status).toBe(400);
+  expect((await call(OWNER, 'POST', '/api/security/projects/spr_none/logins', { label: 'x' })).status).toBe(404);
+  expect((await call(OWNER, 'PATCH', `${base}/slg_none`, { label: 'x' })).status).toBe(404);
+
+  // a restored backup has no key: the login says so, and saving both parts again repairs it
+  unlinkSync(join(root, 'home', 'browser-logins.key'));
+  expect(logins.role('tenant-a', 'app.acme.example')).toMatchObject({ error: expect.stringContaining('saved with another key') });
+  expect((await call(OWNER, 'PATCH', `${base}/${a.id}`, { password: 'new' })).status).toBe(409);
+  await api.saveSecurityLogin(p.id, { headers: {}, password: 'new' }, a.id);
+  expect(logins.role('tenant-a', 'app.acme.example')).toMatchObject({ headers: {}, password: 'new' });
+  await api.removeSecurityLogin(p.id, a.id);
+  expect((await api.securityProject(p.id)).logins).toEqual([]);
 });
 
 test('a member cannot use the hub or the owner\'s device, and an offline device reads as offline', async () => {

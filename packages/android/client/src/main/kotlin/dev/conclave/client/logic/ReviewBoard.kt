@@ -28,7 +28,8 @@ object ReviewBoard {
             id = r.id.take(200), sessionId = r.sessionId.take(200), sessionTitle = r.sessionTitle.take(500), device = r.device.take(200),
             cwd = r.cwd.take(2000), title = r.title.take(500), state = ReviewDesk.stateOf(r.state), location = r.location.take(2000),
             summary = r.summary.take(20_000), note = r.note.take(ReviewDesk.NOTE_MAX), fix = r.fix.take(ReviewDesk.NOTE_MAX),
-            revision = r.revision.coerceAtLeast(0),
+            revision = r.revision.coerceAtLeast(0), status = r.status.takeIf { it == "fixed" || it == "dismissed" }, statusReason = r.statusReason?.take(2000),
+            entry = r.entry?.take(2000), cwe = r.cwe?.take(20), severity = r.severity.takeIf { it in SecurityProjects.SEVERITIES },
         )
     }
 

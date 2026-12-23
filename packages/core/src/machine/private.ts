@@ -27,7 +27,7 @@ function clean(p: string): string {
 }
 
 /** The hub's homes: CONCLAVE_HOME, and the one the hub said it runs in (tests move it). */
-function hubHomes(): string[] {
+export function hubHomes(): string[] {
   return [...new Set([clean(conclaveHome()), ...homes])];
 }
 
@@ -61,9 +61,12 @@ function inAccountPrivate(p: string): boolean {
   return false;
 }
 
-/** The hub's private folders and files: <home>/cliproxy, <home>/secrets.json, each account's own CLIProxyAPI and secrets file, plus any the hub marked. */
+/** In the home: the keys that mark secrets in a hunt's recorded traffic (security/traffic/store.ts). */
+export const TRAFFIC_KEYS = 'traffic-keys';
+
+/** The hub's private folders and files: <home>/cliproxy, <home>/secrets.json, <home>/traffic-keys, each account's own CLIProxyAPI and secrets file, plus any the hub marked. */
 export function hubPrivateDirs(): string[] {
-  return [...new Set([clean(join(conclaveHome(), 'cliproxy')), clean(join(conclaveHome(), 'secrets.json')), ...accountPrivate(), ...marked])];
+  return [...new Set([clean(join(conclaveHome(), 'cliproxy')), clean(join(conclaveHome(), 'secrets.json')), clean(join(conclaveHome(), TRAFFIC_KEYS)), ...accountPrivate(), ...marked])];
 }
 
 /** Add a folder or a file (the hub calls this with its real home, which tests move). */
@@ -116,7 +119,7 @@ export const SECRETS_REFUSAL = 'Refused: that file holds the hub\'s keys and tok
 
 /** The refusal for a path or a command: the secrets file has its own words. */
 export function privateRefusal(pathOrCommand: string): string {
-  return pathOrCommand.includes('secrets.json') ? SECRETS_REFUSAL : PRIVATE_REFUSAL;
+  return pathOrCommand.includes('secrets.json') || pathOrCommand.includes(TRAFFIC_KEYS) ? SECRETS_REFUSAL : PRIVATE_REFUSAL;
 }
 
 /** Throw when a tool asks for a private path. */

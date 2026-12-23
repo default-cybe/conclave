@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.conclave.app.ui.chat.FindingCard
 import dev.conclave.app.ui.common.LocalAppContainer
@@ -58,12 +59,14 @@ import dev.conclave.app.ui.common.outlineButtonBorder
 import dev.conclave.app.ui.common.outlineButtonColors
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
+import dev.conclave.client.logic.CweNames
 import dev.conclave.client.logic.ReviewBoard
 import dev.conclave.client.logic.ReviewDesk
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StartMode
 import dev.conclave.client.model.Message
 import dev.conclave.client.model.ReviewRow
+import dev.conclave.client.model.SecurityRetest
 import dev.conclave.client.model.Session
 import kotlin.math.roundToInt
 
@@ -85,9 +88,9 @@ object ReviewFocus {
 
 private fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
-private fun plural(n: Int, word: String) = "$n ${if (n == 1) word else word + "s"}"
+internal fun plural(n: Int, word: String) = "$n ${if (n == 1) word else word + "s"}"
 
-private fun deviceName(id: String, devices: List<dev.conclave.client.model.Device>) = devices.firstOrNull { it.id == id }?.name ?: id.ifEmpty { "unknown device" }
+internal fun deviceName(id: String, devices: List<dev.conclave.client.model.Device>) = devices.firstOrNull { it.id == id }?.name ?: id.ifEmpty { "unknown device" }
 
 // ===================================================================== the session's desk
 
@@ -289,14 +292,21 @@ private fun DeskDetail(item: ReviewDesk.Item, vm: ReviewDeskViewModel, rows: Lis
 
 // ===================================================================== across projects
 
-/** The Security desk page (web SecurityPage): findings from every Security session, by project. */
+/** The Security desk page (web SecurityPage): the projects, and findings from every Security session. A hub without projects shows the findings alone. */
 @Composable
-fun ReviewPage(onBack: (() -> Unit)?, onOpenRow: (ReviewRow, Boolean) -> Unit) {
+fun ReviewPage(onBack: (() -> Unit)?, onOpenRow: (ReviewRow, Boolean) -> Unit, onOpenProject: (String) -> Unit, onNewProject: () -> Unit) {
     val c = Conclave.colors
-    val me by LocalAppContainer.current.hub.me.collectAsState()
-    var view by rememberSaveable { mutableStateOf("inbox") }
-    // a view saved before the graph moved to each session's desk
-    if (view == "graph") view = "inbox"
+    val hub = LocalAppContainer.current.hub
+    val me by hub.me.collectAsState()
+    val projects: SecurityProjectsViewModel = viewModel(key = "security-projects") { SecurityProjectsViewModel(hub) }
+    val list by projects.list.collectAsState()
+    LifecycleResumeEffect(Unit) {
+        projects.refresh()
+        onPauseOrDispose {}
+    }
+    var picked by rememberSaveable { mutableStateOf("projects") }
+    val hasProjects = list.load != Load.UNAVAILABLE
+    val view = if (picked == "projects" && !hasProjects) "inbox" else picked
     var tools by remember { mutableStateOf(false) }
     if (tools) LocalToolsSheet { tools = false }
     Scaffold(topBar = { TopBar("Security desk", onBack = onBack, actions = { TextButton(onClick = { tools = true }) { Text("Local tools", color = c.fg2) } }) }, containerColor = c.bg) { padding ->
@@ -304,11 +314,11 @@ fun ReviewPage(onBack: (() -> Unit)?, onOpenRow: (ReviewRow, Boolean) -> Unit) {
             Text("Findings from every Security session, by project. Read from your hub; nothing is scanned.", style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp))
             if (!Start.modeOn(me?.preferences, "security")) Text("Security is off in Settings. Findings already recorded still show here.", style = ConclaveType.meta, color = c.warn, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
-                listOf("inbox" to "All findings", "assets" to "Assets", "compare" to "Compare").forEach { (k, w) ->
-                    TextButton(onClick = { view = k }) { Text(w, color = if (view == k) c.fg else c.fg3, style = ConclaveType.meta) }
+                (listOfNotNull(if (hasProjects) "projects" to "Projects" else null) + listOf("inbox" to "All findings", "assets" to "Assets", "compare" to "Compare")).forEach { (k, w) ->
+                    TextButton(onClick = { picked = k }) { Text(w, color = if (view == k) c.fg else c.fg3, style = ConclaveType.meta) }
                 }
             }
-            ProjectViews(view, onOpenRow, onTools = { tools = true })
+            if (view == "projects") ProjectList(list, onOpenProject, onNewProject, onRetry = projects::refresh) else ProjectViews(view, onOpenRow, onTools = { tools = true })
         }
     }
 }
@@ -390,11 +400,12 @@ private fun Filters(rows: List<ReviewRow>, f: ReviewBoard.Filter, devices: List<
     }
 }
 
+/** [scoped]: inside one project, which needs no name. */
 @Composable
-private fun RowItem(r: ReviewRow, vm: ReviewRowsViewModel, extra: String? = null, onClick: () -> Unit) {
+internal fun RowItem(r: ReviewRow, vm: ReviewRowsViewModel, extra: String? = null, scoped: Boolean = false, onClick: () -> Unit) {
     val drafts by vm.drafts.collectAsState()
     val noted = if (r.id in drafts) "draft" else if (r.note.isNotEmpty() || r.fix.isNotEmpty()) "noted" else null
-    ReviewRowLine(r.title.ifEmpty { "Untitled finding" }, listOfNotNull(r.location.ifEmpty { null }, ReviewBoard.projectName(r.cwd), r.sessionTitle, extra, noted), r.state, ReviewBoard.TONE.getValue(r.state), onClick = onClick)
+    ReviewRowLine(r.title.ifEmpty { "Untitled finding" }, listOfNotNull(r.location.ifEmpty { null }, if (scoped) r.severity else ReviewBoard.projectName(r.cwd), r.sessionTitle, extra, r.status, noted), r.state, ReviewBoard.TONE.getValue(r.state), onClick = onClick)
 }
 
 private fun LazyListScope.assets(rows: List<ReviewRow>, devices: List<dev.conclave.client.model.Device>, vm: ReviewRowsViewModel, onPick: (ReviewRow) -> Unit) {
@@ -485,7 +496,7 @@ private fun MatchList(title: String, help: String, matches: List<ReviewBoard.Mat
 
 /** One hub row: its record, the way to its session and chat, its evidence from the transcript, and its notes. */
 @Composable
-private fun RowDetail(row: ReviewRow, vm: ReviewInboxViewModel, devices: List<dev.conclave.client.model.Device>, onOpen: (ReviewRow, Boolean) -> Unit) {
+internal fun RowDetail(row: ReviewRow, vm: ReviewRowsViewModel, devices: List<dev.conclave.client.model.Device>, onOpen: (ReviewRow, Boolean) -> Unit, retests: List<SecurityRetest> = emptyList()) {
     val c = Conclave.colors
     val evidence by vm.evidence.collectAsState()
     val reading by vm.evidenceLoading.collectAsState()
@@ -496,12 +507,19 @@ private fun RowDetail(row: ReviewRow, vm: ReviewInboxViewModel, devices: List<de
         }
         Text(row.location.ifEmpty { "no location recorded" }, style = ConclaveType.code, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp))
         Text(listOf(ReviewBoard.projectName(row.cwd), deviceName(row.device, devices), row.cwd).filter { it.isNotEmpty() }.joinToString(" · "), style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp))
+        val recorded = listOfNotNull(row.severity, row.cwe, CweNames.of(row.cwe), row.entry?.takeIf { it != row.location }).filter { it.isNotEmpty() }
+        if (recorded.isNotEmpty()) Text(recorded.joinToString(" · "), style = ConclaveType.meta, color = c.fg3, modifier = Modifier.padding(horizontal = 16.dp))
         if (row.summary.isNotEmpty()) Text(row.summary, style = ConclaveType.body, color = c.fg2, modifier = Modifier.padding(16.dp))
         Row(Modifier.padding(horizontal = 8.dp).horizontalScroll(rememberScrollState())) {
             OutlinedButton(onClick = { onOpen(row, false) }, colors = outlineButtonColors(), border = outlineButtonBorder(), modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text("Open in " + if (row.sessionTitle.isNotEmpty()) "“${row.sessionTitle}”" else "its session", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(onClick = { onOpen(row, true) }) { Text("Show in chat", color = c.fg2) }
+        }
+        FindingStatus(row, vm)
+        if (retests.isNotEmpty()) {
+            ReviewPart("Retests", "${retests.size}")
+            Retests(retests)
         }
         when {
             evidence[row.id] != null -> FindingCard(evidence.getValue(row.id)!!, inset = 16.dp)

@@ -14,6 +14,7 @@ import { posix, win32 } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Engine } from '../engine/engine';
 import type { Machine } from '../machine/types';
+import { huntFolderOf } from '../machine/hunt-folders';
 import type { Tool } from '../tools/types';
 import type { EngineEventEnvelope, Session } from '../types';
 import type {
@@ -42,7 +43,7 @@ import { trimSlash } from '../projects/store';
 import { addWorktree, mergeBranch, WorktreeError } from '../workflows/worktrees';
 import { logger } from '../util/log';
 import { DEFAULT_API_URL, DEFAULT_GIT_URL, GithubApi, GithubError, parseRepoName, type FailedCheck, type GithubUser, type IssueComment, type IssueInfo, type RepoInfo } from './api';
-import { cloneScript, fetchScript, git, gitError, pushOutcome, pushScript, remoteFor, scrub, shq, validBranch, validSha, committedBy, withCommittedBy, withToken, WINDOWS_ABS, type Remote } from './git';
+import { addAll, cloneScript, fetchScript, git, gitError, pushOutcome, pushScript, remoteFor, scrub, shq, validBranch, validSha, committedBy, withCommittedBy, withToken, WINDOWS_ABS, type Remote } from './git';
 import { RepoStore, type RepoSessionRow } from './store';
 import { pullRequestTool, PULL_REQUEST_TOOL } from './tool';
 import { OWNER_ID, currentAccount, isMember, runAs } from '../people/context';
@@ -583,7 +584,10 @@ export class GithubService {
   private async objectsDir(machine: Machine, root: string): Promise<string> {
     const r = await git(machine, root, 'rev-parse --path-format=absolute --git-common-dir', 20_000);
     if (!r.ok || !isAbsoluteFolder(r.out)) throw new EngineError(502, `Could not read the git folder of ${root}: ${gitError(r)}`);
-    return (await this.paths(machine)).join(trimSlash(r.out), 'objects');
+    const objects = (await this.paths(machine)).join(trimSlash(r.out), 'objects');
+    // fetch and push run outside the sandbox with the token: a hunt's .git may not send them to another repository
+    if (machine.id === 'local' && huntFolderOf(root) && !huntFolderOf(objects)) throw new EngineError(409, `The git folder of ${root} is outside the hunt folder, so Conclave does not fetch or push there.`);
+    return objects;
   }
 
   /** Commits the clone has, so a fetch brings only what is new. */
@@ -921,7 +925,7 @@ export class GithubService {
     let dirty = status.ok && status.out ? status.out.split('\n').length : 0;
     if (dirty && input.commitMessage?.trim()) {
       const ident = await this.identity(machine, row.worktree, token);
-      const add = await git(machine, row.worktree, 'add -A', 120_000);
+      const add = await addAll(machine, row.worktree, 120_000);
       const c = add.ok ? await git(machine, row.worktree, `${ident} commit -q --no-verify -m ${shq(withCommittedBy(input.commitMessage, this.engine.getSession(sessionId)?.model))}`, 120_000) : add;
       if (!c.ok) throw new EngineError(502, `Committing failed: ${gitError(c)}`);
       committed = dirty;

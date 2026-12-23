@@ -40,8 +40,21 @@ export interface Scope {
   requestBudget: number;
   accounts: string[];
   no: string[];
+  /** When live hosts may be tested, in `timezone`. Absent: any time. Lab hosts are never limited. */
+  hours?: HourWindow[];
+  /** IANA name for `hours`. Absent: UTC. */
+  timezone?: string;
+  /** Headers the program wants on every request to a live host, as written: no secrets, those belong to a role login (security/target-logins.ts). */
+  headers?: Record<string, string>;
   /** YYYY-MM-DD, last day the scope holds (UTC). */
   expires?: string;
+}
+
+/** Minutes of the day; `to` at or before `from` runs past midnight. `days` are the days it starts on, 0 is Sunday. */
+export interface HourWindow {
+  days: number[];
+  from: number;
+  to: number;
 }
 
 export class ScopeError extends Error {}
@@ -66,6 +79,69 @@ function positive(doc: Record<string, unknown>, key: string, fallback: number): 
   if (v === undefined || v === null) return fallback;
   if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw new ScopeError(`${key} must be a number above 0`);
   return v;
+}
+
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const WINDOW = /^(?:([a-z]{3})(?:-([a-z]{3}))?\s+)?(\d{2}):(\d{2})-(\d{2}):(\d{2})$/i;
+
+/** "Mon-Fri 09:00-18:00", "Sat 22:00-02:00" or "09:00-18:00" for every day. */
+function hourWindow(s: string): HourWindow {
+  const m = WINDOW.exec(s);
+  const day = (d: string) => DAYS.indexOf(d.toLowerCase());
+  const [first, last] = m ? [m[1] ? day(m[1]) : 0, m[2] ? day(m[2]) : m[1] ? day(m[1]) : 6] : [-1, -1];
+  const [from, to] = m ? [Number(m[3]) * 60 + Number(m[4]), Number(m[5]) * 60 + Number(m[6])] : [-1, -1];
+  if (!m || first < 0 || last < 0 || from >= 1440 || to > 1440 || Number(m[4]) > 59 || Number(m[6]) > 59) throw new ScopeError(`testing_hours has "${s}"; write it like "Mon-Fri 09:00-18:00"`);
+  return { days: Array.from({ length: ((last - first + 7) % 7) + 1 }, (_, i) => (first + i) % 7), from, to };
+}
+
+function timeZone(v: unknown): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: v as string }).resolvedOptions().timeZone;
+  } catch {
+    throw new ScopeError(`timezone ${String(v)} is not known; use a name like Europe/Berlin`);
+  }
+}
+
+/** Set by the connection itself, never by hand. */
+export const WIRE_HEADER = /^(host|content-length|transfer-encoding|connection|upgrade|te|trailer|keep-alive|proxy-.*)$/i;
+export const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/;
+/** A file in the hunt folder must hold no sign-in. */
+const SIGN_IN = /^(authorization|cookie)$/i;
+const HEADERS_MAX = 20;
+
+function headerMap(v: unknown): Record<string, string> | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'object' || Array.isArray(v)) throw new ScopeError('headers must be a mapping of names to values');
+  const all = Object.entries(v as Record<string, unknown>);
+  if (all.length > HEADERS_MAX) throw new ScopeError(`headers takes at most ${HEADERS_MAX}`);
+  return Object.fromEntries(
+    all.map(([k, x]) => {
+      if (!HEADER_NAME.test(k) || WIRE_HEADER.test(k) || SIGN_IN.test(k)) throw new ScopeError(`headers cannot set ${k}${SIGN_IN.test(k) ? '; save a sign-in as a role login of the project' : ''}`);
+      const value = typeof x === 'number' ? String(x) : x;
+      if (typeof value !== 'string' || !/^[\x20-\x7e]{1,1000}$/.test(value)) throw new ScopeError(`headers: the value of ${k} must be one line of plain text`);
+      return [k, value];
+    }),
+  );
+}
+
+/** Whether live hosts of this scope may be tested now. */
+export function hoursOpen(s: Pick<Scope, 'hours' | 'timezone'>, now = Date.now()): boolean {
+  if (!s.hours) return true;
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: s.timezone ?? 'UTC', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const at = (type: string) => parts.find((p) => p.type === type)!.value;
+  const day = DAYS.indexOf(at('weekday').toLowerCase());
+  const min = Number(at('hour')) * 60 + Number(at('minute'));
+  return s.hours.some((w) => (w.to > w.from ? w.days.includes(day) && min >= w.from && min < w.to : (w.days.includes(day) && min >= w.from) || (w.days.includes((day + 6) % 7) && min < w.to)));
+}
+
+/** "Mon-Fri 09:00-18:00 Europe/Berlin", for a refusal and the project page. */
+export function hoursText(s: Pick<Scope, 'hours' | 'timezone'>): string {
+  const two = (n: number) => String(n).padStart(2, '0');
+  const time = (m: number) => `${two(Math.floor(m / 60))}:${two(m % 60)}`;
+  const name = (d: number) => DAYS[d][0].toUpperCase() + DAYS[d].slice(1);
+  const days = (d: number[]) => (d.length === 7 ? '' : `${name(d[0])}${d.length > 1 ? `-${name(d[d.length - 1])}` : ''} `);
+  return `${(s.hours ?? []).map((w) => `${days(w.days)}${time(w.from)}-${time(w.to)}`).join(', ')} ${s.timezone ?? 'UTC'}`;
 }
 
 /** Parse and check a scope.yaml. Throws ScopeError with the reason. */
@@ -99,6 +175,9 @@ export function parseScope(text: string): Scope {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) throw new ScopeError('expires must be a date, YYYY-MM-DD');
     expires = raw;
   }
+  const hours = list(d, 'testing_hours').map(hourWindow);
+  const timezone = timeZone(d.timezone);
+  const headers = headerMap(d.headers);
   return {
     program: d.program.trim(),
     ...(venue ? { venue: venue as Venue } : {}),
@@ -111,6 +190,9 @@ export function parseScope(text: string): Scope {
     requestBudget: Math.min(positive(d, 'request_budget', GRANT_MAX_REQUESTS), GRANT_MAX_REQUESTS),
     accounts: list(d, 'accounts'),
     no: list(d, 'no'),
+    ...(hours.length ? { hours } : {}),
+    ...(timezone ? { timezone } : {}),
+    ...(headers ? { headers } : {}),
     ...(expires ? { expires } : {}),
   };
 }
@@ -241,6 +323,11 @@ export function classifyAll(scopes: Scope[], host: string, path?: string): HostC
   const all = scopes.map((s) => classify(s, host, path));
   for (const c of ['out', 'lab', 'in', 'in-bad-path'] as const) if (all.includes(c)) return c;
   return 'unknown';
+}
+
+/** The scope that lists this live host and whose testing hours are over now. Every file that lists it must be open. */
+export function closedNow(scopes: Scope[], host: string, path: string | undefined, now: number): Scope | undefined {
+  return scopes.find((s) => s.hours && !hoursOpen(s, now) && classify(s, host, path) === 'in');
 }
 
 // ---------------------------------------------------------------------------
@@ -401,7 +488,7 @@ const SCOPE_FILE = /(^|[/\\\s'"])scope\.ya?ml\b/i;
 // shortcut: command words that can change a file; a script that writes scope.yaml by a built name is missed. PR 1b pins the scope a grant was issued on.
 const SHELL_WRITE = />|\b(tee|sed|perl|mv|cp|rm|ln|dd|truncate|install|rsync|python3?|node|ruby|bun|yq)\b/;
 // a command that steps around the egress gateway (HTTP(S)_PROXY): its requests are not checked, rated or counted on a grant
-// shortcut: command text only; a program that opens raw sockets is missed until the per-hunt container makes the gateway the only way out.
+// shortcut: command text only; a program that opens raw sockets is missed. In the hunt's sandbox (security/sandbox.ts) it has no route out; without bwrap or on a paired device it does.
 const PROXY_OFF = /--no-?proxy\b|--proxy\b|--socks\w*\b|\bcurl\b[^\n;&|]*\s-x\b|\bunset\b[^;&|\n]*\b(?:https?|all)_proxy\b|\benv\b[^;&|\n]*\s-(?:u\s*\S*_proxy\b|i\b)|\b(?:no|https?|all)_proxy=|trust_env\s*=\s*False/i;
 
 /** Tools that can reach the network (the shell, hub fetchers, the browser, Delegate, routines and watches, every MCP tool), plus file tools for scope-file edits. */
@@ -485,6 +572,7 @@ export function decide(call: GuardCall): GuardVerdict | undefined {
       if (HUB_FETCH.has(tool)) deny ??= `${t.host} is a live in-scope target. ${tool} runs on the hub, outside the egress gateway; send it through the validator in the hunt container.`;
       else if (LATER.has(tool)) deny ??= `${t.host} is a live in-scope target. ${tool} runs later in a new session outside this hunt's scope guard and grants; unattended runs stay lab-only.`;
       else if (call.member) deny ??= `${t.host} is a live target. Security mode is lab-only for members in v1.`;
+      else if (closedNow(scopes, t.host, t.path, now)) deny ??= `${t.host} may be tested only ${hoursText(closedNow(scopes, t.host, t.path, now)!)} (testing_hours in scope.yaml).`;
       else if (!live.some((g) => g.hosts.some((h) => hostMatches(h, t.host)))) ask ??= `${t.host} is in scope but no live approval grant covers it. Approve this call, or issue a grant (hosts, accounts, budget, rate, at most 24 h).`;
     } else if (!HUB_FETCH.has(tool)) ask ??= `${t.host} is not listed in scope.yaml. Approve only if it is not a target (docs, a package registry).`;
   }

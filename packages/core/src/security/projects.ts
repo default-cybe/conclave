@@ -9,7 +9,7 @@
  */
 import { PROJECT_TEXT_MAX, type SecurityProject, type SecurityProjectList, type SecurityProjectSession } from '../client/security-projects';
 import type { Db } from '../storage/db';
-import { ensureAccountColumn } from '../people/tables';
+import { ensureAccountColumn, ensureColumn } from '../people/tables';
 import { NOT_A_COPY, PROJECT_SESSION, SESSION_DEVICE, SESSION_FOLDER, folderKey } from '../review/notes';
 import { newId } from '../util/ids';
 
@@ -34,6 +34,8 @@ export function ensureSecurityProjects(db: Db): void {
     })();
   }
   ensureAccountColumn(db, 'security_projects');
+  // the mail account of its test inbox, '' for none (project-desk.ts inbox)
+  ensureColumn(db, 'security_projects', 'inbox', "TEXT NOT NULL DEFAULT ''");
 }
 
 /** A project for each folder that has Security sessions and none yet, in the account those sessions belong to. */
@@ -88,7 +90,7 @@ function insert(db: Db, account: string, p: New, now: number): void {
   } as never);
 }
 
-const COLS = 'id, name, device, cwd, brief, archived, created_at AS createdAt, updated_at AS updatedAt';
+const COLS = 'id, name, device, cwd, brief, inbox, archived, created_at AS createdAt, updated_at AS updatedAt';
 const NOTICE = `m.role = 'assistant' AND m.kind = 'notice' AND ${NOT_A_COPY}`;
 const toProject = (r: unknown): SecurityProject | undefined => (r ? { ...(r as SecurityProject), archived: !!(r as { archived: unknown }).archived } : undefined);
 
@@ -131,19 +133,21 @@ export class SecurityProjects {
   update(id: string, patch: Record<string, unknown>, now = Date.now()): SecurityProject {
     const old = this.get(id);
     if (!old) throw new SecurityProjectError(404, 'No such project');
-    const unknown = Object.keys(patch).find((k) => k !== 'name' && k !== 'brief' && k !== 'archived' && k !== 'updatedAt');
+    const unknown = Object.keys(patch).find((k) => k !== 'name' && k !== 'brief' && k !== 'archived' && k !== 'inbox' && k !== 'updatedAt');
     if (unknown) throw bad(`${unknown} cannot be changed`);
     if (patch.updatedAt !== undefined && patch.updatedAt !== old.updatedAt) throw new SecurityProjectError(409, 'The project changed since you opened it. Save again to replace it.');
     if (patch.archived !== undefined && typeof patch.archived !== 'boolean') throw bad('archived must be true or false');
+    if (patch.inbox !== undefined && (typeof patch.inbox !== 'string' || patch.inbox.length > 100)) throw bad('inbox must be the id of a mail account, or empty for none');
     const next: SecurityProject = {
       ...old,
       ...(patch.name !== undefined ? { name: checkName(patch.name) } : {}),
       ...(patch.brief !== undefined ? { brief: checkBrief(patch.brief) } : {}),
       ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
+      ...(patch.inbox !== undefined ? { inbox: patch.inbox as string } : {}),
       // always later than the last one, so two changes in one millisecond are still told apart
       updatedAt: Math.max(now, old.updatedAt + 1),
     };
-    this.db.query('UPDATE security_projects SET name = ?, brief = ?, archived = ?, updated_at = ? WHERE account_id = ? AND id = ?').run(next.name, next.brief, Number(next.archived), next.updatedAt, this.accountId, id);
+    this.db.query('UPDATE security_projects SET name = ?, brief = ?, archived = ?, inbox = ?, updated_at = ? WHERE account_id = ? AND id = ?').run(next.name, next.brief, Number(next.archived), next.inbox ?? '', next.updatedAt, this.accountId, id);
     return next;
   }
 

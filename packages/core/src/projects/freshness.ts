@@ -16,7 +16,7 @@ import type { LocationStateRow } from './store';
 import { shellQuote } from '../tools/util';
 
 async function aheadBehind(machine: Machine, root: string, sha: string): Promise<{ behind: number; ahead: number } | undefined> {
-  const res = await machine.exec(`git -C ${shellQuote(root)} rev-list --left-right --count ${sha}...HEAD 2>/dev/null`, { cwd: '/', timeoutMs: 10_000 });
+  const res = await machine.exec(`git -C ${shellQuote(root)} rev-list --left-right --count ${sha}...HEAD 2>/dev/null`, { cwd: '/', touches: root, timeoutMs: 10_000 });
   const m = /^(\d+)\s+(\d+)/.exec(res.stdout.trim());
   return m ? { behind: Number(m[1]), ahead: Number(m[2]) } : undefined;
 }

@@ -20,6 +20,9 @@ export interface ReviewRow {
   fix: string;
   /** 0 before the first save; each save adds 1. */
   revision: number;
+  /** Closed by the owner, or by an agent he told to; absent while it is open. Not the hunt's verdict, which is `state`. */
+  status?: 'fixed' | 'dismissed';
+  statusReason?: string;
   /** What the hunt recorded, absent when it did not: the route that reaches it, its CWE and hunt class, and what it gives and takes. */
   entry?: string;
   cwe?: string;
@@ -51,9 +54,14 @@ export interface ReviewNoteInput {
   note: string;
   fix: string;
   revision: number;
+  /** Absent: left as it is. */
+  status?: 'open' | 'fixed' | 'dismissed';
+  /** Needed to dismiss. */
+  statusReason?: string;
 }
 
 /** Most characters in a note or a fix. */
 export const REVIEW_NOTE_MAX = 4000;
+export const REVIEW_REASON_MAX = 500;
 /** Rows per page. */
 export const REVIEW_PAGE_SIZE = 100;

@@ -19,6 +19,7 @@
  */
 import { posix, win32 } from 'node:path';
 import type { Machine } from '../machine/types';
+import { huntExcludes } from '../machine/hunt-folders';
 
 /** A Windows drive (D:\x, C:/x) or UNC (\\server\share) path. */
 export const WINDOWS_ABS = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/;
@@ -182,6 +183,12 @@ export async function withToken(machine: Machine, script: string, token: string,
 export async function git(machine: Machine, cwd: string, args: string, timeoutMs = 60_000): Promise<GitResult> {
   const r = await machine.exec(`git -c core.hooksPath=/dev/null ${args}`, { cwd, timeoutMs, maxOutputBytes: 2_000_000, env: { GIT_TERMINAL_PROMPT: '0' } });
   return { ok: r.exitCode === 0, code: r.exitCode, out: r.stdout.trim(), err: r.stderr.trim() };
+}
+
+/** git add -A, without the hunt folders of the hub below this one (machine/hunt-folders.ts). */
+export function addAll(machine: Machine, cwd: string, timeoutMs?: number): Promise<GitResult> {
+  const skip = machine.id === 'local' ? huntExcludes(cwd) : [];
+  return git(machine, cwd, ['add -A', ...(skip.length ? ['-- .', ...skip.map(shq)] : [])].join(' '), timeoutMs);
 }
 
 /** The last lines of git's error output, for a message. */

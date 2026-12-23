@@ -44,6 +44,7 @@ import { accountNextOn } from '../config/next';
 import { deviceFolder, runHarnessTurn } from './harness';
 import { LoopGuard, type Verdict } from './loop-guard';
 import { restoreTurnCheckpoint, startTurnCheckpoint, type TurnCheckpoint } from './checkpoints';
+import { markHuntOf } from './scope-guard';
 import { runJury } from '../modes/jury';
 import { runDebate } from '../modes/debate';
 import { loopCheck } from '../modes/loop';
@@ -1009,6 +1010,8 @@ export class SessionRunner {
     this.turnStartedAt = Date.now();
     this.surfacePrompt = q.auto || q.forNotes || q.resume || q.refusal ? '' : q.input.text;
     this.shellCwd ??= session.cwd;
+    // before the checkpoint: the agent may have become one that hunts since the last turn
+    markHuntOf(engine, session);
 
     const agent = engine.agentFor(session);
     const machine = engine.machineFor(session);
@@ -2232,7 +2235,7 @@ export class SessionRunner {
         shell,
       });
     };
-    let decision: { decision: 'allow' | 'ask' | 'deny'; reason: string };
+    let decision: { decision: 'allow' | 'ask' | 'deny'; reason: string; rule?: string };
     if (!rewritten) {
       const judged = judge(input);
       // A hook "allow" skips the approval prompt, but a deny rule (or plan mode) still wins, as in Claude Code
@@ -2257,6 +2260,8 @@ export class SessionRunner {
     // every later chat of the project follows the brief as the owner's words, so a page a hunt reads must not get to write it: asked in every mode
     const writesBrief = tool.name === 'SecurityProject' && input.action === 'brief';
     if (writesBrief && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Approve the brief every chat of this project starts with' };
+    // a request under an approval grant was approved with the grant (session/grants.ts); the owner's ask rules still ask
+    if (tool.granted && decision.decision === 'ask' && !decision.rule && !untrusted && (await tool.granted(input, engine.toolHost(this)))) decision = { decision: 'allow', reason: 'Covered by the approval grant' };
     // a PreToolUse hook answering "ask" forces a prompt, unless a rule already denies the call
     if (pre.permissionDecision === 'ask' && decision.decision !== 'deny') decision = { decision: 'ask', reason: pre.reason ?? 'A hook asked for approval' };
 

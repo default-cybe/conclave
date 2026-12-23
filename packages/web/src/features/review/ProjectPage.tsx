@@ -28,14 +28,16 @@ import { FilterLinks, Tabs } from '@/components/ui/Tags';
 import { openNew } from '@/features/home/ModeSwitch';
 import { ModeOffNote } from '@/features/home/modes';
 import { BugRows } from './BugDashboard';
+import { Coverage, EndpointTests } from './EndpointTests';
 import { EvidenceGraph } from './EvidenceGraph';
 import { ProjectPlace } from './ProjectList';
+import { Setup } from './ProjectSetup';
 import { ListAndDetail, RowDetail, RowItem } from './ProjectViews';
 import { useWeaknesses } from './classification';
 import { countStates, newest, NO_FILTER, pickRows, STATES, useReviewRows, type FocusWhere, type ReviewRow, type RowState } from './hubRows';
-import { endpointsOf, loadProject, needsWork, notRun, openFinding, projectHref, putProject, useProject, useProjectStore, weaknessGroups, type Endpoint } from './projects';
+import { endpointsOf, loadProject, needsWork, notRun, openFinding, projectHref, putProject, retestsOf, useProject, useProjectStore, weaknessGroups, type Endpoint } from './projects';
 
-const VIEWS = ['overview', 'map', 'findings', 'endpoints', 'weaknesses', 'bugs', 'chats'] as const;
+const VIEWS = ['overview', 'map', 'findings', 'endpoints', 'weaknesses', 'bugs', 'chats', 'setup'] as const;
 type View = (typeof VIEWS)[number];
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const T13 = 'text-[13px] phone:text-[14px]';
@@ -99,7 +101,7 @@ function Open({ d, error }: { d: SecurityProjectDetail; error?: string }) {
   const byId = useReviewRows((s) => s.byId);
   // a note saved here is newer than the project's last read
   const rows = useMemo(() => newest(d.findings.map((r) => byId[r.id] ?? r)), [d.findings, byId]);
-  const endpoints = useMemo(() => endpointsOf(d.surface, rows), [d.surface, rows]);
+  const endpoints = useMemo(() => endpointsOf(d.surface, rows, d.tests), [d.surface, rows, d.tests]);
   const weaknesses = useMemo(() => weaknessGroups(rows), [rows]);
   const device = useHub((s) => s.devices[project.device]?.name ?? project.device);
   const scope = scopeWords(d.scope, device);
@@ -127,7 +129,7 @@ function Open({ d, error }: { d: SecurityProjectDetail; error?: string }) {
     const failed = await patch({ archived }, archived ? `Archived ${project.name}` : `Restored ${project.name}`);
     if (failed) toast({ title: failed, level: 'error' });
   };
-  const counts: Partial<Record<View, number>> = { findings: rows.length, endpoints: endpoints.length, weaknesses: weaknesses.filter((w) => w.cwe).length, bugs: d.bugs.length, chats: d.sessions.length };
+  const counts: Partial<Record<View, number>> = { findings: rows.filter((r) => !r.status).length, endpoints: endpoints.length, weaknesses: weaknesses.filter((w) => w.cwe).length, bugs: d.bugs.length, chats: d.sessions.length };
   const chosen = rows.find((r) => r.id === picked);
 
   return (
@@ -150,7 +152,6 @@ function Open({ d, error }: { d: SecurityProjectDetail; error?: string }) {
             <Menu
               label="Project actions"
               items={[
-                { label: 'Edit brief', onSelect: () => setEditing('brief') },
                 { label: 'Rename', onSelect: () => setEditing('name') },
                 { label: project.archived ? 'Restore' : 'Archive', onSelect: () => void archive(!project.archived) },
               ]}
@@ -176,15 +177,16 @@ function Open({ d, error }: { d: SecurityProjectDetail; error?: string }) {
       )}
       <div className="@container">
         <Tabs label="Project views" value={view} onChange={(v) => go(v)} className="flex-wrap gap-y-6 pb-1 phone:gap-x-4" options={VIEWS.map((v) => ({ value: v, label: cap(v), count: counts[v] || undefined }))} />
-        {d.more && view !== 'bugs' && view !== 'chats' && <p className={cn('m-0 mt-4 text-fg-3', T13)}>The newest {rows.length} findings are shown. Older ones are still on the hub, so counts here are partial.</p>}
+        {d.more && view !== 'bugs' && view !== 'chats' && view !== 'setup' && <p className={cn('m-0 mt-4 text-fg-3', T13)}>The newest {rows.length} findings are shown. Older ones are still on the hub, so counts here are partial.</p>}
         {view === 'overview' && <Overview d={d} rows={rows} endpoints={endpoints} onNew={newChat} onPick={show} go={(v) => go(v, false)} />}
         {view === 'map' && <ProjectMap d={d} rows={rows} chosen={chosen} onPick={setPicked} onOpen={onOpen} />}
-        {view === 'findings' && <Findings rows={rows} chosen={chosen} onPick={setPicked} onOpen={onOpen} />}
-        {view === 'endpoints' && <Endpoints list={endpoints} onPick={show} />}
+        {view === 'findings' && <Findings d={d} rows={rows} chosen={chosen} onPick={setPicked} onOpen={onOpen} />}
+        {view === 'endpoints' && <Endpoints d={d} list={endpoints} onPick={show} />}
         {view === 'weaknesses' && <Weaknesses groups={weaknesses} onPick={show} />}
         {view === 'bugs' && <Bugs d={d} />}
         {view === 'chats' &&
           (d.sessions.length ? <Chats sessions={d.sessions} className="mt-4" /> : <p className={cn('m-0 mt-4 text-fg-3', T13)}>No chats yet. A new one starts in this folder with the project's brief, scope and findings.</p>)}
+        {view === 'setup' && <Setup d={d} onEditBrief={() => setEditing('brief')} onSave={patch} />}
       </div>
       {editing && <Edit key={editing} what={editing} project={project} onClose={() => setEditing(undefined)} onSave={patch} />}
     </Page>
@@ -247,7 +249,9 @@ function Edit({ what, project, onClose, onSave }: { what: 'brief' | 'name'; proj
 
 function Overview({ d, rows, endpoints, onNew, onPick, go }: { d: SecurityProjectDetail; rows: ReviewRow[]; endpoints: Endpoint[]; onNew: () => void; onPick: (r: ReviewRow) => void; go: (v: View) => void }) {
   const work = needsWork(rows);
-  const counts = countStates(rows);
+  const open = rows.filter((r) => !r.status);
+  const counts = countStates(open);
+  const closed = rows.length - open.length;
   const repeats = counts.confirmed + counts.partial - work.length;
   if (!d.sessions.length && !rows.length)
     return (
@@ -259,7 +263,12 @@ function Overview({ d, rows, endpoints, onNew, onPick, go }: { d: SecurityProjec
     <div className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-7">
       <div>
         <p className={cn('m-0 mb-3 text-fg-2', T13)}>
-          {[...STATES.map((s) => `${counts[s]} ${s}`), plural(endpoints.length, 'entry point'), `${endpoints.filter((e) => !e.rows.length).length} with no finding yet`].join(', ')}
+          {[
+            ...STATES.map((s) => `${counts[s]} ${s}`),
+            ...(closed ? [`${closed} closed`] : []),
+            plural(endpoints.length, 'entry point'),
+            d.tests ? `${endpoints.filter((e) => !e.tests.length).length} not tested` : `${endpoints.filter((e) => !e.rows.length).length} with no finding yet`,
+          ].join(', ')}
         </p>
         <Graph d={d} rows={rows} compact onSelect={onPick} />
       </div>
@@ -277,7 +286,7 @@ function Overview({ d, rows, endpoints, onNew, onPick, go }: { d: SecurityProjec
               ))}
             </ul>
           ) : (
-            <p className={cn('m-0 pt-3 text-fg-3', T13)}>No confirmed or partial finding.</p>
+            <p className={cn('m-0 pt-3 text-fg-3', T13)}>No open finding that is confirmed or partial.</p>
           )}
           {repeats > 0 && <p className={cn('m-0 mt-2 text-fg-3', T13)}>{plural(repeats, 'earlier record')} of the same findings left out.</p>}
         </section>
@@ -384,32 +393,40 @@ function ProjectMap({ d, rows, chosen, onPick, onOpen }: { d: SecurityProjectDet
           <button type="button" className={cn('link mb-3', T13)} onClick={() => onPick(undefined)}>
             Close
           </button>
-          <RowDetail key={chosen.id} row={chosen} onOpen={onOpen} />
+          <RowDetail key={chosen.id} row={chosen} onOpen={onOpen} retests={retestsOf(d.retests, chosen.id)} />
         </aside>
       )}
     </div>
   );
 }
 
-function Findings({ rows, chosen, onPick, onOpen }: { rows: ReviewRow[]; chosen?: ReviewRow; onPick: (id?: string) => void; onOpen: (r: ReviewRow, where: FocusWhere) => void }) {
+function Findings({ d, rows, chosen, onPick, onOpen }: { d: SecurityProjectDetail; rows: ReviewRow[]; chosen?: ReviewRow; onPick: (id?: string) => void; onOpen: (r: ReviewRow, where: FocusWhere) => void }) {
   const [state, setState] = useState<'all' | RowState>('all');
   const [query, setQuery] = useState('');
+  // a closed finding opened from another tab starts on the list it is in
+  const [status, setStatus] = useState<'open' | 'closed'>(chosen?.status ? 'closed' : 'open');
   if (!rows.length) return <Empty>No findings yet. A chat of this project adds them as it records them.</Empty>;
-  const found = pickRows(rows, { ...NO_FILTER, query });
+  const matching = pickRows(rows, { ...NO_FILTER, query });
+  const closed = matching.filter((r) => r.status);
+  const found = status === 'closed' ? closed : matching.filter((r) => !r.status);
+  const pickStatus = (s: 'open' | 'closed') => (setStatus(s), onPick(undefined));
   const shown = pickRows(found, { ...NO_FILTER, state });
   const counts = countStates(found);
   return (
     <>
       {/* a narrow page shows the open finding alone */}
       <div className={cn('mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3', chosen && '@max-3xl:hidden')}>
-        <FilterLinks label="Filter by state" value={state} onChange={setState} options={[{ value: 'all' as const, label: 'All', count: found.length }, ...STATES.map((s) => ({ value: s, label: cap(s), count: counts[s] }))]} />
+        <div className="flex flex-wrap gap-x-8 gap-y-3">
+          <FilterLinks label="Filter by status" value={status} onChange={pickStatus} options={[{ value: 'open' as const, label: 'Open', count: matching.length - closed.length }, { value: 'closed' as const, label: 'Closed', count: closed.length }]} />
+          <FilterLinks label="Filter by verdict" value={state} onChange={setState} options={[{ value: 'all' as const, label: 'Any verdict', count: found.length }, ...STATES.map((s) => ({ value: s, label: cap(s), count: counts[s] }))]} />
+        </div>
         <div className="w-[260px] max-sm:w-full">
           <Input size="sm" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search findings, places, notes" aria-label="Search findings" />
         </div>
       </div>
       <ListAndDetail
         chosen={!!chosen}
-        empty={!shown.length}
+        empty={!shown.length && !chosen && (state !== 'all' || !!query)}
         onClear={() => (setState('all'), setQuery(''))}
         detail={
           chosen && (
@@ -417,18 +434,22 @@ function Findings({ rows, chosen, onPick, onOpen }: { rows: ReviewRow[]; chosen?
               <button type="button" className={cn('link mb-3 @3xl:hidden', T13)} onClick={() => onPick(undefined)}>
                 Back to the list
               </button>
-              <RowDetail key={chosen.id} row={chosen} onOpen={onOpen} />
+              <RowDetail key={chosen.id} row={chosen} onOpen={onOpen} retests={retestsOf(d.retests, chosen.id)} />
             </>
           )
         }
       >
-        <ul className="rows" aria-label="Findings">
-          {shown.map((r) => (
-            <li key={r.id}>
-              <RowItem row={r} scoped selected={r.id === chosen?.id} onClick={() => onPick(r.id)} />
-            </li>
-          ))}
-        </ul>
+        {shown.length ? (
+          <ul className="rows" aria-label="Findings">
+            {shown.map((r) => (
+              <li key={r.id}>
+                <RowItem row={r} scoped selected={r.id === chosen?.id} onClick={() => onPick(r.id)} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className={cn('m-0 pt-2 text-fg-3', T13)}>No {status} findings{query || state !== 'all' ? ' match' : ''}.</p>
+        )}
       </ListAndDetail>
     </>
   );
@@ -438,48 +459,60 @@ function Findings({ rows, chosen, onPick, onOpen }: { rows: ReviewRow[]; chosen?
 // Endpoints, weaknesses, bugs
 // ---------------------------------------------------------------------------
 
-function Endpoints({ list, onPick }: { list: Endpoint[]; onPick: (r: ReviewRow) => void }) {
-  const [only, setOnly] = useState<'all' | 'quiet'>('all');
+function Endpoints({ d, list, onPick }: { d: SecurityProjectDetail; list: Endpoint[]; onPick: (r: ReviewRow) => void }) {
+  const [only, setOnly] = useState<'all' | 'untested' | 'quiet'>('all');
   const [open, setOpen] = useState<string>();
   if (!list.length) return <Empty>No entry points yet. A hunt adds them when its recon ends.</Empty>;
   const quiet = list.filter((e) => !e.rows.length);
+  const untested = list.filter((e) => !e.tests.length);
   return (
     <div className="mt-4">
-      <FilterLinks label="Filter by finding" value={only} onChange={setOnly} options={[{ value: 'all', label: 'All', count: list.length }, { value: 'quiet', label: 'No finding yet', count: quiet.length }]} />
+      <FilterLinks label="Filter entry points" value={only} onChange={setOnly} options={[{ value: 'all', label: 'All', count: list.length }, ...(d.tests ? [{ value: 'untested' as const, label: 'Not tested', count: untested.length }] : []), { value: 'quiet', label: 'No finding yet', count: quiet.length }]} />
       {only === 'quiet' && <p className={cn('m-0 mt-2 text-fg-3', T13)}>No finding yet does not mean it was tested or is safe.</p>}
       <ul className="rows mt-3" aria-label="Entry points">
-        {(only === 'quiet' ? quiet : list).map((e) => {
+        {(only === 'quiet' ? quiet : only === 'untested' ? untested : list).map((e) => {
           const [, method = '', path = e.entry] = /^([A-Z]+)\s+(\S.*)$/.exec(e.entry) ?? [];
           const has = e.rows.length > 0;
+          const more = has || e.tests.length > 0;
           const body = (
             <>
               <span className="mono w-12 shrink-0 text-[12px] text-fg-3 @3xl:w-14">{method}</span>
-              <span className="grid min-w-0 flex-1 gap-x-6 gap-y-0.5 @3xl:grid-cols-2">
+              <span className={cn('grid min-w-0 flex-1 gap-x-6 gap-y-0.5', d.tests ? '@3xl:grid-cols-[minmax(0,5fr)_minmax(0,4fr)_minmax(0,4fr)]' : '@3xl:grid-cols-2')}>
                 <span className="mono text-[13px] text-fg [overflow-wrap:anywhere]">{path}</span>
                 <span className={cn('text-[12px] text-fg-3 [overflow-wrap:anywhere] phone:text-[13px]', e.where.length && 'mono')}>{e.where.join(', ') || 'Handler not recorded'}</span>
+                {d.tests && (
+                  <span className="text-[12px] text-fg-3 phone:text-[13px]">
+                    <Coverage tests={e.tests} />
+                  </span>
+                )}
               </span>
-              <span className={cn('num shrink-0 text-right @3xl:w-20 text-[12px] phone:text-[13px]', has ? 'text-fg-2' : 'text-fg-3')}>{has ? plural(e.rows.length, 'finding') : 'none yet'}</span>
-              <ChevronRight aria-hidden size={13} className={cn('shrink-0 self-center text-fg-3 transition-transform duration-[var(--dur-1)]', !has && 'invisible', open === e.key && 'rotate-90')} />
+              <span className={cn('num shrink-0 text-right @3xl:w-20 text-[12px] phone:text-[13px]', has ? 'text-fg-2' : 'text-fg-3')}>{has ? plural(e.rows.length, 'finding') : d.tests ? '' : 'none yet'}</span>
+              <ChevronRight aria-hidden size={13} className={cn('shrink-0 self-center text-fg-3 transition-transform duration-[var(--dur-1)]', !more && 'invisible', open === e.key && 'rotate-90')} />
             </>
           );
           const cls = 'flex w-full items-baseline gap-2 py-2.5 text-left @3xl:gap-3';
           return (
             <li key={e.key}>
-              {has ? (
+              {more ? (
                 <button type="button" aria-expanded={open === e.key} className={cn(cls, 'hover:bg-hover')} onClick={() => setOpen(open === e.key ? undefined : e.key)}>
                   {body}
                 </button>
               ) : (
                 <div className={cls}>{body}</div>
               )}
-              {open === e.key && has && (
-                <ul className="rows mb-2 ml-3 border-l border-rule" aria-label={`Findings at ${e.entry}`}>
-                  {e.rows.map((r) => (
-                    <li key={r.id}>
-                      <RowItem row={r} scoped onClick={() => onPick(r)} />
-                    </li>
-                  ))}
-                </ul>
+              {open === e.key && more && (
+                <div className="rows mb-2 ml-3 border-l border-rule">
+                  {e.tests.length > 0 && <EndpointTests endpoint={e} sessions={d.sessions} />}
+                  {has && (
+                    <ul className="rows" aria-label={`Findings at ${e.entry}`}>
+                      {e.rows.map((r) => (
+                        <li key={r.id}>
+                          <RowItem row={r} scoped onClick={() => onPick(r)} />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
             </li>
           );
@@ -533,7 +566,7 @@ function Bugs({ d }: { d: SecurityProjectDetail }) {
         </button>
         . Upper and lower case do not matter.
       </p>
-      {d.bugs.length ? <BugRows bugs={d.bugs} /> : <Empty>{`No bug has this target. Ask a chat to add one with ${d.project.name} as its target.`}</Empty>}
+      {d.bugs.length ? <BugRows bugs={d.bugs} retests={d.retests} /> : <Empty>{`No bug has this target. Ask a chat to add one with ${d.project.name} as its target.`}</Empty>}
     </div>
   );
 }

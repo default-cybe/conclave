@@ -1,4 +1,5 @@
-node_modules/
+# no slash: a worktree has links to another one's, and bun install hangs on a dead link
+node_modules
 dist/
 /build/
 out/

@@ -7,13 +7,14 @@
  *   bun test packages/core/test/browser/scope-fence.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigStore } from '../../src/config';
 import { BrowserManager, browserTools, findBrowserExecutable } from '../../src/browser';
 import { Hooks } from '../../src/extensions/hooks';
 import { addGrant, grantsOf, type GrantKv } from '../../src/security/grants';
+import { TrafficStore } from '../../src/security/traffic/store';
 import { attachScopeGuard, scopeGuardCheck } from '../../src/session/scope-guard';
 import type { Tool, ToolContext } from '../../src/tools/types';
 import { EventBus } from '../../src/util/bus';
@@ -69,6 +70,7 @@ live('scope check in the browser', () => {
       if (u.pathname === '/worker.js') return new Response(`fetch('http://admin.test:${P}/from-worker').catch(()=>{});try{new WebSocket('ws://admin.test:${P}/ws')}catch{}`, { headers: { 'content-type': 'text/javascript' } });
       if (u.pathname === '/logo.png') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), { headers: { 'content-type': 'image/png' } });
       if (u.pathname === '/lib.js') return new Response('window.lib = 1', { headers: { 'content-type': 'text/javascript' } });
+      if (u.pathname === '/api/slow') return Bun.sleep(800).then(() => Response.json({ id: 2 })) as never;
       if (u.pathname.startsWith('/api/')) return Response.json({ id: 1, session_token: SECRETS.answer, [SECRETS.answer]: 1 });
       return html('<p>page</p>', u.pathname === '/login' ? { 'set-cookie': `sid=${SECRETS.cookie}; Path=/` } : {});
     },
@@ -91,7 +93,7 @@ live('scope check in the browser', () => {
   const hub = {
     browser: manager,
     bus,
-    getSession: (id: string) => ({ id, agent: 'x', cwd: join(home, id), chat: { security: guarded.has(id) } }) as never,
+    getSession: (id: string) => ({ id, agent: 'x', cwd: join(home, id), device: 'laptop', chat: { security: guarded.has(id) } }) as never,
     agentFor: () => ({ name: 'x', description: '', prompt: '' }) as never,
     machineFor: () => machine,
     isMemberSession: () => false,
@@ -316,10 +318,53 @@ live('scope check in the browser', () => {
     expect(text).toMatch(/WS ws:\/\/app\.test:\d+\/ws \| query ticket:string/);
     expect(text).not.toContain('admin.test');
     expect(text).not.toContain('/api/late');
-    expect((await run(s, 'browser_capture', { action: 'list', folder: '../up' })).error).toBe(true);
+    expect(existsSync(join(home, s, 'targets', 'acme', 'openapi.json'))).toBe(false);
+    expect((await run(s, 'browser_capture', { action: 'list', client: true })).error).toBe(true);
+    await run(s, 'browser_capture', { action: 'list', folder: 'acme', client: true });
+    for (const name of ['openapi.json', 'api_client.ts', 'api_client.py']) {
+      const made = readFileSync(join(home, s, 'targets', 'acme', name), 'utf8');
+      expect(made).toContain('/api/users/');
+      for (const v of Object.values(SECRETS)) expect(made.toLowerCase()).not.toContain(v.toLowerCase());
+    }
+    expect((await run(s, 'browser_capture', { action: 'list', folder: '../up', client: true })).error).toBe(true);
     expect(existsSync(join(home, s, 'up'))).toBe(false);
     bus.emit({ type: 'session.deleted', sessionId: s } as never);
     expect(manager.captures.has(s)).toBe(false);
+  }, 60_000);
+
+  test("the browser's requests go to the traffic store under the role that made them, without a secret", async () => {
+    const s = await hunt('traffic');
+    const cwd = join(home, s);
+    const at = join(cwd, 'findings', 'acme-traffic');
+    mkdirSync(cwd, { recursive: true });
+    const huntGate = async () => ({ traffic: async () => ({ cwd, at: () => ({ dir: at, covered: true }) }) });
+    const cap = (input: Record<string, unknown>) => tools.get('browser_capture')!.run(input, { sessionId: s, signal: new AbortController().signal, session: { id: s }, host: { huntGate } } as unknown as ToolContext);
+    expect((await cap({ action: 'start', role: 'id_x' })).isError).toBe(true);
+    expect((await cap({ action: 'start', role: 'tenantA' })).content).toContain('their traffic as tenantA');
+    const call = async () => (await manager.page(s)).evaluate(`fetch('/api/users/42', { method: 'POST', headers: { authorization: 'Bearer ${SECRETS.bearer}', 'content-type': 'application/json' }, body: JSON.stringify({ password: '${SECRETS.body}' }) }).then((r) => r.text())`);
+    await open(s, 'app.test', '/home');
+    await call();
+    // a role is not switched under a running recording: what came between would have the wrong name
+    expect((await cap({ action: 'start', role: 'tenantB' })).isError).toBe(true);
+    await (await manager.page(s)).evaluate(`void fetch('/api/slow')`);
+    await cap({ action: 'stop' });
+    await call();
+    expect((await cap({ action: 'start', role: 'tenantB' })).content).toContain('now as tenantB');
+    await call();
+    await Bun.sleep(1_200);
+    expect((await cap({ action: 'list' })).content).not.toContain('was not stored');
+    const kept = await new TrafficStore(cwd, at).all();
+    expect(kept.filter((x) => x.method === 'POST').map((x) => [x.source, x.who, new URL(x.url).pathname, x.status])).toEqual([
+      ['browser', 'tenantA', '/api/users/42', 200],
+      ['browser', 'tenantB', '/api/users/42', 200],
+    ]);
+    // an answer that comes after the stop and the switch still belongs to who asked
+    expect(kept.find((x) => x.url.endsWith('/api/slow'))?.who).toBe('tenantA');
+    const text = readFileSync(join(at, 'exchanges.jsonl'), 'utf8');
+    for (const k of ['bearer', 'cookie', 'body'] as const) expect(text).not.toContain(SECRETS[k]);
+    const answer = kept.find((x) => x.method === 'POST')!.responseBody;
+    expect(answer).toContain('session_token');
+    expect(answer).not.toContain(`"session_token":"${SECRETS.answer}`);
   }, 60_000);
 
   test('no scope file: the recorder does not start', async () => {

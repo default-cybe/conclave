@@ -83,11 +83,11 @@ internal fun TrustBanner(hub: HubRepository, cwd: String?, given: TrustInfo?, on
     val loaded = rememberLoad(cwd, given) { given ?: cwd?.let { p -> hub.api { it.trustOf(p) } } }
     var busy by remember { mutableStateOf(false) }
     val t = loaded.value ?: return
-    if (cwd == null || t.trusted || (t.hooks == 0 && t.allow == 0)) return
+    if (cwd == null || t.trusted || (t.hooks == 0 && t.allow == 0 && !t.hunt)) return
     val what = listOfNotNull(t.hooks.takeIf { it > 0 }?.let { ExtFormat.plural(it, "hook") }, t.allow.takeIf { it > 0 }?.let { ExtFormat.plural(it, "allow rule") }).joinToString(" and ")
     HorizontalDivider(color = c.rule2)
-    Text("This folder has $what that stay off until you trust it.", style = ConclaveType.body, color = c.warn, modifier = Modifier.padding(top = 10.dp))
-    Text("Trust it only if you know who wrote these files. Trust covers its subfolders too. Deny and ask rules apply either way.", style = ConclaveType.meta, color = c.fg2)
+    Text(if (t.hunt) "A Security hunt worked in this folder. Its project hooks, Preview and copy back stay off, and checks run without network, until you trust it." else "This folder has $what that stay off until you trust it.", style = ConclaveType.body, color = c.warn, modifier = Modifier.padding(top = 10.dp))
+    Text((if (t.hunt) "Delete its Security sessions first, and look at what they changed, .git/config too." else "Trust it only if you know who wrote these files.") + " Trust covers its subfolders too. Deny and ask rules apply either way.", style = ConclaveType.meta, color = c.fg2)
     t.files.forEach { f -> Text(f.removePrefix(cwd.trimEnd('/') + "/"), style = CodeStyle, color = c.fg3) }
     if (t.mcpServers > 0) Text("Its .mcp.json lists ${ExtFormat.plural(t.mcpServers, "server")}. Conclave does not start those yet.", style = ConclaveType.meta, color = c.fg3)
     OutlinedButton(onClick = {

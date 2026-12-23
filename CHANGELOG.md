@@ -7,6 +7,35 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [0.4.160] - 2026-12-23
+
+### Added
+- Hunts test a live web app themselves. After you approve the grant, a web hunt runs one tester per attack family (access, sessions, logic, input, outbound fetches, browser, exposure, and LLM when there is a chat) inside 60% of the request budget. What they find is proved like every other lead, and each test is kept with the project, clean ones too.
+- HttpSend, HttpRace and HttpRaw send, replay and race requests through a hunt's gateway, so scope, grant, budget and rate hold for each one. Traffic keeps them with every secret replaced by a hash, reads and writes HAR files, and ranks what two test accounts can wrongly reach.
+- `browser_capture` also feeds that traffic, under the role you name: browse the same steps as two accounts and Traffic compares them. It can write an OpenAPI document and a TypeScript and Python client for the endpoints it saw.
+- Callbacks for blind bugs: a hunt plants an address of its own and the chat says when the target calls it, for 14 days. A DNS name works too, with your own Interactsh server.
+- Each hunt's shell runs in its own sandbox on the hub (with bwrap): its only way out is the hunt's gateway, only the hunt folder is writable, and the hub's own files and logins are hidden.
+- Security projects on Android, iPhone and iPad: the list, and each project's overview, findings, endpoints, weaknesses, bugs, chats and setup.
+- A Setup tab on each project: brief, scope, role logins for test accounts, and a test inbox that gives each account its own address for signup, reset and invite tests. Login values are sealed on the hub and never shown again.
+- Findings can be marked fixed, dismissed with a reason or reopened. A dismissed one is not reported again; a fixed one that comes back is. Every retest is kept.
+- Endpoints on a project show what was tested as which role, and what nobody tested yet.
+- `scope.yaml` takes `testing_hours` and the `headers` a program wants. A live host is refused outside those hours.
+- Eight more LLM probe families, run when you name them.
+
+### Changed
+- A web finding counts as confirmed only when the hub itself recorded three requests of that run on the finding's route, as its test account and with its marker. An access bug also needs the other account's own request. A lead is ruled out only when three runs and every control held, so a refused request rules nothing out.
+- Copies of one web bug take one place in a hunt, so they no longer push another bug over the limit. Each lead has its own evidence file.
+- A request an approved grant covers runs without another question. DELETE, raw bytes and lab hosts still ask.
+- `conclave review --fail-on` and `--sarif` leave out fixed and dismissed findings.
+- On a hub with bwrap, a hunt needs a folder of its own, not your home folder. Claude Code, Codex and Preview servers do not run in a hunt there, because they cannot be kept in its sandbox, and project hooks do not run in a hunt folder. To use the folder as an ordinary project again, delete its Security sessions and trust it in Extensions > Hooks.
+- Known limit: keep hunts out of your other repositories. When an ordinary chat runs `git status` or `git add` in a repository that has a hunt folder inside, a program the hunt left there can run outside the sandbox.
+
+### Fixed
+- LLM probes and HTTP requests can only use secrets named `target.*` and variables named `TARGET_*`, not any secret saved on the hub. Rename a secret you used in a probe.
+- A callback server named in `scope.yaml` is contacted only after you approve it, once per server.
+- The hub no longer follows a link planted in a hunt folder when it reads or writes there, and it runs no program that a hunted repository names in its git config.
+- A project's first open loads its data once.
+
 ## [0.4.159] - 2026-12-22
 
 ### Added

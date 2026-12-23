@@ -35,10 +35,12 @@ import { join } from 'node:path';
 import { registerBuiltinHooks } from './builtin-hooks';
 import { attachVerifyGate } from '../session/verify-gate';
 import { attachScopeGuard } from '../session/scope-guard';
+import { endHunt } from '../session/egress';
 import { attachRegressionGate } from '../session/regression-gate';
 import { attachVisualCheck } from '../session/visual-check';
 import { attachLimits } from '../session/limit-tree';
 import { attachAlerts } from '../alerts/service';
+import { attachCallbacks } from '../security/callback-desk';
 import { attachMeetings } from '../meeting/index';
 import { AssistantService, QuietHoursNotifier, QUIET_JOB, attachAssistant, assistantFor as assistantForEngine } from '../assistant';
 import type { AssistantHost } from '../assistant/service';
@@ -521,6 +523,9 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   attachVerifyGate(engine, hooks);
   // the scope guard: Security mode sessions' network calls against scope.yaml and approval grants (session/scope-guard.ts)
   attachScopeGuard(engine, hooks);
+  bus.on((e) => {
+    if (e.type === 'session.deleted') void endHunt(engine, e.sessionId).catch(() => {});
+  });
   // the regression gate, after it: the turn's changed tests on the code from before the turn (session/regression-gate.ts)
   attachRegressionGate(engine);
   // the visual check, after both: a turn that edited UI and looked at no image is asked to (session/visual-check.ts)
@@ -529,6 +534,8 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   attachLimits(engine);
   // file conflicts and stuck turns, for the Inbox (alerts/service.ts); tests call tick() themselves
   attachAlerts(engine, { timer: !opts.noBackground });
+  // out-of-band callbacks of Security sessions (security/callback-desk.ts); the timer reads the owner's DNS server
+  attachCallbacks(engine, { timer: !opts.noBackground });
   // meeting mode (docs/design/MEETING-MODE.md): meetings, their live answers and wrap-ups
   attachMeetings(engine);
   // repo sessions on GitHub (github/service.ts): clones, worktrees, push, pull requests; tests call poll() themselves

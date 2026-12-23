@@ -40,6 +40,9 @@ targets:
         buildPhase: resources
       - path: ../../vendor/mermaid/LICENSE
         buildPhase: resources
+      # MITRE CWE names and the hunt classes, the web's own copy (Review/SecurityProjectTabs.swift)
+      - path: ../web/src/features/review/cwe.json
+        buildPhase: resources
     dependencies:
       - package: ConclaveKit
       - package: Markdown

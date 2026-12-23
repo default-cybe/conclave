@@ -11,6 +11,9 @@ import { agentCommandsDefault } from '../limits/host';
 import { isCmd } from '../machine/local';
 import { TransferParser } from './transfer';
 import type { MachineInfo } from '../types';
+import type { HuntShell } from '../session/egress';
+import { huntFolderOf, huntGitEnv } from '../machine/hunt-folders';
+import type { ExecOptions } from '../machine/types';
 
 export interface BashInput {
   command: string;
@@ -103,8 +106,14 @@ export function followCwd(reported: string | undefined, current: string): string
   return undefined;
 }
 
-/** The egress gateway's proxy variables of a Security mode call (session/egress.ts), set by run() for the helpers below. */
-const egressOf = new WeakMap<ToolContext, Record<string, string>>();
+/** The proxy variables and sandbox of a Security mode call (session/egress.ts), set by run() for the helpers below. */
+const huntOf = new WeakMap<ToolContext, HuntShell>();
+
+function sandboxed(ctx: ToolContext): Pick<ExecOptions, 'wrap'> {
+  const wrap = huntOf.get(ctx)?.wrap;
+  // another session's own command in a hunt folder, or above one, runs as it does anywhere else
+  return wrap ? { wrap } : huntFolderOf(ctx.cwd) || Object.keys(huntGitEnv(ctx.cwd)).length ? { wrap: null } : {};
+}
 
 function bashEnv(ctx: ToolContext, extra?: Record<string, string>): Record<string, string> {
   return {
@@ -115,7 +124,7 @@ function bashEnv(ctx: ToolContext, extra?: Record<string, string>): Record<strin
     CONCLAVE: '1',
     CONCLAVE_SESSION_ID: ctx.sessionId,
     ...(extra ?? {}),
-    ...(egressOf.get(ctx) ?? {}),
+    ...(huntOf.get(ctx)?.env ?? {}),
   };
 }
 
@@ -165,6 +174,7 @@ async function runForeground(input: BashInput, ctx: ToolContext): Promise<ToolOu
       timeoutMs,
       signal: ctx.signal,
       maxOutputBytes: MACHINE_OUTPUT_CAP,
+        ...sandboxed(ctx),
       onOutput: (chunk, stream) => {
         if (stream !== 'stdout') return;
         pending += chunk;
@@ -365,6 +375,7 @@ function runBackground(input: BashInput, ctx: ToolContext, moved = false): ToolO
       description: input.description,
       toolUseId: ctx.toolUseId,
       env: bashEnv(ctx),
+      ...sandboxed(ctx),
       // a moved wait keeps the foreground cap as its kill deadline and tells the session when it ends
       ...(moved
         ? {
@@ -407,19 +418,25 @@ export const BashTool: Tool<BashInput> = {
   async run(input, ctx) {
     if (typeof input.command !== 'string' || !input.command.trim()) return fail('command is required.');
     try {
-      const egress = await ctx.host.egressEnv?.();
-      if (egress) egressOf.set(ctx, egress);
+      const hunt = await ctx.host.huntShell?.();
+      if (hunt) huntOf.set(ctx, hunt);
     } catch (err) {
-      // fail closed: a security session's command never runs without its gateway
-      return fail(`The egress gateway of this Security mode session did not start, so the command was not run: ${(err as Error).message}`);
+      // fail closed: a security session's command never runs without its gateway and sandbox
+      return fail(`The sandbox or egress gateway of this Security mode session did not start, so the command was not run: ${(err as Error).message}`);
     }
-    if (input.run_in_background) return runBackground(input, ctx);
-    // only where the owner's queued messages wait behind the turn; a subagent, workflow step or routine needs the wait's result before it reports
-    if (isBlockingWait(input.command) && !isHeadless(ctx.session, ctx.session.mode, ctx.depth)) {
-      const started = runBackground(input, ctx, true);
-      if (started.isError) return started;
-      return { ...started, content: `Note: this command only waits, so it was moved to the background to keep the chat free for queued messages.\n${started.content}` };
-    }
-    return runAgentGated(input, ctx);
+    const out = await runBash(input, ctx);
+    const note = huntOf.get(ctx)?.note;
+    return note ? { ...out, content: `${out.content as string}\n\n${note}` } : out;
   },
 };
+
+async function runBash(input: BashInput, ctx: ToolContext): Promise<ToolOutput> {
+  if (input.run_in_background) return runBackground(input, ctx);
+  // only where the owner's queued messages wait behind the turn; a subagent, workflow step or routine needs the wait's result before it reports
+  if (isBlockingWait(input.command) && !isHeadless(ctx.session, ctx.session.mode, ctx.depth)) {
+    const started = runBackground(input, ctx, true);
+    if (started.isError) return started;
+    return { ...started, content: `Note: this command only waits, so it was moved to the background to keep the chat free for queued messages.\n${started.content}` };
+  }
+  return runAgentGated(input, ctx);
+}

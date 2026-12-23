@@ -117,7 +117,8 @@ export function aliasHosts(remotes: string[]): string[] {
     if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t) && !/^ssh:\/\//i.test(t)) continue;
     const m = /^(?:ssh:\/\/)?(?:[^@/]+@)?([^:/]+)[:/]/.exec(t);
     const h = m?.[1];
-    if (h && !h.includes('.') && h !== 'localhost' && !/^[A-Za-z]$/.test(h)) out.add(h);
+    // a name that starts with a dash would be an option of ssh
+    if (h && !h.startsWith('-') && !h.includes('.') && h !== 'localhost' && !/^[A-Za-z]$/.test(h)) out.add(h);
   }
   return [...out];
 }
@@ -207,7 +208,7 @@ async function resolveAliases(machine: Machine, hosts: string[]): Promise<Record
  * exists: false; a device that cannot be reached throws.
  */
 export async function identifyFolder(machine: Machine, path: string, opts: { syncthing?: SyncthingFolder[] | null } = {}): Promise<FolderProbe> {
-  const res = await machine.exec(identifyScript(path), { cwd: '/', timeoutMs: 10_000 });
+  const res = await machine.exec(identifyScript(path), { cwd: '/', touches: path, timeoutMs: 10_000 });
   if (res.timedOut || res.aborted) throw new Error(`Reading ${path} on ${machine.name} timed out`);
   const probe = parseIdentify(res.stdout, path);
   if (!probe.exists) return probe;
@@ -309,7 +310,7 @@ export function comparisonLine(c: Comparison, otherDevice: string): string {
 export async function hasCommit(machine: Machine, path: string, sha: string | undefined): Promise<boolean> {
   if (!sha || !/^[0-9a-f]{7,64}$/.test(sha)) return false;
   try {
-    const res = await machine.exec(`git -C ${shellQuote(path)} cat-file -e ${sha}^{commit} 2>/dev/null`, { cwd: '/', timeoutMs: 5_000 });
+    const res = await machine.exec(`git -C ${shellQuote(path)} cat-file -e ${sha}^{commit} 2>/dev/null`, { cwd: '/', touches: path, timeoutMs: 5_000 });
     return res.exitCode === 0;
   } catch {
     return false;

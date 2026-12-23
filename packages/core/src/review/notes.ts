@@ -10,10 +10,10 @@
  */
 import { homedir } from 'node:os';
 import type { ReviewPage, ReviewRow, ReviewSurface } from '../client/review';
-import { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE } from '../client/review';
+import { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE, REVIEW_REASON_MAX } from '../client/review';
 import type { SecuritySweep } from '../client/security-projects';
 import type { Db } from '../storage/db';
-import { ensureAccountColumn } from '../people/tables';
+import { ensureAccountColumn, ensureColumn } from '../people/tables';
 
 export { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE };
 
@@ -30,6 +30,9 @@ export function ensureReviewNotes(db: Db): void {
   )`);
   db.exec('CREATE INDEX IF NOT EXISTS review_notes_session ON review_notes(session_id)');
   ensureAccountColumn(db, 'review_notes');
+  // '' is open
+  ensureColumn(db, 'review_notes', 'status', "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, 'review_notes', 'status_reason', "TEXT NOT NULL DEFAULT ''");
 }
 
 /** A bad cursor, an over-long note, a bad revision: the route answers 400. */
@@ -68,9 +71,9 @@ const VISIBLE = `${NOTICES} AND json_extract(m.meta, '$.type') = 'finding'`;
 /** Hunts whose mapped entry points the first page carries. */
 const SURFACES = 20;
 
-const COLS = 'm.id, m.session_id, m.created_at, m.meta, s.title, s.device, s.cwd, n.note, n.fix, n.revision';
+const COLS = 'm.id, m.session_id, m.created_at, m.meta, s.title, s.device, s.cwd, n.note, n.fix, n.revision, n.status, n.status_reason';
 
-type Row = { id: string; session_id: string; created_at: number; meta: string | null; title: string; device: string | null; cwd: string; note: string | null; fix: string | null; revision: number | null };
+type Row = { id: string; session_id: string; created_at: number; meta: string | null; title: string; device: string | null; cwd: string; note: string | null; fix: string | null; revision: number | null; status: string | null; status_reason: string | null };
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
 const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
@@ -98,9 +101,14 @@ function toRow(r: Row): ReviewRow {
     note: r.note ?? '',
     fix: r.fix ?? '',
     revision: r.revision ?? 0,
+    ...closed(r.status, r.status_reason),
     ...recorded(meta),
   };
 }
+
+/** An open finding has neither field. */
+const closed = (status: string | null, reason: string | null): Pick<ReviewRow, 'status' | 'statusReason'> =>
+  status === 'fixed' || status === 'dismissed' ? { status, ...(reason ? { statusReason: reason } : {}) } : {};
 
 /** What a hunt records beside the finding, each field only when it is well formed. */
 function recorded(meta: Record<string, unknown>): Partial<ReviewRow> {
@@ -185,28 +193,34 @@ export class ReviewNotes {
   }
 
   /**
-   * Save the note and fix when `revision` is the stored one; the row comes back one revision on.
-   * Undefined for a row the caller may not see. Throws ReviewInputError or ReviewConflictError.
+   * Save the note, the fix and the status when `revision` is the stored one; the row comes back one revision on.
+   * No status leaves it as it is, for apps that do not know it. Undefined for a row the caller may not see.
+   * Throws ReviewInputError or ReviewConflictError.
    */
-  save(accountId: string, messageId: string, body: { note: unknown; fix: unknown; revision: unknown }, now = Date.now()): ReviewRow | undefined {
-    const { note, fix, revision } = body;
+  save(accountId: string, messageId: string, body: { note: unknown; fix: unknown; revision: unknown; status?: unknown; statusReason?: unknown }, now = Date.now()): ReviewRow | undefined {
+    const { note, fix, revision, status, statusReason = '' } = body;
     if (typeof note !== 'string' || typeof fix !== 'string') throw new ReviewInputError('note and fix must be strings');
+    if (status !== undefined && status !== 'open' && status !== 'fixed' && status !== 'dismissed') throw new ReviewInputError('status must be open, fixed or dismissed');
+    if (typeof statusReason !== 'string' || chars(statusReason) > REVIEW_REASON_MAX) throw new ReviewInputError(`statusReason is text of at most ${REVIEW_REASON_MAX} characters`);
+    if (status === 'dismissed' && !statusReason.trim()) throw new ReviewInputError('Say why the finding is dismissed, so no chat reports it again.');
     if (chars(note) > REVIEW_NOTE_MAX || chars(fix) > REVIEW_NOTE_MAX) throw new ReviewInputError(`note and fix take at most ${REVIEW_NOTE_MAX} characters each`);
     if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw new ReviewInputError('revision must be a whole number, 0 or more');
     return this.db.transaction(() => {
       const row = this.get(accountId, messageId);
       if (!row) return undefined;
       if (row.revision !== revision) throw new ReviewConflictError('This note changed since you read it. Load it again.');
+      const { status: wasStatus, statusReason: wasReason, ...rest } = row;
+      const next = status === undefined ? { status: wasStatus, statusReason: wasReason } : status === 'open' ? {} : { status, statusReason: statusReason.trim() };
       // compare-and-set in SQL too, so two writers can never both win
       const changed = this.db
         .query(
-          `INSERT INTO review_notes (message_id, session_id, account_id, note, fix, revision, updated_at) VALUES ($mid, $sid, $acct, $note, $fix, 1, $now)
-           ON CONFLICT(message_id) DO UPDATE SET note = excluded.note, fix = excluded.fix, revision = review_notes.revision + 1, updated_at = excluded.updated_at
+          `INSERT INTO review_notes (message_id, session_id, account_id, note, fix, status, status_reason, revision, updated_at) VALUES ($mid, $sid, $acct, $note, $fix, $status, $reason, 1, $now)
+           ON CONFLICT(message_id) DO UPDATE SET note = excluded.note, fix = excluded.fix, status = excluded.status, status_reason = excluded.status_reason, revision = review_notes.revision + 1, updated_at = excluded.updated_at
            WHERE review_notes.account_id = $acct AND review_notes.revision = $rev`,
         )
-        .run({ mid: messageId, sid: row.sessionId, acct: accountId, note, fix, now, rev: revision } as never).changes;
+        .run({ mid: messageId, sid: row.sessionId, acct: accountId, note, fix, status: next.status ?? '', reason: next.statusReason ?? '', now, rev: revision } as never).changes;
       if (!changed) throw new ReviewConflictError('This note changed since you read it. Load it again.');
-      return { ...row, note, fix, revision: revision + 1 };
+      return { ...rest, note, fix, revision: revision + 1, ...closed(next.status ?? null, next.statusReason ?? null) };
     })();
   }
 }

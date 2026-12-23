@@ -15,21 +15,24 @@ import { completeText } from '../session/stream';
 import { reminder } from '../session/transcript';
 import { assistantFor } from '../assistant/registry';
 import { BugStore } from '../review/bugs';
-import { sessionProject } from '../security/project-desk';
+import { callbacksOf } from '../security/callback-desk';
+import { huntProject, sessionProject } from '../security/project-desk';
 import { workflowsOf } from '../workflows/attached';
 import { mapsOf } from '../maps/registry';
 import { pimFor } from '../pim/registry';
 import { watchesOf } from '../watches';
 import { readFileSync } from 'node:fs';
 import { runDelegate } from './delegate';
-import { egressEnv, huntGate } from '../session/egress';
-import { isHubSecretEnv } from '../machine/local';
-import { managedBy } from '../config/secret-names';
+import { SecurityProjects } from '../security/projects';
+import { TargetLogins } from '../security/target-logins';
+import { huntGate, huntShell } from '../session/egress';
+import { guardAnchor } from '../session/scope-guard';
+import { forTarget } from '../config/secret-names';
 import { incognitoNotice } from '../session/incognito';
 import type { DelegateRequest } from '../tools/delegate';
 import { hubKeyStore, memberKeyStore, memberSearchKeys, storeKeys } from '../tools/search-settings';
 import { accountKv } from '../people/scoped';
-import { isMember } from '../people/context';
+import { OWNER_ID, isMember } from '../people/context';
 import { checkShareable, outputsDir } from '../files/share';
 import type { BrowserManager } from '../browser/manager';
 import { loadPlaywright } from '../browser/runtime';
@@ -211,7 +214,8 @@ export class EngineToolHost implements ToolHost {
   }
 
   get securityProject() {
-    return sessionProject(this.engine, this.session, this.engine.isUntrusted(this.session));
+    const untrusted = this.engine.isUntrusted(this.session);
+    return sessionProject(this.engine, this.session, untrusted) ?? huntProject(this.engine, this.session, guardAnchor(this.engine, this.session), untrusted);
   }
 
   get workflows() {
@@ -302,21 +306,37 @@ export class EngineToolHost implements ToolHost {
     return checkShareable(path, this.engine.shareRoots(this.session), this.engine.config.paths.home);
   }
 
-  /** Bash in a Security mode hunt: the hunt's egress gateway as HTTP(S)_PROXY (session/egress.ts). */
-  egressEnv() {
-    return egressEnv(this.engine, this.session);
+  /** Bash in a Security mode hunt: the hunt's egress gateway and sandbox (session/egress.ts). */
+  huntShell() {
+    return huntShell(this.engine, this.session);
   }
 
-  /** LlmProbe: the same gateway, asked before each request the hub sends itself (session/egress.ts). */
+  /** LlmProbe and the Http tools: the same gateway, asked before each request the hub sends itself (session/egress.ts). */
   huntGate() {
     return huntGate(this.engine, this.session);
   }
 
-  /** One ${env:NAME} or ${secret:name} of a target's header. The hub's own credentials are never sent to a target: they read as not set. */
+  /** Callback: this hunt's tokens and their hits (security/callback-desk.ts). */
+  callbacks() {
+    return callbacksOf(this.engine)?.forSession(this.session);
+  }
+
+  /** One ${env:NAME} or ${secret:name} of a target's header. Any name that does not say it is for a target reads as not set. */
   targetSecret(kind: 'env' | 'secret', name: string): string | undefined {
-    if (this.engine.isMemberSession(this.session)) return undefined;
-    if (kind === 'env') return isHubSecretEnv(name) ? undefined : process.env[name] || undefined;
-    return managedBy(name) ? undefined : this.engine.config.secretValue(name);
+    if (this.engine.isMemberSession(this.session) || !forTarget(kind, name)) return undefined;
+    return kind === 'env' ? process.env[name] || undefined : this.engine.config.secretValue(name);
+  }
+
+  /** The Http tools: the headers of one of the project's role logins for a host (security/target-logins.ts). A subagent acts for the hunt it is in. */
+  async targetRole(label: string | undefined, host: string) {
+    const anchor = label === undefined ? undefined : guardAnchor(this.engine, this.session);
+    if (!label || !anchor || this.engine.isMemberSession(this.session) || this.engine.isMemberSession(anchor)) return undefined;
+    const project = new SecurityProjects(this.engine.repos.db, OWNER_ID).ofSession(anchor.id);
+    if (!project) return undefined;
+    const role = new TargetLogins(this.engine.repos.db, OWNER_ID, project.id, this.engine.config.paths.home).role(label, host);
+    if ('error' in role) return role;
+    if (!Object.keys(role.headers).length) return { error: `the login ${role.label} has only a password. These tools need a header such as Authorization or Cookie: ask the owner to add it on the project's Setup tab` };
+    return { label: role.label, headers: role.headers };
   }
 
   outputsDir() {

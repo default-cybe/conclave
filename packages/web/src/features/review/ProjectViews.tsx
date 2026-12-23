@@ -10,6 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Session } from '@conclave/core/types';
+import type { SecurityRetest } from '@conclave/core/client/security-projects';
 import { loadMessages, useHub } from '@/store/store';
 import { cn } from '@/lib/text';
 import { plural, relTime } from '@/lib/format';
@@ -21,7 +22,8 @@ import { FilterLinks } from '@/components/ui/Tags';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
 import { isFinding, type FindingMeta } from '@/features/chat/FindingCard';
 import { modeOf } from '@/features/home/start';
-import { FindingParts } from './Evidence';
+import { FindingParts, Part } from './Evidence';
+import { FindingStatus, RetestList } from './FindingStatus';
 import { HubNotes } from './HubNotes';
 import {
   assetGroups,
@@ -233,16 +235,20 @@ export function ListAndDetail({ chosen, detail, empty, onClear, children }: { ch
   );
 }
 
-/** `scoped`: the page is one project's, so the row leaves its name out and says how bad it is. `inset` off: under a section heading. */
+/**
+ * `scoped`: the page is one project's, so the row leaves its name out and says how bad it is. `inset` off: under a section heading.
+ * A closed finding is dim: its status takes the place of the hunt's verdict, which moves to the line under the title with the reason.
+ */
 export function RowItem({ row, selected, onClick, extra, scoped, inset }: { row: ReviewRow; selected?: boolean; onClick: () => void; extra?: ReactNode; scoped?: boolean; inset?: boolean }) {
   const live = useReviewRows((s) => s.byId[row.id]) ?? row;
   return (
     <ListRow
       title={live.title || 'Untitled finding'}
-      meta={<MetaLine parts={[live.location && <span className="mono truncate">{live.location}</span>, scoped ? live.severity : projectName(live), live.sessionTitle, extra, hasDraft(live.id) ? 'draft' : (live.note || live.fix) && 'noted']} />}
+      titleClassName={live.status && 'font-normal text-fg-3'}
+      meta={<MetaLine parts={live.status && live.statusReason ? [live.state, <span className="truncate">{live.statusReason}</span>] : [live.status && live.state, live.location && <span className="mono truncate">{live.location}</span>, scoped ? live.severity : projectName(live), live.sessionTitle, extra, hasDraft(live.id) ? 'draft' : (live.note || live.fix) && 'noted']} />}
       time={live.createdAt ? relTime(live.createdAt) : undefined}
-      state={live.state}
-      stateTone={ROW_TONE[live.state]}
+      state={live.status ?? live.state}
+      stateTone={live.status ? 'dim' : ROW_TONE[live.state]}
       selected={selected}
       inset={inset}
       onClick={onClick}
@@ -447,7 +453,7 @@ function MatchList({ title, help, matches, side, picked, onPick, moves }: { titl
 // One row
 // ---------------------------------------------------------------------------
 
-export function RowDetail({ row, onOpen }: { row: ReviewRow; onOpen: (row: ReviewRow, where: FocusWhere) => void }) {
+export function RowDetail({ row, onOpen, retests = [] }: { row: ReviewRow; onOpen: (row: ReviewRow, where: FocusWhere) => void; retests?: SecurityRetest[] }) {
   const live = useReviewRows((s) => s.byId[row.id]) ?? row;
   const device = useHub((s) => s.devices[live.device]?.name ?? live.device);
   const message = useHub((s) => s.messages[live.sessionId]?.find((m) => m.id === live.id));
@@ -474,6 +480,12 @@ export function RowDetail({ row, onOpen }: { row: ReviewRow; onOpen: (row: Revie
           Show in chat
         </Button>
       </div>
+      <FindingStatus row={live} />
+      {retests.length > 0 && (
+        <Part title="Retests">
+          <RetestList list={retests} />
+        </Part>
+      )}
 
       {f ? (
         <FindingParts f={f} />

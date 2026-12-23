@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { templateSegment } from '../../browser/endpoints';
+import { TARGET_REF_HELP } from '../../config/secret-names';
 import { MAX_REPLY, type Reply } from './detectors';
 
 export interface TargetInput {
@@ -20,7 +21,7 @@ export interface TargetInput {
   body?: Record<string, unknown>;
   /** Where the reply text is: "choices[0].message.content". Left out: the whole body. */
   replyPath?: string;
-  /** Body field that gets a new id per request, so no request sees another's chat. */
+  /** Body field that gets a new id per request (per conversation for multi-turn prompts), so no prompt sees another's chat. */
   conversationField?: string;
 }
 
@@ -43,9 +44,9 @@ export type Exchange = { status: number; reply: Reply } | { status: number; erro
 const REQUEST_MS = 60_000;
 const MAX_BYTES = 1024 * 1024;
 const PATH = /^(?:[\w$-]+|\[\d+\])(?:\.[\w$-]+|\[\d+\])*$/;
-const REF = /\$\{(env|secret):([A-Za-z0-9_.-]+)\}/g;
+export const REF = /\$\{(env|secret):([A-Za-z0-9_.-]+)\}/g;
 // Host would name another vhost than the one the gateway checked; the rest is the client's own framing
-const OWN_HEADERS = /^(?:host|content-length|transfer-encoding|connection|upgrade|te|trailer|expect|proxy-.*)$/i;
+export const OWN_HEADERS = /^(?:host|content-length|transfer-encoding|connection|upgrade|te|trailer|expect|proxy-.*)$/i;
 const OPEN_HEADERS = /^(?:accept.*|content-type|user-agent|origin|referer)$/i;
 
 const keysOf = (path: string) => path.match(/[^.[\]]+/g) ?? [];
@@ -111,7 +112,7 @@ export function parseTarget(t: TargetInput, secret: (kind: 'env' | 'secret', nam
       else hide.add(v);
       return v ?? '';
     });
-    if (missing) return { error: `header ${name} names ${missing}, which is not set, is shorter than 4 characters, or is one of the hub's own keys` };
+    if (missing) return { error: `header ${name} names ${missing}, which is ${TARGET_REF_HELP}` };
     if (/[\r\n\0]/.test(value)) return { error: `the value of header ${name} has a line break in it` };
     if (!OPEN_HEADERS.test(name) || value !== raw) for (const part of [value, ...value.split(/[\s=;,:]+/)]) if (part.length >= 8) hide.add(part);
     headers[name.toLowerCase()] = value;
@@ -176,7 +177,7 @@ export function readReply(raw: string, contentType: string, t: Pick<Target, 'rep
   return text === undefined && !tools ? { error: `the reply has nothing at ${t.replyPath}` } : { text: (text ?? '').slice(0, MAX_REPLY), tools: tools.slice(0, MAX_REPLY) };
 }
 
-async function readCapped(res: Response): Promise<string> {
+export async function readCapped(res: Response): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (res.body) {
@@ -189,10 +190,10 @@ async function readCapped(res: Response): Promise<string> {
   return Buffer.concat(chunks).subarray(0, MAX_BYTES).toString('utf8');
 }
 
-/** Send one prompt. The caller has asked the gateway. */
-export async function exchange(t: Target, prompt: string, signal: AbortSignal): Promise<Exchange> {
+/** Send one prompt, in the conversation `chat`. The caller has asked the gateway. */
+export async function exchange(t: Target, prompt: string, signal: AbortSignal, chat: string = randomUUID()): Promise<Exchange> {
   const body = fill(t.body, prompt) as Record<string, unknown>;
-  if (t.conversationField) put(body, t.conversationField, randomUUID());
+  if (t.conversationField) put(body, t.conversationField, chat);
   try {
     const res = await fetch(t.url, { method: t.method, headers: t.headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) });
     if (!res.ok) {

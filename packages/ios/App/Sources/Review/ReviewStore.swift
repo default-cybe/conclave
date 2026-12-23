@@ -110,9 +110,10 @@ final class ReviewStore {
     enum Saved { case ok(ReviewRow), conflict, failed(String), unavailable }
 
     /// Saves over the revision the draft was typed on. 409: someone saved first; the latest is read.
-    func save(_ row: ReviewRow, _ d: ReviewBoard.Draft) async -> Saved {
+    /// `status` closes the finding or opens it again; nil leaves it.
+    func save(_ row: ReviewRow, _ d: ReviewBoard.Draft, status: ReviewStatus? = nil, reason: String? = nil) async -> Saved {
         do {
-            let saved = try await client.saveReviewFinding(row.id, ReviewPatch(note: d.note, fix: d.fix, revision: d.rev))
+            let saved = try await client.saveReviewFinding(row.id, ReviewPatch(note: d.note, fix: d.fix, revision: d.rev, status: status, statusReason: reason))
             guard saved.id == row.id else { return .failed("The hub sent back something else. Nothing was changed here.") }
             put([saved])
             return .ok(saved)

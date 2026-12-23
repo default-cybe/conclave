@@ -143,6 +143,75 @@ final class ScreenshotTests: XCTestCase {
     /// iPad: the desk and the live chat side by side (the chat's box keeps its draft).
     @MainActor func testReviewSplitLight() throws { try reviewSplit("light") }
     @MainActor func testReviewSplitDark() throws { try reviewSplit("dark") }
+    /// The Security desk's first tab: the projects, one offline, one never worked in, one archived.
+    @MainActor func testSecurityProjectsLight() throws { try page("securityprojects", "light", ["-openPage", "security"]) { $0.buttons["project-prj1"] } }
+    @MainActor func testSecurityProjectsDark() throws { try page("securityprojects", "dark", ["-openPage", "security"]) { $0.buttons["project-prj1"] } }
+    /// A hub without projects keeps the findings views alone.
+    @MainActor func testSecurityOldHubLight() throws { try page("securityoldhub", "light", ["-openPage", "security", "-oldHub"]) { $0.buttons["review-row-f1"] } }
+    @MainActor func testProjectNewLight() throws { try projectNew("light") }
+    @MainActor func testProjectNewDark() throws { try projectNew("dark") }
+    @MainActor func testProjectOverviewLight() throws { try project("projectoverview", "light", nil) { $0.buttons["review-row-pf1"] } }
+    @MainActor func testProjectOverviewDark() throws { try project("projectoverview", "dark", nil) { $0.buttons["review-row-pf1"] } }
+    /// The largest text most people pick: nothing cut off or on top of another.
+    @MainActor func testProjectBigTextLight() throws {
+        try page("projectbigtext", "light", ["-openPage", "security", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]) { app in
+            Self.tap(app.buttons["project-prj1"])
+            return app.buttons["project-new-chat"]
+        }
+    }
+    /// The device is offline: New chat says so and starts nothing.
+    @MainActor func testProjectOfflineLight() throws {
+        try project("projectoffline", "light", nil, id: "prj2") { app in
+            Self.tap(app.buttons["project-new-chat"])
+            return app.staticTexts["project-refusal"]
+        }
+    }
+    @MainActor func testProjectFindingsLight() throws { try project("projectfindings", "light", "Findings") { $0.buttons["review-row-pf1"] } }
+    @MainActor func testProjectFindingsDark() throws { try project("projectfindings", "dark", "Findings") { $0.buttons["review-row-pf1"] } }
+    /// Closed ones, with why.
+    @MainActor func testProjectClosedLight() throws {
+        try project("projectclosed", "light", "Findings") { app in
+            Self.tap(app.buttons["finding-status-Closed"])
+            return app.buttons["review-row-pf5"]
+        }
+    }
+    @MainActor func testProjectFindingLight() throws { try projectFinding("projectfinding", "light") { $0.buttons["finding-dismiss"] } }
+    @MainActor func testProjectFindingDark() throws { try projectFinding("projectfinding", "dark") { $0.buttons["finding-dismiss"] } }
+    @MainActor func testProjectFixedLight() throws {
+        try projectFinding("projectfixed", "light") { app in
+            Self.tap(app.buttons["finding-fixed"])
+            return app.buttons["finding-reopen"]
+        }
+    }
+    @MainActor func testProjectDismissLight() throws {
+        try projectFinding("projectdismiss", "light") { app in
+            Self.tap(app.buttons["finding-dismiss"])
+            return app.staticTexts["Dismiss finding"]
+        }
+    }
+    @MainActor func testProjectEndpointsLight() throws { try project("projectendpoints", "light", "Endpoints") { $0.buttons["endpoint-POST /api/uploads"] } }
+    @MainActor func testProjectEndpointsDark() throws { try project("projectendpoints", "dark", "Endpoints") { $0.buttons["endpoint-POST /api/uploads"] } }
+    /// One entry point's tests: vulnerable as one role, clean as another. Its evidence stays plain text.
+    @MainActor func testProjectTestsLight() throws { try projectTests("light") }
+    @MainActor func testProjectTestsDark() throws { try projectTests("dark") }
+    @MainActor func testProjectUntestedLight() throws {
+        try project("projectuntested", "light", "Endpoints") { app in
+            Self.tap(app.buttons["endpoint-filter-Not tested"])
+            return app.buttons["endpoint-DELETE /api/invoices/{id}"]
+        }
+    }
+    @MainActor func testProjectWeaknessesLight() throws { try project("projectweaknesses", "light", "Weaknesses") { $0.buttons["review-row-pf1"] } }
+    @MainActor func testProjectWeaknessesDark() throws { try project("projectweaknesses", "dark", "Weaknesses") { $0.buttons["review-row-pf1"] } }
+    @MainActor func testProjectBugsLight() throws { try project("projectbugs", "light", "Bugs") { $0.buttons["bug-bug1"] } }
+    @MainActor func testProjectBugLight() throws { try projectBug("light") }
+    @MainActor func testProjectBugDark() throws { try projectBug("dark") }
+    @MainActor func testProjectChatsLight() throws { try project("projectchats", "light", "Chats") { $0.buttons["project-chat-hp1"] } }
+    @MainActor func testProjectChatsDark() throws { try project("projectchats", "dark", "Chats") { $0.buttons["project-chat-hp1"] } }
+    @MainActor func testProjectSetupLight() throws { try project("projectsetup", "light", "Setup") { $0.buttons["login-edit-viewer"] } }
+    @MainActor func testProjectSetupDark() throws { try project("projectsetup", "dark", "Setup") { $0.buttons["login-edit-viewer"] } }
+    /// Edit a role login: the saved values are named, never shown.
+    @MainActor func testProjectLoginLight() throws { try projectLogin("light") }
+    @MainActor func testProjectLoginDark() throws { try projectLogin("dark") }
     /// The Security desk page: every finding across projects, one picked with its notes.
     @MainActor func testSecurityDeskLight() throws { try securityDesk("securitydesk", "light", nil) { $0.buttons["review-open-session"] } }
     @MainActor func testSecurityDeskDark() throws { try securityDesk("securitydesk", "dark", nil) { $0.buttons["review-open-session"] } }
@@ -1455,8 +1524,59 @@ final class ScreenshotTests: XCTestCase {
     private func securityDesk(_ name: String, _ appearance: String, _ tab: String?, row: String = "f1",
                               ready: (XCUIApplication) -> XCUIElement) throws {
         try page(name, appearance, ["-openPage", "security"]) { app in
-            if let tab { Self.tap(app.buttons["security-view-" + tab]) } else { Self.tap(app.buttons["review-row-" + row]) }
+            Self.tap(app.buttons["security-view-" + (tab ?? "All findings")])
+            if tab == nil { Self.tap(app.buttons["review-row-" + row]) }
             return ready(app)
+        }
+    }
+
+    /// Acme Invoices (or `id`) on one of its tabs; nil stays on Overview.
+    @MainActor
+    private func project(_ name: String, _ appearance: String, _ tab: String?, id: String = "prj1", ready: (XCUIApplication) -> XCUIElement) throws {
+        try page(name, appearance, ["-openPage", "security"]) { app in
+            Self.tap(app.buttons["project-" + id])
+            if let tab { Self.tap(app.buttons["project-tab-" + tab]) }
+            return ready(app)
+        }
+    }
+
+    @MainActor
+    private func projectNew(_ appearance: String) throws {
+        try page("projectnew", appearance, ["-openPage", "security"]) { app in
+            Self.tap(app.buttons["project-new"])
+            return app.textFields["project-name"]
+        }
+    }
+
+    @MainActor
+    private func projectFinding(_ name: String, _ appearance: String, ready: (XCUIApplication) -> XCUIElement) throws {
+        try project(name, appearance, "Findings") { app in
+            Self.tap(app.buttons["review-row-pf1"])
+            return ready(app)
+        }
+    }
+
+    @MainActor
+    private func projectTests(_ appearance: String) throws {
+        try project("projecttests", appearance, "Endpoints") { app in
+            Self.tap(app.buttons["endpoint-GET /api/invoices/{id}"])
+            return app.staticTexts["as tenant-b, 3h"]
+        }
+    }
+
+    @MainActor
+    private func projectBug(_ appearance: String) throws {
+        try project("projectbug", appearance, "Bugs") { app in
+            Self.tap(app.buttons["bug-bug1"])
+            return app.staticTexts["Retests"]
+        }
+    }
+
+    @MainActor
+    private func projectLogin(_ appearance: String) throws {
+        try project("projectlogin", appearance, "Setup") { app in
+            Self.tap(app.buttons["login-edit-viewer"])
+            return app.secureTextFields["login-password"]
         }
     }
 

@@ -205,6 +205,11 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'POST /api/security/projects': 'self',
   'GET /api/security/projects/:id': 'self',
   'PATCH /api/security/projects/:id': 'self',
+  // a project's role logins: the handler refuses a member, and no answer carries a value
+  'POST /api/security/projects/:id/logins': 'self',
+  'PATCH /api/security/projects/:id/logins/:loginId': 'self',
+  'DELETE /api/security/projects/:id/logins/:loginId': 'self',
+  'GET /api/security/projects/:id/callbacks': 'self',
   // per-model tok/s (routes-next-speed.ts): 404 unless the owner with ui.next on; reads only the caller's own sessions
   'GET /api/next/model-speed': 'self',
   // theme packs (routes-themes.ts): 404 unless the owner with ui.next on
@@ -793,9 +798,10 @@ export const ROUTE_POLICY: Record<string, Rule> = {
 /**
  * Routes outside /api with their own check: the model gateway (gateway keys),
  * OTLP ingest, Conclave's MCP endpoint and its OAuth server, friends' hubs.
+ * /cb has none on purpose: it answers everyone the same (routes-callback.ts).
  * Listed so the route test knows every route the app has.
  */
-export const OWN_AUTH_ROUTES = [/^ALL \/gw\//, /^POST \/v1\//, /^ALL \/mcp$/, /^(ALL|GET|POST) \/(\.well-known|oauth)\//, /^(GET|POST|PUT) \/peer\/v1\//];
+export const OWN_AUTH_ROUTES = [/^ALL \/gw\//, /^POST \/v1\//, /^ALL \/mcp$/, /^(ALL|GET|POST) \/(\.well-known|oauth)\//, /^(GET|POST|PUT) \/peer\/v1\//, /^ALL \/cb(\/\*)?$/];
 
 /** Whose calendar or mail account an id is: each account keeps its list in kv (pim/store.ts), under its own keys. */
 function pimAccountOwner(db: EngineApi['repos']['db'], id: string): string | undefined {

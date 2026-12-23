@@ -73,9 +73,9 @@ struct TrustBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let cwd, let t = info, t.cwd == cwd, t.needsTrust {
-                Text("This folder has \(ExtProject.trustWhat(t)) that stay off until you trust it.")
+                Text(t.hunt ? "A Security hunt worked in this folder. Its project hooks, Preview and copy back stay off, and checks run without network, until you trust it." : "This folder has \(ExtProject.trustWhat(t)) that stay off until you trust it.")
                     .font(.sans(14)).foregroundStyle(Tone.warn).fixedSize(horizontal: false, vertical: true)
-                Text("Trust it only if you know who wrote these files. Trust covers its subfolders too. Deny and ask rules apply either way.")
+                Text((t.hunt ? "Delete its Security sessions first, and look at what they changed, .git/config too." : "Trust it only if you know who wrote these files.") + " Trust covers its subfolders too. Deny and ask rules apply either way.")
                     .font(.sans(13)).foregroundStyle(Tone.fg2).fixedSize(horizontal: false, vertical: true)
                 ForEach(t.files, id: \.self) { f in
                     Text(ExtProject.inFolder(f, cwd: cwd)).font(.mono(12)).foregroundStyle(Tone.fg3).fixedSize(horizontal: false, vertical: true)

@@ -11,6 +11,6 @@ import dev.conclave.client.model.ReviewRow
 suspend fun ConclaveClient.reviewFindings(cursor: String? = null, sessionId: String? = null): ReviewPage =
     get(p("api", "review", "findings"), ReviewPage.serializer(), mapOf("cursor" to cursor, "sessionId" to sessionId))
 
-/** Saves the note and the fix over [revision]; a stale revision throws ConclaveApiException 409. */
-suspend fun ConclaveClient.saveReviewNote(messageId: String, note: String, fix: String, revision: Long): ReviewRow =
-    send("PATCH", p("api", "review", "findings", messageId), ReviewNotePatch.serializer(), ReviewNotePatch(note, fix, revision), ReviewRow.serializer())
+/** Saves the note, the fix and, when given, the status over [revision]; a stale revision throws ConclaveApiException 409. */
+suspend fun ConclaveClient.saveReviewNote(messageId: String, note: String, fix: String, revision: Long, status: String? = null, statusReason: String? = null): ReviewRow =
+    send("PATCH", p("api", "review", "findings", messageId), ReviewNotePatch.serializer(), ReviewNotePatch(note, fix, revision, status, statusReason), ReviewRow.serializer())

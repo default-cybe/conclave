@@ -12,7 +12,7 @@
  * worktree call runs live, later ones run live too, and a kept branch is
  * checked before its answer is replayed.
  */
-import { win32 } from 'node:path';
+import { join, win32 } from 'node:path';
 import { pathFor } from '../github/git';
 import type { Engine } from '../engine/engine';
 import type { Session } from '../types';
@@ -37,9 +37,14 @@ import type { WorkflowService } from './service';
 import { loadMeta } from './registry';
 import { captureUrl, hubCapture, type CaptureOptions } from '../browser/capture';
 import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
-import { classifyAll, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
+import { classifyAll, normHost, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
+import { writeHuntFile } from '../security/hunt-files';
+import { reached, refused } from '../security/traffic/checks';
+import { openStore } from '../tools/traffic';
 import { grantsOf } from '../security/grants';
-import { egressEnv } from '../session/egress';
+import { RecordError, sessionProject } from '../security/project-desk';
+import { huntGate, huntShell } from '../session/egress';
+import { huntFolderOf } from '../machine/hunt-folders';
 import { mintJobKey, revokeJobKeys } from '../gateway/jobKeys';
 import { OWNER_ID } from '../people/context';
 import { requestGrant } from '../session/grants';
@@ -1108,13 +1113,14 @@ export class LiveRun {
     const timeoutMs = Math.min(Math.max(1000, opts.timeoutMs ?? 10 * 60_000), 60 * 60_000);
     const run = async (cwd: string) => {
       await this.permitExec(command, cwd, signal);
-      // a Security mode run's commands (the validator's oracle) go out through the hunt's egress gateway (session/egress.ts)
+      // a Security mode run's commands (the validator's oracle) run in the hunt's sandbox and go out through its egress gateway (session/egress.ts)
       const session = this.sessionOf();
-      const egress = session ? await egressEnv(this.engine, session, this.row.device) : undefined;
+      const hunt = session ? await huntShell(this.engine, session, this.row.device) : undefined;
+      if (hunt?.note) this.log(hunt.note);
       // a job key only for a script that asks for one: lib.exec(cmd, { modelKey: true })
       const keyEnv = opts.modelKey ? this.jobKeyEnv(machine.id) : undefined;
-      const env = egress || keyEnv ? { ...keyEnv, ...egress } : undefined;
-      const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}) });
+      const env = hunt || keyEnv ? { ...keyEnv, ...hunt?.env } : undefined;
+      const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}), ...(hunt?.wrap ? { wrap: hunt.wrap } : !hunt && huntFolderOf(cwd) ? { wrap: null } : {}) });
       // an echoed key never reaches the script, the journal or the transcript
       const secret = keyEnv?.OPENAI_API_KEY;
       const hide = (s: string) => (secret ? s.split(secret).join('cgw_[redacted]') : s);
@@ -1373,6 +1379,27 @@ export class LiveRun {
     return true;
   }
 
+  private securityProject() {
+    const session = this.sessionOf();
+    return session && sessionProject(this.engine, session, this.engine.isUntrusted(session));
+  }
+
+  /** lib.tests.write: what live testers tried, kept with the session's security project. A row that does not fit is left out and logged. */
+  private recordTests(list: unknown[]): number {
+    const project = this.securityProject();
+    if (!project) return 0;
+    let n = 0;
+    for (const t of list.slice(0, 500)) {
+      try {
+        n += project.record({ tests: [t] }).tests;
+      } catch (err) {
+        if (!(err instanceof RecordError)) throw err;
+        this.log(`a test was not recorded: ${err.message}`);
+      }
+    }
+    return n;
+  }
+
   // ----- the sandbox -----
 
   private hostFns(parentSeq: number | undefined, nested: boolean) {
@@ -1492,6 +1519,58 @@ export class LiveRun {
         return hit;
       },
       recordFindings: (p: unknown) => this.recordFindings(Array.isArray((p as { findings?: unknown })?.findings) ? ((p as { findings: unknown[] }).findings) : []),
+      // what a grant has left, as the gateway counted it, never as an agent says
+      grantLeft: (p: unknown) => {
+        const id = String((p as { id?: unknown })?.id ?? '');
+        return this.hostCall('check', 'grant: requests left', { grantLeft: id, seq: this.seq }, parentSeq, async () => {
+          const session = this.sessionOf();
+          const g = session && grantsOf(this.engine.repos.kv, (guardAnchor(this.engine, session) ?? session).id).find((x) => x.id === id);
+          return g && !g.revokedAt && Date.now() < g.expiresAt ? Math.max(0, g.requestBudget - (g.used ?? 0)) : 0;
+        });
+      },
+      // the stored exchanges a proof cites, read by the hub and copied to `keep`, since the store drops its oldest
+      exchanges: (p: unknown) => {
+        const o = (p ?? {}) as { ids?: unknown; host?: unknown; keep?: unknown; mark?: unknown; field?: unknown };
+        const ids = Array.isArray(o.ids) ? [...new Set(o.ids.map(String))].slice(0, 100) : [];
+        const mark = String(o.mark ?? '');
+        const field = String(o.field ?? '').replace(/\W/g, '');
+        return this.hostCall('check', `exchanges: ${ids.length} cited`, { exchanges: ids, host: String(o.host), mark, field, keep: String(o.keep), seq: this.seq }, parentSeq, async () => {
+          const session = this.sessionOf();
+          const gate = session && (await huntGate(this.engine, session));
+          if (!gate || 'refused' in gate) return [];
+          const traffic = await gate.traffic();
+          const store = await openStore(traffic, normHost(String(o.host)));
+          if ('error' in store) return [];
+          // an imported HAR is a file's word, not what the hub sent or saw
+          const found = (await store.all()).filter((x) => x.source !== 'har' && ids.includes(x.id));
+          if (found.length && o.keep) await writeHuntFile(traffic.cwd, join(traffic.cwd, String(o.keep)), found.map((x) => `${JSON.stringify(x)}\n`).join(''), { mode: 0o600 });
+          return found.map((x) => ({
+            id: x.id,
+            who: x.who,
+            method: x.method,
+            url: x.url,
+            status: x.status,
+            reached: reached(x),
+            refused: refused(x),
+            marked: !!mark && JSON.stringify(x).includes(mark),
+            echoed: !!mark && !!x.responseBody?.includes(mark),
+            named: !!field && new RegExp(`\\b${field}\\b`, 'i').test(`${x.url} ${x.requestBody ?? ''}`),
+            thisRun: Date.parse(x.at) >= (this.row.startedAt ?? this.row.createdAt),
+          }));
+        });
+      },
+      // findings of the project the owner fixed or dismissed, for a hunt not to report again
+      closedFindings: () =>
+        this.hostCall('check', 'findings: closed ones', { closedFindings: true }, parentSeq, async () =>
+          ((await this.securityProject()?.read())?.findings ?? []).filter((f) => f.status).map((f) => ({ title: f.title, where: f.location, entry: f.entry ?? '', huntClass: f.huntClass ?? '', cwe: f.cwe ?? '', status: f.status, reason: f.statusReason ?? '' })),
+        ),
+      // journaled like the ledger: a resumed run sees what its first attempt saw
+      testsRead: () => this.hostCall('check', 'tests: read', { testsRead: true }, parentSeq, async () => (await this.securityProject()?.read())?.tests ?? []),
+      testsWrite: (p: unknown) => {
+        const tests = (p as { tests?: unknown })?.tests;
+        const list = Array.isArray(tests) ? tests : [];
+        return this.hostCall('check', `tests: record ${list.length}`, { testsWrite: list }, parentSeq, async () => this.recordTests(list));
+      },
       ask: (p: unknown) => {
         const o = (p ?? {}) as { question?: unknown; options?: unknown; at?: unknown };
         const question = String(o.question ?? '');

@@ -292,7 +292,8 @@ function host(sessions: Session[], agents: Record<string, AgentDef>, kv: Record<
 }
 
 const AGENTS: Record<string, AgentDef> = { 'sec-lead': { name: 'sec-lead', description: '', prompt: '', recipes: ['scope-guard'] } as AgentDef };
-const sess = (id: string, agent: string, cwd: string, parentId?: string) => ({ id, agent, cwd, ...(parentId ? { parentId } : {}) }) as unknown as Session;
+// on a paired device: the hub's own hunt folders are test/security/hunt-escape.test.ts
+const sess = (id: string, agent: string, cwd: string, parentId?: string) => ({ id, agent, cwd, device: 'laptop', ...(parentId ? { parentId } : {}) }) as unknown as Session;
 const pre = (session: string, tool: string, tool_input: Record<string, unknown>): HookInput => ({ session_id: session, cwd: '/', hook_event_name: 'PreToolUse', tool_name: tool, tool_input });
 
 describe('scope guard wiring', () => {

@@ -28,7 +28,7 @@ describe('Security roster', () => {
       expect(names()).not.toContain('sec-recon');
       expect(names()).toContain('general-purpose');
       await t.engine.updateSession(session.id, { chat: { security: true } });
-      expect(names().filter((n) => n.startsWith('sec-'))).toHaveLength(9);
+      expect(names().filter((n) => n.startsWith('sec-'))).toHaveLength(10);
       await t.engine.updateSession(session.id, { chat: { security: false } });
       expect(names()).not.toContain('sec-recon');
     } finally { await t.close(); }
@@ -104,6 +104,12 @@ describe('Security roster', () => {
         for (const n of [...web, 'mcp__caido__caido_send_request', 'mcp__rea__inspect_web_page', 'mcp__playwright__browser_navigate', 'mcp__github__search_code']) expect(got).not.toContain(n);
         expect(got.filter((n) => n.startsWith('mcp__') && !n.startsWith('mcp__semgrep__semgrep_scan'))).toEqual([]);
       }
+      // a live tester sends only through the hunt's own tools: no shell, no proxy, no browser, no web
+      const tester = t.engine.toolsFor({ ...s, parentId: 'ses_hunt' }, t.engine.agentNamed('sec-tester', t.cwd, 'owner')!, 'default', 1).map((x) => x.name);
+      expect(tester).toEqual(expect.arrayContaining(['HttpSend', 'HttpRace', 'Traffic', 'Callback', 'LlmProbe']));
+      expect(tester.filter((n) => n.startsWith('mcp__') || ['Bash', 'Write', 'Edit', 'HttpRaw', ...web].includes(n))).toEqual([]);
+      // outside a hunt it has none of them
+      expect(tools('sec-tester').filter((n) => n.startsWith('Http') || n === 'Traffic')).toEqual([]);
       expect(tools('sec-validator')).toEqual(expect.arrayContaining(['mcp__caido__caido_send_request', 'mcp__caido__caido_diff_responses', 'mcp__playwright__browser_navigate']));
       for (const bad of ['mcp__playwright__browser_run_code_unsafe', 'mcp__caido__caido_race_window_send', ...web]) expect(tools('sec-validator')).not.toContain(bad);
       expect(tools('sec-exploiter')).toEqual(expect.arrayContaining(['mcp__rea__batch_decompile', 'mcp__rea__start_gdb_session']));
@@ -116,7 +122,7 @@ describe('Security roster', () => {
     const t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'ok' }]] });
     try {
       const sec = t.engine.agentNamed('security', t.cwd, 'owner')!;
-      expect(sec.skills).toHaveLength(15);
+      expect(sec.skills).toHaveLength(17);
       expect(sec.description).toContain('Confirms scope');
       const prompt = async (agent: string) => {
         const s = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd, agent })).id)!;
@@ -129,7 +135,7 @@ describe('Security roster', () => {
 
   test('all shipped hunt skills say in-scope and authorised', () => {
     const skills = builtinSkills().filter((s) => s.name !== 'web-studio');
-    expect(skills).toHaveLength(15);
+    expect(skills).toHaveLength(17);
     for (const skill of skills) {
       expect(skill.body).toMatch(/authorised testing of in-scope assets only/i);
       // no pipe-to-shell installers and nothing that looks like a key or token

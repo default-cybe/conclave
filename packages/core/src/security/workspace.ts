@@ -29,6 +29,13 @@ export function scopeTemplate(program: string, hosts: ScopeHosts = {}): string {
     '# Docker networks of the lab (sec-lab-<target>), never IPs',
     'lab: []',
     'rate_limit_rps: 1',
+    '# Optional. Take the first # off a line to use it:',
+    '# accounts: ["tenant-a", "tenant-b"]        # labels of the role logins on the Setup tab',
+    '# testing_hours: ["Mon-Fri 09:00-18:00"]    # live hosts are refused outside them',
+    '# timezone: Europe/Berlin                   # for testing_hours, else UTC',
+    '# headers: {"X-Bug-Bounty": "your-handle"}  # on every live request; never a password',
+    '# callback: ["oast.example.com"]            # your own Interactsh server, for DNS callbacks',
+    '# expires: 2027-01-31                       # last day of the scope',
     '',
   ].join('\n');
 }

@@ -228,4 +228,4 @@ Each playbook reads: **See** in traffic, **Send**, **Control**, **Proof**, **Not
 
 ## Hand-off
 
-Save each request pair to `findings/<target>-hunt/RESULT.txt` with auth headers redacted, 3 runs and the control. Record leads with the SecurityProject tool. Only the hunt's validator confirms one.
+Save each request pair to the evidence file your brief names, or `findings/<target>-hunt/RESULT.txt`, with auth headers redacted, 3 runs and the control. Record leads with the SecurityProject tool. Only the hunt's validator confirms one.

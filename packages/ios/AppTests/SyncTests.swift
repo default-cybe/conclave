@@ -8,7 +8,7 @@ import Testing
 
 /// A hub behind URLProtocol, one host per test. `reply` gets the method, the path and how many times
 /// that path was asked before, and answers a status, a body and a delay in seconds.
-private final class StubHub: @unchecked Sendable {
+final class StubHub: @unchecked Sendable {
     typealias Reply = (status: Int, body: String, delay: Double)
     let base: String
     private let lock = NSLock()

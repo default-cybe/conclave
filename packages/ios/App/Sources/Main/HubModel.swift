@@ -12,6 +12,7 @@ final class HubModel {
     let canvasInventory = CanvasInventory()
     /// The Security review rows, drafts and local notes of this hub and account only: a switch drops them.
     let review: ReviewStore
+    let securityProjects: SecurityProjectStore
     private(set) var sessions: [Session] = []
     private(set) var connection: ConnectionState = .connecting
     private(set) var loaded = false
@@ -95,6 +96,7 @@ final class HubModel {
         self.client = client
         self.transport = transport
         review = ReviewStore(client: client)
+        securityProjects = SecurityProjectStore(client: client, review: review)
         // another hub or account: Classic until its /api/me says otherwise
         NextLook.shared.reset(for: self)
     }

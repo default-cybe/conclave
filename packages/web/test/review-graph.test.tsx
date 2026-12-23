@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { JSDOM } from 'jsdom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReviewRow, ReviewSurface } from '@conclave/core/client/review';
-import { DRAW_LIMIT, buildGraph, chainsOf, clean, datasetKey, filterRows, projectOf, related, sharedFixes, stateWords, weaknessOf, type EvNode } from '../src/features/review/graphModel';
+import { DRAW_LIMIT, buildGraph, chainsOf, clean, datasetKey, filterRows, heat, projectOf, related, sharedFixes, stateWords, weaknessOf, type EvNode } from '../src/features/review/graphModel';
 import { busiest, layoutNetwork, markOf } from '../src/features/review/networkLayout';
 
 let n = 0;
@@ -62,6 +62,13 @@ describe('attack map model', () => {
     const dead = row({ needs: ['id-disclosure'], state: 'refuted' });
     const other = row({ needs: ['file-read'] });
     expect(chainsOf([leak, read, elsewhere, dead, other])).toEqual([{ from: leak, to: read, word: 'id-disclosure' }]);
+    // closed by the owner: nothing left to do, so it is drawn like a refuted one, under its own word
+    const fixed = row({ needs: ['id-disclosure'], severity: 'high', status: 'fixed' });
+    expect(chainsOf([leak, fixed])).toEqual([]);
+    expect([heat([fixed]), heat([fixed, read])]).toEqual([undefined, 'hot']);
+    const node = kinds(buildGraph([fixed]), 'finding')[0];
+    expect(node.sub).toStartWith('fixed, ');
+    expect(markOf(node)).toBe(markOf(kinds(buildGraph([dead]), 'finding')[0]));
     const second = row({ needs: ['id-disclosure'] });
     // the word is written once where the chains leave, not on every arrow
     expect(wires(buildGraph([leak, read, second]), 'chain').map((e) => e.label).filter(Boolean)).toEqual(['id-disclosure']);

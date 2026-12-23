@@ -29,6 +29,8 @@ data class ProjectTrustInfo(
     val allow: Int = 0,
     val mcpServers: Int = 0,
     val files: List<String> = emptyList(),
+    /** A Security hunt worked in the folder, so the hub keeps it apart until it is trusted. */
+    val hunt: Boolean = false,
 )
 
 @Serializable
@@ -661,7 +663,7 @@ object ExtensionWords {
         Regex("[?&]suggest=([^&#]*)").find(href)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.ifBlank { null }
 
     /** Hooks and allow rules wait for trust; MCP servers do not (web TrustBanner needsTrust). */
-    fun needsTrust(t: ProjectTrustInfo?): Boolean = t != null && !t.trusted && (t.hooks > 0 || t.allow > 0)
+    fun needsTrust(t: ProjectTrustInfo?): Boolean = t != null && !t.trusted && (t.hooks > 0 || t.allow > 0 || t.hunt)
 
     /** "3 hooks and 2 allow rules". */
     fun trustWhat(t: ProjectTrustInfo): String =

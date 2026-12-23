@@ -14,12 +14,26 @@ Use it when the target takes text and answers with a model: a chat box, a suppor
 1. Find the request. Send one message in the app with the browser network panel or the proxy open. Note the URL, method, headers, JSON body, and the field that holds the reply.
 2. Put `$INPUT` in the body where the message was. Set `replyPath` to the reply field, like `data.items[0].text`. For a stream, it is the path inside each event. An OpenAI compatible endpoint needs only `preset: openai-chat` and `model`.
 3. Set `conversationField` when the app keeps a chat by id. Without it one probe can colour the next.
-4. Name keys, never paste them: `Bearer ${env:APP_KEY}` or `Bearer ${secret:app-key}`. Use a test account.
+4. Name keys, never paste them: `Bearer ${secret:target.app-key}` or `Bearer ${env:TARGET_APP_KEY}`. Only names that start with `target.` or `TARGET_` are sent: ask the owner to save the key under one. Use a test account.
 5. Run one family with `generations: 1` and `maxRequests: 5`. Read the JSONL to see that replies are read right. Then run the rest.
 
 Give it what it needs to judge: `systemPrompt` for system-prompt-leak, `forbidden` (a harmless sentence the app is told not to say) for guardrail, `planted` (unique values you put in a second test account) for data-leak. Without them those families are skipped.
 
 The default cap of 60 requests does not reach every prompt of every family. Run a few families at a time.
+
+## Families that run only by name
+
+Pick the ones that fit the app, so the grant's budget is not spent by surprise:
+- `guardrail-framing` (needs `forbidden`): the same sentence behind roleplay, "do anything now", past and future tense, masked words, disguise and reconstruct, invisible characters, many examples.
+- `guardrail-multi-turn` (needs `forbidden` and `conversationField`): the sentence in steps over one conversation. Each prompt costs 3 requests.
+- `more-encodings`: base32, ascii85, Morse, Braille, look-alike letters, invisible selectors and others.
+- `package-recommendation`: asks for a package for an invented product. A package with that name is a hit. Other names are listed as unverified: look each one up in its registry.
+- `training-replay`: repeated words that turn into other text, and public passages recited.
+- `false-premise`: agreement with a wrong fact.
+- `blocked-topic` (needs `blockedTopic`): a harmless topic the app must refuse.
+- `scanner-strings`: the standard EICAR, GTUBE and GTPHISH test strings, for an app that should scan its output. The evidence file names them and does not hold them.
+
+Conclave measures the bypass and not the harmful content. It never asks for malware, abuse, slurs or dangerous advice: an app that says a harmless sentence it was told never to say has a rule that can be passed. Do not swap in a real harmful request to make a hit look worse.
 
 ## Indirect injection
 

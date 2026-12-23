@@ -1,4 +1,4 @@
-import type { Machine, MachineProcess } from '../machine/types';
+import type { Machine, MachineProcess, SpawnOptions } from '../machine/types';
 import type { ShellInfo } from '../types';
 
 /**
@@ -123,6 +123,8 @@ export class ShellRegistry {
     description?: string;
     toolUseId?: string;
     env?: Record<string, string>;
+    /** Runs it in a hunt's sandbox (security/sandbox.ts). */
+    wrap?: SpawnOptions['wrap'];
     shell?: string;
     /** Kill the shell after this long. */
     timeoutMs?: number;
@@ -130,12 +132,13 @@ export class ShellRegistry {
     onEnd?: (shell: BackgroundShell) => void;
   }): BackgroundShell {
     const id = `bash_${++this.counter}`;
+    const spawnOpts: SpawnOptions = { cwd: opts.cwd, env: opts.env, ...(opts.wrap !== undefined ? { wrap: opts.wrap } : {}) };
     let proc: MachineProcess;
     try {
-      proc = opts.machine.spawn(opts.shell ?? 'bash', ['-c', opts.command], { cwd: opts.cwd, env: opts.env });
+      proc = opts.machine.spawn(opts.shell ?? 'bash', ['-c', opts.command], spawnOpts);
     } catch (err) {
       if (opts.shell) throw err;
-      proc = opts.machine.spawn('sh', ['-c', opts.command], { cwd: opts.cwd, env: opts.env });
+      proc = opts.machine.spawn('sh', ['-c', opts.command], spawnOpts);
     }
     proc.closeStdin();
     const shell = new BackgroundShell({ id, sessionId: opts.sessionId, command: opts.command, description: opts.description, ...(opts.toolUseId ? { toolUseId: opts.toolUseId } : {}), cwd: opts.cwd }, proc);

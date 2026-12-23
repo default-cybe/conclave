@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -225,14 +226,18 @@ fun LocalNoteEditor(note: ReviewDesk.Note?, onNote: (ReviewDesk.Note) -> Unit, w
 
 /** A heading with its rule, as the web desk's Part. */
 @Composable
-fun ReviewPart(title: String, meta: String? = null) {
+fun ReviewPart(title: String, meta: String? = null, action: Pair<String, () -> Unit>? = null) {
     val c = Conclave.colors
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(title, style = ConclaveType.body.copy(fontWeight = FontWeight.SemiBold), color = c.fg)
+        Row(verticalAlignment = if (action == null) Alignment.Bottom else Alignment.CenterVertically) {
+            Text(title, style = ConclaveType.body.copy(fontWeight = FontWeight.SemiBold), color = c.fg, modifier = Modifier.semantics { heading() })
             if (meta != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(meta, style = ConclaveType.meta, color = c.fg3)
+            }
+            if (action != null) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = action.second) { Text(action.first) }
             }
         }
         HorizontalDivider(Modifier.padding(top = 6.dp), thickness = 1.dp, color = c.rule)

@@ -24,12 +24,16 @@ export function HubNotes({ row }: { row: ReviewRow }) {
   typed.current = d;
   const dirty = isDirty(d);
   const newer = live.revision > d.rev;
-  const conflict = newer && dirty;
+  // a status change saves a new revision with the same text: nothing to choose between
+  const sameText = live.note === d.from.note && live.fix === d.from.fix;
+  const conflict = newer && dirty && !sameText;
 
   useEffect(() => keepDraft(row.id, d), [row.id, d]);
   // a newer save from elsewhere: taken while nothing is typed, else shown as a conflict
   useEffect(() => {
-    if (live.revision > typed.current.rev && !isDirty(typed.current)) setD(draftFrom(live));
+    if (live.revision <= typed.current.rev) return;
+    if (sameText) setD((cur) => ({ ...cur, rev: live.revision }));
+    else if (!isDirty(typed.current)) setD(draftFrom(live));
   }, [live.revision]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (over?: Draft) => {

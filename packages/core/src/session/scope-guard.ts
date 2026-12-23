@@ -30,6 +30,7 @@ import type { EventBus } from '../util/bus';
 import { wantsScopeGuard } from '../extensions/agent-hooks';
 import { gatewayDecide } from '../security/gateway';
 import { countUse, grantsOf, type GrantKv } from '../security/grants';
+import { loadHuntFolders, markHunt } from './hunt-folders';
 import { GRANTS_KV, ScopeError, classifyAll, decide, guardedTool, parseScope, scopeExpired, type Scope, type ScopeGrant, type ScopeState } from '../security/scope';
 
 export interface ScopeGuardHost {
@@ -50,6 +51,12 @@ export function guardAnchor(host: ScopeGuardHost, session: Session): Session | u
     s = s.parentId ? host.getSession(s.parentId) : undefined;
   }
   return anchor;
+}
+
+/** Mark the folder of the hunt this session belongs to, if it is in one, before the hub runs git there. */
+export function markHuntOf(host: ScopeGuardHost, session: Session): void {
+  const anchor = guardAnchor(host, session);
+  if (anchor) markHunt(host, anchor);
 }
 
 async function readIf(m: Machine, path: string): Promise<string | undefined> {
@@ -138,12 +145,12 @@ function browserScope(host: ScopeGuardHost, anchor: Session, member: boolean): B
       const st = state();
       return st.kind === 'ok' ? undefined : st.kind === 'none' ? 'the hunt folder has no scope.yaml' : `the scope file is not usable (${st.why})`;
     },
-    saveEndpoints: async (target, json) => {
+    saveCapture: async (target, name, text) => {
       if (!/^\w[\w.-]{0,79}$/.test(target)) throw new Error(`"${target}" is not a target folder name`);
       // the session may have moved to another folder since
       const now = host.getSession(anchor.id) ?? anchor;
-      const path = join(now.cwd, 'targets', target, 'endpoints.json');
-      await host.machineFor(now).writeFile(path, json);
+      const path = join(now.cwd, 'targets', target, name);
+      await host.machineFor(now).writeFile(path, text);
       return path;
     },
   };
@@ -157,6 +164,12 @@ export async function scopeGuardCheck(host: ScopeGuardHost, input: HookInput): P
   if (!session) return undefined;
   const anchor = guardAnchor(host, session);
   if (!anchor) return undefined;
+  try {
+    markHunt(host, anchor);
+  } catch (err) {
+    // a hook that throws lets the call through
+    return { blocked: true, permissionDecision: 'deny', reason: `Scope guard: the hunt folder could not be set up: ${(err as Error).message}` };
+  }
   const scope = await readScope(host, anchor);
   const member = host.isMemberSession(anchor) || host.isMemberSession(session);
   const all = host.repos.kv.get<Record<string, ScopeGrant[]>>(GRANTS_KV, {});
@@ -168,6 +181,7 @@ export async function scopeGuardCheck(host: ScopeGuardHost, input: HookInput): P
 
 /** Register the scope guard on the hook runner, and give the hub's browser the scope of guarded sessions. Returns a function that removes the hook. */
 export function attachScopeGuard(host: ScopeGuardHost, hooks: Hooks): () => void {
+  loadHuntFolders(host);
   // engine/create.ts puts the browser on the engine before this
   const { browser, bus } = host as { browser?: BrowserManager; bus?: EventBus };
   if (browser) {
