@@ -122,6 +122,8 @@ export interface ExecOptions {
   onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
   /** Max bytes kept per stream. Older output is dropped from the middle. */
   maxOutputBytes?: number;
+  /** The hub's own machine only: the argv that runs one in a hunt's sandbox, in this folder (security/sandbox.ts). */
+  wrap?: (argv: string[], cwd: string) => string[];
 }
 
 export interface ExecResult {
@@ -136,6 +138,7 @@ export interface ExecResult {
 export interface SpawnOptions {
   cwd: string;
   env?: Record<string, string>;
+  wrap?: ExecOptions['wrap'];
 }
 
 export interface MachineProcess {

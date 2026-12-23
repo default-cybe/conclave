@@ -401,7 +401,7 @@ const SCOPE_FILE = /(^|[/\\\s'"])scope\.ya?ml\b/i;
 // shortcut: command words that can change a file; a script that writes scope.yaml by a built name is missed. PR 1b pins the scope a grant was issued on.
 const SHELL_WRITE = />|\b(tee|sed|perl|mv|cp|rm|ln|dd|truncate|install|rsync|python3?|node|ruby|bun|yq)\b/;
 // a command that steps around the egress gateway (HTTP(S)_PROXY): its requests are not checked, rated or counted on a grant
-// shortcut: command text only; a program that opens raw sockets is missed until the per-hunt container makes the gateway the only way out.
+// shortcut: command text only; a program that opens raw sockets is missed. In the hunt's sandbox (security/sandbox.ts) it has no route out; without bwrap or on a paired device it does.
 const PROXY_OFF = /--no-?proxy\b|--proxy\b|--socks\w*\b|\bcurl\b[^\n;&|]*\s-x\b|\bunset\b[^;&|\n]*\b(?:https?|all)_proxy\b|\benv\b[^;&|\n]*\s-(?:u\s*\S*_proxy\b|i\b)|\b(?:no|https?|all)_proxy=|trust_env\s*=\s*False/i;
 
 /** Tools that can reach the network (the shell, hub fetchers, the browser, Delegate, routines and watches, every MCP tool), plus file tools for scope-file edits. */

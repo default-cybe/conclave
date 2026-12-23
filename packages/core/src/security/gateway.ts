@@ -12,10 +12,12 @@
  *   grant is refused.
  * - Every request line, passed or refused, goes to the log (egress.log).
  * - The proxy listens on 127.0.0.1 and wants its own credentials, so another
- *   local process cannot spend this hunt's grant.
+ *   local process cannot spend this hunt's grant. For the hunt's sandbox
+ *   (security/sandbox.ts) it also listens on a unix socket: there it is the
+ *   only way out, raw sockets included.
  *
- * shortcut: an HTTPS tunnel (CONNECT) counts as one request and its path is not seen (no TLS interception), so `paths` limits plain HTTP only; upgrade with a MITM CA in the hunt container.
- * shortcut: in-process on the hub, so a program that ignores the proxy variables (raw sockets) is not stopped; the design's per-hunt Madx container with only this proxy as its way out closes that.
+ * shortcut: an HTTPS tunnel (CONNECT) counts as one request and its path is not seen (no TLS interception), so `paths` limits plain HTTP only; upgrade with a MITM CA in the hunt's sandbox.
+ * shortcut: without bwrap (macOS, Windows) a program that ignores the proxy variables (raw sockets) is not stopped; upgrade with a sandbox for those systems.
  */
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, type Socket } from 'node:net';
@@ -93,7 +95,7 @@ function splitAuthority(a: string): { host: string; port: number } | undefined {
 const REASON: Record<number, string> = { 400: 'Bad Request', 403: 'Forbidden', 407: 'Proxy Authentication Required', 429: 'Too Many Requests', 502: 'Bad Gateway' };
 
 export class EgressGateway {
-  private server?: Server;
+  private readonly servers = new Set<Server>();
   private port = 0;
   private readonly token = randomBytes(18).toString('base64url');
   private readonly buckets = new Map<string, { tokens: number; at: number }>();
@@ -109,20 +111,39 @@ export class EgressGateway {
     return `http://conclave:${this.token}@127.0.0.1:${this.port}`;
   }
 
-  async start(): Promise<void> {
+  private serve(): Server {
     const server = createServer((req, res) => void this.onRequest(req, res));
     server.on('connect', (req: IncomingMessage, sock: Socket, head: Buffer) => void this.onConnect(req, sock, head));
     server.on('connection', (s: Socket) => {
       this.sockets.add(s);
       s.on('close', () => this.sockets.delete(s));
     });
+    this.servers.add(server);
+    return server;
+  }
+
+  /** Also listen on a unix socket, for the hunt's sandbox. Returns what closes it. */
+  async listen(path: string): Promise<() => void> {
+    const server = this.serve();
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(path, () => resolve());
+    });
+    server.unref();
+    return () => {
+      server.close();
+      this.servers.delete(server);
+    };
+  }
+
+  async start(): Promise<void> {
+    const server = this.serve();
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
       server.listen(0, '127.0.0.1', () => resolve());
     });
     server.unref();
     this.port = (server.address() as { port: number }).port;
-    this.server = server;
     this.sweeper = setInterval(() => this.sweep(), 1000);
     this.sweeper.unref?.();
   }
@@ -146,8 +167,8 @@ export class EgressGateway {
   stop(): void {
     clearInterval(this.sweeper);
     for (const s of this.sockets) s.destroy();
-    this.server?.close();
-    this.server = undefined;
+    for (const s of this.servers) s.close();
+    this.servers.clear();
   }
 
   private now(): number {

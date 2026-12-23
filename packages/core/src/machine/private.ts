@@ -27,7 +27,7 @@ function clean(p: string): string {
 }
 
 /** The hub's homes: CONCLAVE_HOME, and the one the hub said it runs in (tests move it). */
-function hubHomes(): string[] {
+export function hubHomes(): string[] {
   return [...new Set([clean(conclaveHome()), ...homes])];
 }
 

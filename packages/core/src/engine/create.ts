@@ -35,6 +35,7 @@ import { join } from 'node:path';
 import { registerBuiltinHooks } from './builtin-hooks';
 import { attachVerifyGate } from '../session/verify-gate';
 import { attachScopeGuard } from '../session/scope-guard';
+import { endHunt } from '../session/egress';
 import { attachRegressionGate } from '../session/regression-gate';
 import { attachVisualCheck } from '../session/visual-check';
 import { attachLimits } from '../session/limit-tree';
@@ -521,6 +522,9 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   attachVerifyGate(engine, hooks);
   // the scope guard: Security mode sessions' network calls against scope.yaml and approval grants (session/scope-guard.ts)
   attachScopeGuard(engine, hooks);
+  bus.on((e) => {
+    if (e.type === 'session.deleted') void endHunt(engine, e.sessionId).catch(() => {});
+  });
   // the regression gate, after it: the turn's changed tests on the code from before the turn (session/regression-gate.ts)
   attachRegressionGate(engine);
   // the visual check, after both: a turn that edited UI and looked at no image is asked to (session/visual-check.ts)

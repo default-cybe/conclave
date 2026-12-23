@@ -22,7 +22,7 @@ import { pimFor } from '../pim/registry';
 import { watchesOf } from '../watches';
 import { readFileSync } from 'node:fs';
 import { runDelegate } from './delegate';
-import { egressEnv, huntGate } from '../session/egress';
+import { huntGate, huntShell } from '../session/egress';
 import { isHubSecretEnv } from '../machine/local';
 import { managedBy } from '../config/secret-names';
 import { incognitoNotice } from '../session/incognito';
@@ -302,9 +302,9 @@ export class EngineToolHost implements ToolHost {
     return checkShareable(path, this.engine.shareRoots(this.session), this.engine.config.paths.home);
   }
 
-  /** Bash in a Security mode hunt: the hunt's egress gateway as HTTP(S)_PROXY (session/egress.ts). */
-  egressEnv() {
-    return egressEnv(this.engine, this.session);
+  /** Bash in a Security mode hunt: the hunt's egress gateway and sandbox (session/egress.ts). */
+  huntShell() {
+    return huntShell(this.engine, this.session);
   }
 
   /** LlmProbe: the same gateway, asked before each request the hub sends itself (session/egress.ts). */

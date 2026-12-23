@@ -4,10 +4,11 @@
  * must be checked in workflows/run.ts (docs/design/SECURITY-MODE.md 4.4).
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { readlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestEngine, type TestEngine } from '../engine/harness';
 import { svcOf, noHarnesses } from './helpers';
+import { bwrapPath } from '../../src/security/sandbox';
 import { tempDir, cleanup } from '../extensions/_helpers';
 import type { Session } from '../../src/types';
 
@@ -47,6 +48,23 @@ test('lib.exec and lib.capture from a guarded session: out of scope denied, in s
   expect(inScope).toMatch(/lib\.exec was not approved/);
   expect(capture).toMatch(/lib\.capture denied: Scope guard: app\.acme\.invalid is a live in-scope target/);
   expect(local).toBe('ran lab');
+});
+
+test.skipIf(!bwrapPath())('lib.exec of a guarded session runs in the hunt sandbox, and an unguarded one does not', async () => {
+  const svc = svcOf(t.engine);
+  const script = `export const meta = { name: 'net', description: 'x', runtime: 'conclave' }
+const r = await lib.exec('readlink /proc/self/ns/net')
+return r.stdout.trim()`;
+  const netOf = async (guard: boolean) => {
+    const s = await t.engine.createSession({ cwd: dir, permissionMode: 'bypass' });
+    if (guard) guarded.add(s.id);
+    return (await svc.wait((await svc.startRun({ script, sessionId: s.id })).id)).result as string;
+  };
+  const own = readlinkSync('/proc/self/ns/net');
+  const inside = await netOf(true);
+  expect(inside).toMatch(/^net:\[\d+\]$/);
+  expect(inside).not.toBe(own);
+  expect(await netOf(false)).toBe(own);
 });
 
 test('an unguarded session is left alone', async () => {
