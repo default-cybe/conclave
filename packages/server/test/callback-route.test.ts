@@ -31,7 +31,7 @@ let seq = 0;
 
 /** Each call comes from its own address behind a proxy, so the rate limit only counts where a test wants it. */
 const cb = (path: string, init: RequestInit = {}, ip = `203.0.113.${++seq}`) => fetch(`${running.url}/cb${path}`, { ...init, headers: { 'x-forwarded-for': ip, ...(init.headers as Record<string, string>) } });
-const plant = async () => (await hunt.plant('webhook url', 'POST /webhooks url=')).id;
+const plant = async () => (await hunt.plant('webhook url', 'POST /webhooks url=', new AbortController().signal)).id;
 const seen = async (r: Response) => {
   const headers = Object.fromEntries(r.headers);
   delete headers.date;

@@ -3,10 +3,11 @@
  * nothing. Security sessions of the owner only (session/egress.ts huntGate);
  * untrusted agents never get it (UNTRUSTED_DENY).
  */
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { insideFolder } from '../files/share';
 import { servedPath } from '../security/gateway';
+import { HuntFileError, readHuntFile, writeHuntFile } from '../security/hunt-files';
 import { check } from '../security/traffic/checks';
 import { LABEL, readHar, writeHar } from '../security/traffic/har';
 import { originOf, pathOf } from '../security/traffic/routes';
@@ -33,11 +34,11 @@ type HuntTraffic = Awaited<ReturnType<HuntGate['traffic']>>;
 
 /** The store of the host's target. Without a host: the hunt's only one. */
 export async function openStore(t: HuntTraffic, host?: string): Promise<TrafficStore | { error: string }> {
-  if (host) return new TrafficStore(t.at(host).dir);
+  if (host) return new TrafficStore(t.cwd, t.at(host).dir);
   const findings = join(t.cwd, 'findings');
   const found = (await readdir(findings).catch(() => [] as string[])).filter((n) => n.endsWith('-traffic'));
   if (found.length > 1) return { error: `this hunt has traffic of ${found.length} targets (${found.join(', ')}). Give a host of the one you mean` };
-  return new TrafficStore(found.length ? join(findings, found[0]) : t.at('').dir);
+  return new TrafficStore(t.cwd, found.length ? join(findings, found[0]) : t.at('').dir);
 }
 
 const lineOf = (x: Exchange) => `${x.id} ${x.who} ${x.method} ${x.url} -> ${x.status || 'no answer'}, ${x.ms} ms, ${x.source}${x.error ? `, ${x.error}` : ''}`;
@@ -96,7 +97,7 @@ A lead is a guess with the one request that would test it, never a finding.`,
     }
     if (input.action === 'export') {
       const file = join(store.dir, `export-${new Date().toISOString().replace(/[:.]/g, '-')}.har`);
-      await writeFile(file, writeHar(all), { mode: 0o600 });
+      await writeHuntFile(traffic.cwd, file, writeHar(all), { mode: 0o600, exclusive: true });
       return { content: `Wrote ${all.length} exchanges, secrets as hashes: ${file}` };
     }
     if (input.action === 'list') {
@@ -125,10 +126,9 @@ async function importHar(input: Input, traffic: HuntTraffic) {
   if (input.role !== undefined && !LABEL.test(input.role)) return fail('role must be a short label of letters, digits, dots, dashes or spaces.');
   const path = resolve(traffic.cwd, input.path);
   if (!insideFolder(traffic.cwd, path)) return fail('import reads only files inside the hunt folder.');
-  const info = await stat(path).catch(() => undefined);
-  if (!info?.isFile()) return fail('There is no such file in the hunt folder.');
-  if (info.size > MAX_HAR_BYTES) return fail(`The file is over ${MAX_HAR_BYTES / 1024 / 1024} MB. Export a shorter recording.`);
-  const har = readHar(await readFile(path, 'utf8'), input.role, (host, p) => {
+  const file = await readHuntFile(traffic.cwd, path, MAX_HAR_BYTES).catch((err: Error) => (err instanceof HuntFileError ? err.message : 'there is no such file in the hunt folder'));
+  if (typeof file === 'string') return fail(`Not imported: ${file}.`);
+  const har = readHar(file.toString('utf8'), input.role, (host, p) => {
     const served = servedPath(p);
     return served !== undefined && traffic.at(host, served).covered;
   });
@@ -141,7 +141,7 @@ async function importHar(input: Input, traffic: HuntTraffic) {
   }
   const into: string[] = [];
   for (const [dir, list] of byDir) {
-    const kept = await new TrafficStore(dir).add(list);
+    const kept = await new TrafficStore(traffic.cwd, dir).add(list);
     into.push(`${kept[0].id} to ${kept.at(-1)!.id} in ${dir}`);
   }
   return {

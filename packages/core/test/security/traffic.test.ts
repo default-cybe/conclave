@@ -7,7 +7,7 @@
  *   bun test packages/core/test/security/traffic.test.ts
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createSecureServer, type ServerHttp2Stream } from 'node:http2';
 import { createServer as createTcp, type AddressInfo, type Server as TcpServer } from 'node:net';
@@ -16,6 +16,7 @@ import { EngineToolHost } from '../../src/engine/host';
 import { builtinAgents } from '../../src/extensions/builtin-agents';
 import type { AgentDef } from '../../src/extensions/types';
 import { LocalMachine } from '../../src/machine/local';
+import { isHubPrivatePath } from '../../src/machine/private';
 import { addGrant, checkGrant, grantsOf } from '../../src/security/grants';
 import { SecurityProjects } from '../../src/security/projects';
 import { parseScope } from '../../src/security/scope';
@@ -54,6 +55,9 @@ PQcZnorY74LJRKCssbevsrmHIdc=
 -----END CERTIFICATE-----`;
 
 let dir: { dir: string; cleanup: () => void };
+/** The hub's home, where the store's key goes: never the real one. */
+let home: { dir: string; cleanup: () => void };
+const realHome = process.env.CONCLAVE_HOME;
 let host: EgressHost;
 let session: Session;
 let member: boolean;
@@ -78,6 +82,8 @@ beforeEach(async () => {
   closers = [];
   coupons = 1;
   dir = tempDir();
+  home = tempDir();
+  process.env.CONCLAVE_HOME = home.dir;
   mkdirSync(join(dir.dir, 'targets', 'acme'), { recursive: true });
   writeFileSync(join(dir.dir, 'targets', 'acme', 'scope.yaml'), SCOPE);
   const kv = new Map<string, unknown>();
@@ -130,6 +136,9 @@ afterEach(async () => {
   app.closeAllConnections();
   for (const c of closers) c();
   dir.cleanup();
+  home.cleanup();
+  if (realHome === undefined) delete process.env.CONCLAVE_HOME;
+  else process.env.CONCLAVE_HOME = realHome;
 });
 
 const roles: RoleSource = async (label) => (label === undefined ? undefined : TOKENS[label] ? { label, headers: { Authorization: `Bearer ${TOKENS[label]}`, 'X-Tenant-Pass': `${label}-pass-4410` } } : { error: `role ${label} is not logged in` });
@@ -148,7 +157,7 @@ const grant = (requestBudget: number, over: Record<string, unknown> = {}) => {
 };
 const used = () => grantsOf(host.repos.kv, 'hunt')[0].used ?? 0;
 const folder = () => join(dir.dir, 'findings', 'acme-traffic');
-const stored = () => new TrafficStore(folder()).all();
+const stored = () => new TrafficStore(dir.dir, folder()).all();
 /** Every file of the hunt: the store, exports and egress.log. */
 const everything = () =>
   (readdirSync(join(dir.dir, 'findings'), { recursive: true }) as string[])
@@ -432,7 +441,7 @@ describe('store and HAR', () => {
   const raw = (over: Partial<RawExchange> = {}): RawExchange => ({ source: 'har', method: 'GET', url: 'https://app.acme.com/', requestHeaders: [], status: 200, responseHeaders: [], ms: 1, ...over });
 
   test('files are private, the same secret gives the same hash, and the oldest go when it is full', async () => {
-    const store = new TrafficStore(folder());
+    const store = new TrafficStore(dir.dir, folder());
     const cookie = (v: string) => raw({ requestHeaders: [['Cookie', `sid=${v}`]] });
     const [a, b, c] = await store.add([cookie('session-aaa-1'), cookie('session-aaa-1'), cookie('session-bbb-2')]);
     expect(a.requestHeaders).toEqual(b.requestHeaders);
@@ -446,6 +455,46 @@ describe('store and HAR', () => {
     expect(all.at(-1)!.id).toBe(`x${MAX_EXCHANGES + 1}`);
     expect(new Set(all.map((x) => x.id)).size).toBe(all.length);
     expect(statSync(join(folder(), 'exchanges.jsonl')).mode & 0o777).toBe(0o600);
+  });
+
+  test('the key is in the hub home and nowhere in the hunt, and an older store loses its own', async () => {
+    const cookie = () => new TrafficStore(dir.dir, folder()).add([raw({ requestHeaders: [['Cookie', 'sid=session-aaa-1']] })]);
+    mkdirSync(folder(), { recursive: true });
+    writeFileSync(join(folder(), '.key'), 'o'.repeat(48));
+    writeFileSync(join(folder(), 'exchanges.jsonl'), `${JSON.stringify({ id: 'x7', ...redactExchange(raw(), 'o'.repeat(48)) })}\n`);
+    const [x] = await cookie();
+    expect((await stored()).map((e) => e.id)).toEqual(['x7', 'x8']);
+    const [name, ...rest] = readdirSync(join(home.dir, 'traffic-keys'));
+    expect(rest).toEqual([]);
+    const file = join(home.dir, 'traffic-keys', name);
+    const key = readFileSync(file, 'utf8');
+    expect(key).toMatch(/^[0-9a-f]{48}$/);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(everything()).not.toContain(key);
+    expect(readFileSync(join(folder(), '.key'), 'utf8')).toBe('');
+    expect((await cookie())[0].who).toBe(x.who);
+    // the agent's own file tools are not in the sandbox
+    expect(isHubPrivatePath(file)).toBe(true);
+    await expect(new LocalMachine().readFile(file)).rejects.toThrow('Refused');
+  });
+
+  test('a link the hunt plants sends no write of the store or an export out of the folder, and no read', async () => {
+    const out = join(home.dir, 'out');
+    mkdirSync(out);
+    writeFileSync(join(out, 'rc'), 'mine\n');
+    const store = new TrafficStore(dir.dir, folder());
+    mkdirSync(folder(), { recursive: true });
+    symlinkSync(join(out, 'rc'), join(folder(), 'exchanges.jsonl'));
+    await expect(store.add([raw()])).rejects.toMatchObject({ code: 'EACCES' });
+    symlinkSync(join(out, 'rc'), join(dir.dir, 'a.har'));
+    expect((await call(TrafficTool, { action: 'import', path: 'a.har' })).text).toContain('only files inside the hunt folder');
+    rmSync(folder(), { recursive: true });
+    symlinkSync(out, folder());
+    await expect(store.add([raw()])).rejects.toMatchObject({ code: 'EACCES' });
+    writeFileSync(join(out, 'exchanges.jsonl'), `${JSON.stringify({ id: 'x1', ...redactExchange(raw(), 'k'.repeat(48)) })}\n`);
+    await expect(call(TrafficTool, { action: 'export' })).rejects.toMatchObject({ code: 'EACCES' });
+    expect(readdirSync(out).sort()).toEqual(['exchanges.jsonl', 'rc']);
+    expect(readFileSync(join(out, 'rc'), 'utf8')).toBe('mine\n');
   });
 
   test('a secret is taken out in every shape a body has', () => {
