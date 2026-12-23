@@ -10,6 +10,9 @@ public enum ReviewState: String, WireEnum {
     public static let fallback = ReviewState.partial
 }
 
+/// Closed by the owner, or by an agent he told to. Not the hunt's verdict, which is ReviewState.
+public enum ReviewStatus: String, Sendable, Hashable { case open, fixed, dismissed }
+
 public struct ReviewRow: Sendable, Hashable, Decodable, Identifiable {
     /// The finding notice's message id.
     public var id: String
@@ -26,6 +29,12 @@ public struct ReviewRow: Sendable, Hashable, Decodable, Identifiable {
     public var note = ""
     public var fix = ""
     public var revision = 0
+    public var status = ReviewStatus.open
+    public var statusReason = ""
+    /// What the hunt recorded, nil when it did not: the route that reaches it, its CWE, and high, medium or low.
+    public var entry: String?
+    public var cwe: String?
+    public var severity: String?
 
     public init(id: String, sessionId: String = "", sessionTitle: String = "", device: String = "", cwd: String = "", createdAt: Int64 = 0,
                 title: String = "", state: ReviewState = .partial, location: String = "", summary: String = "", note: String = "", fix: String = "", revision: Int = 0) {
@@ -44,7 +53,7 @@ public struct ReviewRow: Sendable, Hashable, Decodable, Identifiable {
         self.revision = revision
     }
 
-    private enum K: String, CodingKey { case id, sessionId, sessionTitle, device, cwd, createdAt, title, state, location, summary, note, fix, revision }
+    private enum K: String, CodingKey { case id, sessionId, sessionTitle, device, cwd, createdAt, title, state, location, summary, note, fix, revision, status, statusReason, entry, cwe, severity }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -60,6 +69,11 @@ public struct ReviewRow: Sendable, Hashable, Decodable, Identifiable {
         note = (try? c.or(.note, "")) ?? ""
         fix = (try? c.or(.fix, "")) ?? ""
         revision = (try? c.or(.revision, 0)) ?? 0
+        status = ReviewStatus(rawValue: (try? c.or(.status, "")) ?? "") ?? .open
+        statusReason = (try? c.or(.statusReason, "")) ?? ""
+        entry = try? c.opt(.entry)
+        cwe = try? c.opt(.cwe)
+        severity = try? c.opt(.severity)
     }
 
     /// The project: one device and folder. Two hubs' devices never share an id, so device + cwd is unique.
@@ -93,13 +107,20 @@ public struct ReviewPatch: Sendable, Hashable, Encodable {
     public var note: String
     public var fix: String
     public var revision: Int
+    /// open, fixed or dismissed; nil leaves it as it is.
+    public var status: String?
+    /// Needed to dismiss.
+    public var statusReason: String?
 
-    public init(note: String, fix: String, revision: Int) {
+    public init(note: String, fix: String, revision: Int, status: ReviewStatus? = nil, statusReason: String? = nil) {
         self.note = note
         self.fix = fix
         self.revision = revision
+        self.status = status?.rawValue
+        self.statusReason = statusReason
     }
 
     /// The hub's cap per field, in UTF-16 units as the server counts them.
     public static let maxChars = 4000
+    public static let maxReason = 500
 }

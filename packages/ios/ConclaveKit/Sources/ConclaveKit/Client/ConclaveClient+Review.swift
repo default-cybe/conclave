@@ -15,6 +15,32 @@ extension ConclaveClient {
         }
         return try await send("PATCH", ["api", "review", "findings", messageId], patch)
     }
+
+    // MARK: Security projects; an older hub answers 404 to all of them
+
+    public func securityProjects() async throws -> [SecurityProjectItem] {
+        let l: SecurityProjectList = try await get(["api", "security", "projects"])
+        return l.items
+    }
+
+    public func securityProject(_ id: String) async throws -> SecurityProjectDetail { try await get(["api", "security", "projects", id]) }
+
+    public func createSecurityProject(_ input: SecurityProjectInput) async throws -> SecurityProject { try await send("POST", ["api", "security", "projects"], input) }
+
+    public func updateSecurityProject(_ id: String, _ patch: SecurityProjectPatch) async throws -> SecurityProject {
+        try await send("PATCH", ["api", "security", "projects", id], patch)
+    }
+
+    /// Adds a role login, or changes `loginId`. The answer names what is saved, never a value.
+    public func saveSecurityLogin(_ projectId: String, _ input: SecurityLoginInput, loginId: String? = nil) async throws -> SecurityLogin {
+        let path = ["api", "security", "projects", projectId, "logins"]
+        if let loginId { return try await send("PATCH", path + [loginId], input) }
+        return try await send("POST", path, input)
+    }
+
+    public func removeSecurityLogin(_ projectId: String, _ loginId: String) async throws {
+        try await sendUnit("DELETE", ["api", "security", "projects", projectId, "logins", loginId])
+    }
 }
 
 public enum ReviewSupport {

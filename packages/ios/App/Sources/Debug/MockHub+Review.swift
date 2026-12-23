@@ -44,13 +44,17 @@ extension MockHub {
         }
         guard path.hasPrefix(base + "/"), method == "PATCH" else { return nil }
         let id = String(path.dropFirst(base.count + 1))
-        guard var row = reviewRows().first(where: { $0["id"] as? String == id }) else { return (404, #"{"error":"not found"}"#) }
+        guard var row = (reviewRows() + projectRows()).first(where: { $0["id"] as? String == id }) else { return (404, #"{"error":"not found"}"#) }
         let input = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let rev = row["revision"] as? Int ?? 0
         guard input["revision"] as? Int == rev else { return (409, #"{"error":"This finding was saved elsewhere. Read it again."}"#) }
         row["note"] = input["note"] as? String ?? ""
         row["fix"] = input["fix"] as? String ?? ""
         row["revision"] = rev + 1
+        if let status = input["status"] as? String {
+            row["status"] = status
+            row["statusReason"] = input["statusReason"] as? String ?? ""
+        }
         return (200, reviewJSON(row))
     }
 

@@ -18,7 +18,7 @@ public enum Lanes {
         Def(value: "exploit", label: "exploit dev", short: "exploit", roles: ["sec-fuzzer", "sec-exploiter", "sec-validator", "sec-reporter"]),
         Def(value: "re", label: "RE (REA)", short: "RE", roles: ["sec-recon", "sec-hunter", "sec-validator", "sec-reporter"]),
         Def(value: "source", label: "white-box source", short: "source", roles: ["sec-hunter", "sec-validator", "sec-refuter", "sec-reporter"]),
-        Def(value: "web", label: "web black-box (Caido)", short: "web", roles: ["sec-recon", "sec-hunter", "sec-validator", "sec-refuter", "sec-reporter"]),
+        Def(value: "web", label: "web black-box (Caido)", short: "web", roles: ["sec-recon", "sec-hunter", "sec-tester", "sec-validator", "sec-refuter", "sec-reporter"]),
     ]
 
     public static func def(_ v: String) -> Def? { all.first { $0.value == v } }

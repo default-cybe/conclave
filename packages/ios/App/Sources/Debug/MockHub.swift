@@ -55,7 +55,7 @@ enum MockHub {
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         let p = path.split(separator: "/").map(String.init) // ["api", "sessions", id, ...]
         // each page's own routes (MockHub+*.swift) before the shared ones
-        for r in [actionsReply, sharedReply, devicesReply, searchReply, memoryReply, boardReply, browserReply, reviewReply] {
+        for r in [actionsReply, sharedReply, devicesReply, searchReply, memoryReply, boardReply, browserReply, reviewReply, projectsReply] {
             if let hit = r(method, url, body) { return hit }
         }
         if p.count >= 3, p[0] == "api", p[1] == "sessions" {
