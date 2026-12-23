@@ -5,6 +5,7 @@ import dev.conclave.app.data.HubRepository
 import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.client.ConclaveApiException
+import dev.conclave.client.isMissingRoute
 import dev.conclave.client.logic.Finding
 import dev.conclave.client.logic.Findings
 import dev.conclave.client.logic.ReviewBoard
@@ -14,6 +15,8 @@ import dev.conclave.client.model.ReviewRow
 import dev.conclave.client.reviewFindings
 import dev.conclave.client.saveReviewNote
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -64,14 +67,18 @@ abstract class ReviewRowsViewModel(hub: HubRepository) : HubViewModel(hub) {
     val complete = MutableStateFlow<Set<String>>(emptySet())
     val sessionErrors = MutableStateFlow<Map<String, String>>(emptyMap())
 
-    protected fun unavailable(e: Exception) = e is ConclaveApiException && e.status in setOf(404, 405, 501)
+    /** The finding notice of a row by message id once its transcript was read; null: not in it. */
+    val evidence = MutableStateFlow<Map<String, Finding?>>(emptyMap())
+    val evidenceLoading = MutableStateFlow<Set<String>>(emptySet())
 
-    /** Every row of one session, up to [ReviewBoard.SESSION_PAGES] pages. [force] reads it again. */
-    fun loadSession(sessionId: String, force: Boolean = false) {
+    protected fun unavailable(e: Exception) = e.isMissingRoute()
+
+    /** Every row of one session, up to [ReviewBoard.SESSION_PAGES] pages. [force] reads it again. Null: nothing to read, or a read is on its way. */
+    fun loadSession(sessionId: String, force: Boolean = false): Job? {
         val held = sessionLoads.value[sessionId]
-        if (held == Load.LOADING || (!force && (held == Load.READY || held == Load.UNAVAILABLE))) return
+        if (held == Load.LOADING || (!force && (held == Load.READY || held == Load.UNAVAILABLE))) return null
         sessionLoads.value += sessionId to Load.LOADING
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 var cursor: String? = null
                 val got = mutableListOf<ReviewRow>()
@@ -151,6 +158,47 @@ abstract class ReviewRowsViewModel(hub: HubRepository) : HubViewModel(hub) {
             }
         }
     }
+
+    /**
+     * Closes or reopens a finding: what went wrong, or null. The saved notes go
+     * along unchanged, so text typed below stays a draft. Runs on when the page is left.
+     */
+    suspend fun saveStatus(row: ReviewRow, status: String, reason: String?): String? = viewModelScope.async {
+        val r = live(row.id) ?: row
+        try {
+            val saved = ReviewBoard.clean(hub.api { it.saveReviewNote(r.id, r.note, r.fix, r.revision, status, reason) })
+            if (saved == null || saved.id != r.id) return@async "The hub sent back something else. Nothing was changed here."
+            rows.value = ReviewBoard.merge(rows.value, listOf(saved))
+            val d = drafts.value[r.id]
+            if (d != null && d.rev == r.revision) drafts.value += r.id to d.copy(rev = saved.revision)
+            if ((saved.status ?: "open") == status) null else "This hub cannot close findings yet. Update the hub."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is ConclaveApiException || e.status != 409) return@async errorText(e)
+            loadSession(r.sessionId, force = true)?.join()
+            if ((live(r.id)?.revision ?: 0) > r.revision) "This finding was saved elsewhere first. The latest version is shown now. Try again to change it."
+            else "Someone saved first, and the latest version could not be read. Try again in a moment."
+        }
+    }.await()
+
+    /** Reads the row's session transcript for its runs and evidence (web Load the evidence). */
+    fun loadEvidence(row: ReviewRow) {
+        if (row.id in evidence.value || row.sessionId in evidenceLoading.value) return
+        evidenceLoading.value += row.sessionId
+        viewModelScope.launch {
+            try {
+                val found = hub.api { it.messages(row.sessionId) }.mapNotNull { m -> Findings.of(m)?.let { m.id to it } }.toMap()
+                evidence.value += rows.value.filter { it.sessionId == row.sessionId }.associate { it.id to found[it.id] }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                say("Could not read the evidence. ${errorText(e)}")
+            } finally {
+                evidenceLoading.value -= row.sessionId
+            }
+        }
+    }
 }
 
 /**
@@ -219,9 +267,6 @@ class ReviewInboxViewModel(hub: HubRepository) : ReviewRowsViewModel(hub) {
     val next = MutableStateFlow<String?>(null)
     val loadingMore = MutableStateFlow(false)
     val error = MutableStateFlow<String?>(null)
-    /** The finding notice of a row by message id once its transcript was read; null: not in it. */
-    val evidence = MutableStateFlow<Map<String, Finding?>>(emptyMap())
-    val evidenceLoading = MutableStateFlow<Set<String>>(emptySet())
 
     init {
         refresh()
@@ -266,24 +311,6 @@ class ReviewInboxViewModel(hub: HubRepository) : ReviewRowsViewModel(hub) {
                 error.value = errorText(e)
             } finally {
                 loadingMore.value = false
-            }
-        }
-    }
-
-    /** Reads the row's session transcript for its runs and evidence (web Load the evidence). */
-    fun loadEvidence(row: ReviewRow) {
-        if (row.id in evidence.value || row.sessionId in evidenceLoading.value) return
-        evidenceLoading.value += row.sessionId
-        viewModelScope.launch {
-            try {
-                val found = hub.api { it.messages(row.sessionId) }.mapNotNull { m -> Findings.of(m)?.let { m.id to it } }.toMap()
-                evidence.value += rows.value.filter { it.sessionId == row.sessionId }.associate { it.id to found[it.id] }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                say("Could not read the evidence. ${errorText(e)}")
-            } finally {
-                evidenceLoading.value -= row.sessionId
             }
         }
     }

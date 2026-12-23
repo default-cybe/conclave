@@ -4,6 +4,7 @@ import android.os.Build
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.ConclaveClient
 import dev.conclave.client.ConnectionState
+import dev.conclave.client.HubCalls
 import dev.conclave.client.HubIdentityException
 import dev.conclave.client.HubIdentityGuard
 import dev.conclave.client.logic.Imported
@@ -169,7 +170,7 @@ class HubRepository(
     private val packDir: java.io.File? = null,
     /** The composer drafts: each sign in uses its own folder from the moment it is in use. */
     private val drafts: dev.conclave.client.logic.DraftStore? = null,
-) {
+) : HubCalls {
     val cleartext = CleartextPolicy()
     val http = HttpClients.create(cleartext)
     private val probeHttp = HttpClients.probe(http)
@@ -614,7 +615,7 @@ class HubRepository(
     }
 
     /** Runs [block] with the paired client. Throws when not paired. */
-    suspend fun <T> api(block: suspend (ConclaveClient) -> T): T {
+    override suspend fun <T> api(block: suspend (ConclaveClient) -> T): T {
         val c = _client.value ?: throw IOException("Not paired with a hub")
         return block(c)
     }

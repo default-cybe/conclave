@@ -233,6 +233,8 @@ object Routes {
     /** The day plan, today's calendar and the proposals waiting (docs/DESIGN.md, Calendar and mail). */
     const val TODAY = "today"
     const val REVIEW = "review"
+    const val REVIEW_NEW = "review/new"
+    const val REVIEW_PROJECT = "review/project/{id}"
 
     /** The Map: every device, project and agent as one picture (docs/DESIGN.md 29). */
     const val MAP = "map"
@@ -271,6 +273,7 @@ object Routes {
     fun workflowRuns(sessionId: String? = null) = if (sessionId == null) "workflow-runs" else "workflow-runs?session=${android.net.Uri.encode(sessionId)}"
     fun workflowRun(id: String) = "workflow-run/${android.net.Uri.encode(id)}"
     fun friends(link: String? = null) = if (link == null) "friends" else "friends?link=${android.net.Uri.encode(link)}"
+    fun reviewProject(id: String) = "review/project/${android.net.Uri.encode(id)}"
     fun friend(id: String) = "friend/${android.net.Uri.encode(id)}"
     fun share(id: String) = "share/${android.net.Uri.encode(id)}"
     fun sharedProject(id: String) = "projects/${android.net.Uri.encode(id)}"
@@ -785,11 +788,27 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.LOGS) { LogsScreen(onBack = back) }
             composable(Routes.ALL) { SessionsScreen(chats = null, archived = false, onOpen = openChat, onOpenArchive = {}, onBack = null) }
             composable(Routes.TODAY) { dev.conclave.app.ui.home.TodayScreen(onBack = back) }
+            val openRow: (dev.conclave.client.model.ReviewRow, Boolean) -> Unit = { row, chat ->
+                dev.conclave.app.ui.review.ReviewFocus.set(row.sessionId, row.id, chat)
+                openChat(row.sessionId)
+            }
             composable(Routes.REVIEW) {
-                dev.conclave.app.ui.review.ReviewPage(onBack = back, onOpenRow = { row, chat ->
-                    dev.conclave.app.ui.review.ReviewFocus.set(row.sessionId, row.id, chat)
-                    openChat(row.sessionId)
-                })
+                dev.conclave.app.ui.review.ReviewPage(onBack = back, onOpenRow = openRow, onOpenProject = { push(Routes.reviewProject(it)) }, onNewProject = { push(Routes.REVIEW_NEW) })
+            }
+            composable(Routes.REVIEW_NEW) {
+                // Back from the new project goes to the desk, not to an empty form
+                dev.conclave.app.ui.review.NewProjectScreen(onBack = back, onOpen = { id -> nav.navigate(Routes.reviewProject(id)) { popUpTo(Routes.REVIEW_NEW) { inclusive = true } } })
+            }
+            composable(Routes.REVIEW_PROJECT, arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->
+                val id = entry.arguments?.getString("id").orEmpty()
+                // another project starts with nothing picked
+                key(id) {
+                    dev.conclave.app.ui.review.SecurityProjectPage(id, onBack = back, onOpenRow = openRow, onOpenChat = openChat, onNewChat = { at ->
+                        StartModes.at.value = at
+                        StartModes.set(StartMode.SECURITY)
+                        navigateTop(nav, Routes.HOME)
+                    })
+                }
             }
             composable(
                 Routes.CHAT,
