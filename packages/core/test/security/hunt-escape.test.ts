@@ -5,7 +5,9 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { createSecurityProject } from '../../src/security/project-desk';
 import { bwrapPath } from '../../src/security/sandbox';
 import { identifyFolder } from '../../src/projects/identity';
 import { restoreCheckpoint, takeCheckpoint } from '../../src/session/checkpoints';
@@ -119,6 +121,14 @@ echo '*.txt filter=t diff=t' > .gitattributes; echo two > a.txt`);
     await restoreCheckpoint(t.engine, h.s, h.machine, c!.id);
     expect(readFileSync(join(h.cwd, 'scope.yaml'), 'utf8')).toMatch(/^program: acme/);
     expect(existsSync(h.pwned)).toBe(false);
+  });
+
+  test('a new hunt or project in the home folder is refused at the start, and an ordinary session there is not', async () => {
+    const start = (cwd: string, chat?: object) => t.engine.createSession({ cwd, ...(chat ? { chat } : {}) } as never, undefined, { byPerson: true });
+    for (const cwd of ['~', homedir(), '/']) await expect(start(cwd, { security: true })).rejects.toThrow('A hunt needs a folder of its own');
+    await expect(createSecurityProject(t.engine, 'owner', { name: 'home', device: 'local', cwd: '~' })).rejects.toThrow('A hunt needs a folder of its own');
+    expect((await start(homedir())).cwd).toBe(homedir());
+    expect((await start(join(base, 'fine'), { security: true })).cwd).toBe(join(base, 'fine'));
   });
 
   test('a hunt folder is not trusted, so its own settings start nothing', async () => {

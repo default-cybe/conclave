@@ -16,6 +16,7 @@ import { HUB_REFUSED, RefusedMachine } from '../people/guard';
 import { OWNER_ID, isMember } from '../people/context';
 import { BugStore } from '../review/bugs';
 import { ReviewNotes } from '../review/notes';
+import { huntFolderProblem } from '../session/hunt-folders';
 import { loadScope } from '../session/scope-guard';
 import { defuseFrameworkTags } from '../session/untrusted';
 import { wrapUntrusted } from '../tools/util';
@@ -83,6 +84,8 @@ export async function createSecurityProject(engine: EngineApi, accountId: string
   if (m instanceof RefusedMachine) throw bad(m.reason);
   // the full path, so "~/x" and "/home/me/x" are one folder
   const cwd = m.resolve(asked, '');
+  const unfit = device === 'local' ? huntFolderProblem(engine, cwd) : undefined;
+  if (unfit) throw bad(unfit);
   const store = new SecurityProjects(engine.repos.db, accountId);
   store.refuseTwin(device, cwd);
   const there = await m.stat(cwd);

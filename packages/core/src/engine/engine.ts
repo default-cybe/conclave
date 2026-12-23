@@ -180,6 +180,7 @@ import { quotedOf } from '../session/quoted';
 import { assistantFor } from '../assistant/registry';
 import { DEFAULT_LANE, detectLanes, isLane, LANES, laneLabel, laneOf, type SessionLane } from '../security/lanes';
 import { ensureHuntFolder, SECURITY_AGENT } from '../security/workspace';
+import { huntFolderProblem } from '../session/hunt-folders';
 import { callbacksOf } from '../security/callback-desk';
 import { projectBlock, sessionProject } from '../security/project-desk';
 import { SecurityProjects } from '../security/projects';
@@ -676,6 +677,9 @@ export class Engine implements EngineApi {
       const there = await this.folderCheck(device, input.cwd).catch(() => undefined);
       if (there && !there.exists) throw new EngineError(400, noFolderLine(input.cwd, this.devices.list().find((d) => d.id === device)?.name ?? device));
     }
+    // said now, not at the hunt's first command
+    const unfit = opts.byPerson && chat?.security && !isChat && device === 'local' ? huntFolderProblem(this, cwd) : undefined;
+    if (unfit) throw new EngineError(400, unfit);
     const now = Date.now();
     const session: Session = {
       id: newId('ses'),

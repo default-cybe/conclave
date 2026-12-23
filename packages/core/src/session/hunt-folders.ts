@@ -33,9 +33,9 @@ interface Folder {
 
 const known = new WeakMap<object, Map<string, Folder>>();
 
-export const hubHomeOf = (host: Host) => host.config?.paths.home ?? conclaveHome();
+export const hubHomeOf = (host: Pick<Host, 'config'>) => host.config?.paths.home ?? conclaveHome();
 /** Every home a hunt's sandbox hides. */
-export const homesOf = (host: Host) => [...hubHomes(), hubHomeOf(host)];
+export const homesOf = (host: Pick<Host, 'config'>) => [...hubHomes(), hubHomeOf(host)];
 export const sandboxDir = (host: Host, key: string) => join(hubHomeOf(host), 'sandbox', key.replace(/[^\w.-]/g, '-'));
 /** Workflow worktrees of the repository at a hunt folder sit outside it. */
 export const treesOf = (root: string) => dirname(worktreePath(homedir(), root, 'run', 0));
@@ -69,6 +69,12 @@ function add(host: Host, root: string): Folder {
   addHuntFolder([root, realpathSync(folder.trees), realpathSync(checkpoints)], { checkpoints, wrap });
   mine.set(root, folder);
   return folder;
+}
+
+/** Why a new hunt cannot work in this folder of the hub, or undefined: its sandbox would not start there. */
+export function huntFolderProblem(host: Pick<Host, 'config'>, cwd: string): string | undefined {
+  if (!bwrapPath() || !heldIn(cwd, homesOf(host))) return undefined;
+  return `A hunt needs a folder of its own, such as ~/hunts/acme. ${cwd} also holds files a hunt must not reach.`;
 }
 
 /** A hunt is about to do something in its folder: from now on the hub treats the folder as the hunt's. */
