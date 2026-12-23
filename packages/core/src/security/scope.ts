@@ -361,7 +361,8 @@ function addUrl(out: Target[], authority: string, path: string): void {
 /** URLs and raw HTTP requests (Host header plus request line) in a string. */
 export function targetsInText(text: string): Target[] {
   const out: Target[] = [];
-  for (const m of text.matchAll(URL_RE)) addUrl(out, m[1], m[2]);
+  // B=http://lab:8080; the end of a command is not part of the host
+  for (const m of text.replace(/[;&|]+(?=\s|$)/g, ' ').matchAll(URL_RE)) addUrl(out, m[1], m[2]);
   const reqPath = REQ_LINE.exec(text)?.[1];
   for (const m of text.matchAll(HOST_HDR)) addUrl(out, m[1], reqPath ?? '');
   return out;
@@ -405,16 +406,47 @@ export function targetsInCommand(cmd: string): Target[] {
   return out;
 }
 
-/** Whether a network command in this line takes an argument that starts with a variable or a substitution: curl "$URL", curl $(cat host). */
-function variableTarget(cmd: string): boolean {
-  // a quoted text with spaces is a header or a body, not a target
-  const plain = cmd.replace(/"[^"]*"|'[^']*'/g, (q) => (/\s/.test(q) ? 'text' : q.slice(1, -1)));
-  const lines = plain.replace(/`([^`]*)`/g, ' $sub ;$1;').replace(/\$\(/g, ' $sub ;');
-  return lines.split(/[;&|\n]+/).some((seg) => {
-    const words = seg.trim().split(/\s+/);
-    const at = words.findIndex((w) => NET_CMDS.test(w.replace(/^.*\//, '')));
-    return at >= 0 && words.some((w, i) => i > at && w.startsWith('$') && !VALUE_FLAG.test(words[i - 1]));
-  });
+/** The shell command of a Bash call, with its continued lines joined as the shell does. */
+const commandOf = (input: Record<string, unknown>) => (typeof input.command === 'string' ? input.command.replace(/\\\r?\n/g, '') : '');
+
+/** One shell word, quoted parts included. */
+const WORD = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|"'])+`;
+/** The places in a command where a variable cannot name the host. */
+const NO_HOST = [
+  // X=...: where $X is used it is looked at again
+  new RegExp(String.raw`(?<![\w-])(?!\w*_proxy=)[a-z_]\w*=${WORD}`, 'gi'),
+  /\bfor\s+\w+\s+in\s[^;\n]*/g,
+  // the port, path and query after a host that is written out (nc before localhost is taken out)
+  /\b(?:nc|ncat|netcat|telnet)(?:\s+-[nvzuk]+)*\s+[\w.-]+\s+\$\w+/g,
+  /(?<![\w./$-])(?:[a-z][a-z0-9+.-]*:\/\/[\w.-]+|localhost|[\w-]+(?:\.[\w-]+)+)(?::(?:\d+|\$\w+|\$\{\w+\}))?(?=[/?#\s"';&|)]|$)(?:[/?#][^\s"';|]*(?:"[^"\s]*"|'[^'\s]*')*)?/gi,
+  // headers, bodies, methods, times and output files
+  new RegExp(String.raw`(?<!\S)--(?:header|request|data[\w-]*|json|form|output|output-document|user-agent|user|cookie|cookie-jar|max-time|connect-timeout|timeout|retry|write-out)(?:=|\s+)${WORD}`, 'g'),
+  new RegExp(String.raw`(?<=\bcurl\s(?:"[^"]*"|'[^']*'|[^;&|\n"'])*\s)-[fgiIjkLnNOqsSv0-46]*[HXdFAbcemowu]\s*${WORD}`, 'g'),
+  new RegExp(String.raw`(?<=\bwget\s(?:"[^"]*"|'[^']*'|[^;&|\n"'])*\s)-[qcS]*O\s*${WORD}`, 'g'),
+  new RegExp(String.raw`>>?(?!\s*["']?\/dev\/|>)\s*${WORD}`, 'g'),
+];
+/** Commands that only handle text or files. */
+const TEXT_CMD = /(?<=^|[;&|\n({]|\b(?:do|then|else|if|while)\s)\s*(?:echo|printf|test|\[\[?|sleep|exit|awk|grep|jq|sed|cut|head|tail|cat|tee|wc|sort|mkdir|rm|cd)\s(?:"(?:[^"\\$]|\\.|\$(?!\())*"|'[^']*'|[^;&|\n<>`$"']|\$(?!\())*/g;
+/** Arguments, options or whole commands that come from a file or a pipe. */
+const FROM_INPUT = /\b(?:xargs|parallel|eval)\b|\|\s*(?:ba|z|da)?sh\b|\s-(?:K|iL)|--(?:config|input-file)\b/;
+
+/**
+ * Whether a variable, a substitution or a piped list in this command may name a
+ * host: whatever is left once the places that cannot are taken out. A spelling
+ * not known here counts as hidden.
+ */
+function hidesTarget(command: string): boolean {
+  let cmd = command.replace(/`([^`]*)`/g, (_, inner) => `$(${inner})`);
+  // B=http://lab:8080; curl $B/x: set once and written out, so it is no secret
+  for (const [, name, value] of cmd.matchAll(new RegExp(String.raw`(?:^|[;&\n])\s*(?:export\s+)?([A-Za-z_]\w*)=(${WORD})(?=\s*(?:;|&&|\n))`, 'g'))) {
+    if (/[$`]/.test(value) || [...cmd.matchAll(new RegExp(String.raw`(?<![\w$]|\$\{)${name}\b`, 'g'))].length > 1) continue;
+    cmd = cmd.replace(new RegExp(String.raw`\$(?:${name}\b|\{${name}\})`, 'g'), () => value.replace(/["']/g, ''));
+  }
+  if (FROM_INPUT.test(cmd)) return true;
+  cmd = cmd.replace(TEXT_CMD, (m) => (m.split(/\W+/).some((w) => NET_CMDS.test(w)) ? m : ' '));
+  // a substitution in one of these places runs a command of its own: that stays
+  for (const re of NO_HOST) cmd = cmd.replace(re, (m) => (m.includes('$(') ? ` ${m.slice(m.indexOf('$(') + 2)}` : ' '));
+  return cmd.replace(/\$[?#!$]/g, '').includes('$');
 }
 
 const SOCKET_RE = /\/dev\/(?:tcp|udp)\/([^/\s'"]+)|\b(?:tcp|udp|ssl|openssl|tcp-connect)[46]?:(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)/gi;
@@ -524,7 +556,7 @@ function editsScopeFile(tool: string, input: Record<string, unknown>): boolean {
 function targetsOf(call: GuardCall, scopes: Scope[]): Target[] {
   const { tool, input } = call;
   if (tool === 'Bash') {
-    const cmd = typeof input.command === 'string' ? input.command : '';
+    const cmd = commandOf(input);
     return [...targetsInCommand(cmd), ...listedHostsInText(cmd, scopes)];
   }
   if (tool === 'Delegate' || LATER.has(tool)) {
@@ -569,10 +601,11 @@ function decideHosts(call: GuardCall): GuardVerdict | undefined {
   for (const t of targetsOf(call, scopes)) if (t.host) seen.set(`${t.host}\u0000${t.path ?? ''}`, t);
   const targets = [...seen.values()];
   const race = RACE.test(tool);
-  const proxyOff = tool === 'Bash' && typeof call.input.command === 'string' && PROXY_OFF.test(call.input.command);
+  const proxyOff = tool === 'Bash' && PROXY_OFF.test(commandOf(call.input));
+  const blind = proxyOff && hidesTarget(commandOf(call.input));
   const offAsk = (where: string): GuardVerdict => ({ decision: 'ask', asks: ['security-other'], reason: `Scope guard: this command turns off the hunt's egress gateway (proxy variables), so ${where} would not be checked or counted on a grant. Approve only if it reaches lab hosts.` });
 
-  const unseen = { never: "Scope guard: this command goes around the hunt's egress gateway and does not show which host it reaches. Leave the proxy settings alone, or write the lab host out in the command." };
+  const unseen = { never: "Scope guard: this command goes around the hunt's egress gateway and does not show every host it reaches. Leave the proxy settings alone, or write each lab host out in the command; a variable in the port, the path, a header, the body or an output file is fine." };
 
   if (!targets.length) {
     if (proxyOff) return { ...offAsk('its requests'), ...unseen };
@@ -583,7 +616,7 @@ function decideHosts(call: GuardCall): GuardVerdict | undefined {
   if (call.scope.kind !== 'ok') {
     const why = call.scope.kind === 'bad' ? `the scope file is not usable (${call.scope.why})` : 'no scope.yaml was found for this hunt';
     if (race) return { decision: 'deny', reason: `Scope guard: Caido race_window_send is only for lab hosts, and ${why}.` };
-    return { decision: 'ask', asks: ['security-other'], reason: `Scope guard: ${why}. ${tool} would reach ${targets.map((t) => t.host).join(', ')}.` };
+    return { decision: 'ask', asks: ['security-other'], ...(blind ? unseen : {}), reason: `Scope guard: ${why}. ${tool} would reach ${targets.map((t) => t.host).join(', ')}.` };
   }
 
   const live = call.member ? [] : call.grants.filter((g) => grantLive(g, now));
@@ -617,7 +650,6 @@ function decideHosts(call: GuardCall): GuardVerdict | undefined {
   // a variable port is fine; a variable or a pattern in the name is not
   const hidden = unlisted.find((h) => !/^[\w.:-]+$/.test(h.replace(/:\$[^:]*$/, '')));
   const never = hidden && { never: `Scope guard: ${hidden} does not show which host this reaches, so it cannot be checked against scope.yaml. Write the host out in the command and run it again; a variable in the port or the path is fine.` };
-  const blind = proxyOff && variableTarget(String(call.input.command));
   if (blind || (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab'))) {
     const off = offAsk(blind ? 'its requests' : targets.map((t) => t.host).join(', '));
     return { ...off, asks: [...off.asks!, ...asks], ...(blind ? unseen : never) };

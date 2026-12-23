@@ -239,9 +239,10 @@ let gen = 0;
 /**
  * This connection's config saves and reads. A config answer older than a save or
  * than a later read would undo it on screen, and the next save would send that.
- * base: the config without the saves still on their way, for when one fails.
+ * open: the saves on their way in start order; a done one stays until those before it are.
+ * base: the config without the open ones, for when one fails.
  */
-const noSaves = () => ({ open: [] as Array<Record<string, unknown>>, started: 0, base: {} as Record<string, unknown>, reload: false, reads: 0, shown: 0 });
+const noSaves = () => ({ open: [] as Array<{ patch: Record<string, unknown>; done: boolean }>, started: 0, base: {} as Record<string, unknown>, reload: false, reads: 0, shown: 0 });
 let saves = noSaves();
 
 /**
@@ -1059,19 +1060,21 @@ export async function updateConfig(patch: Record<string, unknown>) {
   const mine = saves;
   const held = (get().config ?? {}) as Record<string, unknown>;
   if (!mine.open.length) mine.base = held;
-  mine.open.push(patch);
+  const save = { patch, done: false };
+  mine.open.push(save);
   mine.started++;
   set({ config: mergeDeep(structuredClone(held), patch) as HubConfig });
   try {
     await api().updateConfig(patch);
-    mine.base = mergeDeep(structuredClone(mine.base), patch);
+    save.done = true;
   } catch (e) {
     // only this change goes: the others are saved, or still on their way
-    if (mine === saves) set({ config: mine.open.filter((p) => p !== patch).reduce((c, p) => mergeDeep(c, structuredClone(p)), structuredClone(mine.base)) as HubConfig });
+    mine.open.splice(mine.open.indexOf(save), 1);
+    if (mine === saves) set({ config: mine.open.reduce((c, s) => mergeDeep(c, structuredClone(s.patch)), structuredClone(mine.base)) as HubConfig });
     mine.reload = true;
     throw e;
   } finally {
-    mine.open.splice(mine.open.indexOf(patch), 1);
+    while (mine.open[0]?.done) mine.base = mergeDeep(structuredClone(mine.base), mine.open.shift()!.patch);
     if (!mine.open.length && mine.reload && mine === saves) {
       mine.reload = false;
       void reloadConfig();

@@ -159,6 +159,26 @@ test('a failed save takes back only its own change, not another one still on its
   expect(configOf()).toEqual({ deny: ['a', 'b'] });
 });
 
+test('a failed save keeps the order of the others, also when a later one finished first', async () => {
+  answers['/api/config'] = () => json({ config: {}, secrets: {} });
+  await loadAll();
+  const pending: Array<(r: Response) => void> = [];
+  answers['/api/config'] = () => new Promise((r) => pending.push(r));
+  const a = updateConfig({ x: 1 });
+  const b = updateConfig({ x: 2 });
+  const c = updateConfig({ y: 1 }).catch(() => 'failed');
+  await until(() => pending.length === 3);
+  pending[1](json({ ok: true }));
+  await b;
+  pending[2](json({ error: 'no' }, 400));
+  expect(await c).toBe('failed');
+  expect(configOf()).toEqual({ x: 2 });
+  answers['/api/config'] = () => json({ config: { x: 2 }, secrets: {} });
+  pending[0](json({ ok: true }));
+  await a;
+  expect(configOf()).toEqual({ x: 2 });
+});
+
 test('of two loads the later one wins, also when the earlier one is slower', async () => {
   let hub = { x: 1 };
   const lists: Array<(r: Response) => void> = [];

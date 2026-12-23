@@ -302,12 +302,66 @@ describe('around the gateway', () => {
       expect(bash(cmd)).toMatchObject({ decision: 'ask', reason: expect.stringContaining('egress gateway') });
     }
     expect(bash('curl --noproxy "*" http://127.0.0.1:8080/')).toBeUndefined();
-    // a target in a variable is not seen, whatever else is named; one in a header, a body or a path is no target
-    for (const cmd of ['curl --noproxy "*" "$URL"; curl http://localhost/', 'curl --noproxy "*" $(cat host) http://localhost/', 'curl --noproxy "*" `cat host`; curl http://localhost/']) {
-      expect([cmd, bash(cmd)]).toEqual([cmd, expect.objectContaining({ decision: 'ask', never: expect.any(String) })]);
-    }
-    expect(bash('curl --noproxy "*" -H "Authorization: Bearer $TOKEN" -d "$BODY" -o $OUT http://127.0.0.1:8080/$ID')).toBeUndefined();
     expect(bash('curl --noproxy "*" https://admin.acme.com/')).toMatchObject({ decision: 'deny' });
+    // a continued line is one command
+    expect(bash('curl --noproxy "*" \\\n  admin.acme.com')).toMatchObject({ decision: 'deny' });
+  });
+
+  test('with the proxy off, a target the command does not show is never let through by a switch, whatever else it names', () => {
+    const hidden = [
+      'curl --noproxy "*" "$URL"',
+      'curl --noproxy "*" $(cat host)',
+      'curl --noproxy "*" "$(cat host)"',
+      'curl --noproxy "*" `cat host`',
+      `bash -c 'curl --noproxy "*" $URL'`,
+      'curl --noproxy "*" -i "$URL"',
+      'curl --noproxy "*" -O "$URL"',
+      'curl -x "" "$URL"',
+      'curl --noproxy "*" \\\n "$URL"',
+      'curl --noproxy "*" --url=$URL',
+      'curl --noproxy "*" admin.$D',
+      'curl --noproxy "*" https://admin.${D}/x',
+      'curl --noproxy "*" -d "$(curl $URL)" http://localhost/',
+      'curl --noproxy "*" http://localhost/$(curl $URL)',
+      'cat hosts | xargs curl --noproxy "*"',
+      'echo "$CMD" | sh; unset http_proxy',
+      'unset http_proxy; echo x > /dev/tcp/$H/80',
+      'unset http_proxy; echo x >>/dev/tcp/$H/80',
+      'unset http_proxy; nc $H 80',
+      'unset http_proxy; gobuster dir -u "$URL"',
+      'http_proxy=$P curl http://localhost/',
+      'URL=http://localhost/; read URL; curl --noproxy "*" "$URL"',
+      'URL=http://localhost/ curl --noproxy "*" "$URL"',
+      'for u in $(cat hosts); do curl --noproxy "*" "$u"; done',
+    ];
+    const never = expect.objectContaining({ decision: 'ask', never: expect.any(String) });
+    for (const cmd of hidden) {
+      const line = `${cmd}; curl http://localhost/`;
+      expect([cmd, bash(line)]).toEqual([cmd, never]);
+      for (const scope of [{ kind: 'none' }, { kind: 'bad', why: 'x' }] as const) {
+        expect([cmd, scope.kind, decide({ tool: 'Bash', input: { command: line }, scope, grants: [], member: false, now: NOW })]).toEqual([cmd, scope.kind, never]);
+      }
+    }
+  });
+
+  test('with the proxy off, a variable that cannot name the host does not stop a lab command', () => {
+    for (const cmd of [
+      'curl --noproxy "*" -H "Content-Type: a; b" -H "Authorization: Bearer $TOKEN" -d "$BODY" -o $OUT http://127.0.0.1:8080/$ID',
+      'curl --noproxy "*" -X "$METHOD" http://localhost:8080/',
+      'curl --noproxy "*" --max-time $T http://localhost/',
+      'curl --noproxy "*" http://localhost/ > "$OUT"',
+      'curl --noproxy "*" -so "$OUT" http://localhost/',
+      'curl --noproxy "*" http://localhost/$(cat id)',
+      'curl --noproxy "*" "http://localhost/?a=$A&b=$B"',
+      'curl --noproxy "*" localhost/$ID',
+      'unset http_proxy; nc localhost $PORT',
+      'T=$(cat token); curl --noproxy "*" -H "Authorization: $T" http://localhost/',
+      'B=http://localhost:8080; curl --noproxy "*" "$B/api/me"; curl --noproxy "*" ${B}/x',
+      'for i in $(seq 1 9); do curl --noproxy "*" http://localhost/$i; echo "$i $?"; done',
+      `curl --noproxy "*" http://localhost/ | awk '{print $1}'`,
+    ]) {
+      expect([cmd, bash(cmd)]).toEqual([cmd, undefined]);
+    }
   });
 
   test("a member's hunt shell still goes through a gateway, and it passes no live host even with a grant in kv", async () => {
