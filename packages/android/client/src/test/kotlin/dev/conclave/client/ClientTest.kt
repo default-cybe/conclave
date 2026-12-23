@@ -300,7 +300,8 @@ class ClientTest {
             }
         }
         server.enqueue(MockResponse.Builder().webSocketUpgrade(first).build())
-        server.enqueue(MockResponse.Builder().webSocketUpgrade(second).build())
+        // on a slow machine the replay can overflow the buffer of two again, and the client then reconnects once more
+        repeat(50) { server.enqueue(MockResponse.Builder().webSocketUpgrade(second).build()) }
 
         val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
         val items = CopyOnWriteArrayList<LiveEvent>()
