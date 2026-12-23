@@ -270,10 +270,12 @@ for (const exe of hasPlaywright ? browsers : []) describe(`preview (live Chromiu
 
   test('two starts at once leave one preview; a stop during startup ends it', async () => {
     const spawned: number[] = [];
+    let onSpawn = () => {};
     class Spy extends LocalMachine {
       override spawn(...a: Parameters<LocalMachine['spawn']>) {
         const p = super.spawn(...a);
         spawned.push(p.pid ?? 0);
+        onSpawn();
         return p;
       }
     }
@@ -284,8 +286,11 @@ for (const exe of hasPlaywright ? browsers : []) describe(`preview (live Chromiu
     const alive = spawned.filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
     expect(alive.length).toBe(1);
     // a stop while the next start waits for its server
+    const running = new Promise<void>((r) => (onSpawn = r));
     const starting = service.start(sid, spy, app, { trusted: true });
-    await Bun.sleep(50);
+    // it can reject while stop() still closes the browser: unhandled until the expect below, which bun counts as a failure
+    starting.catch(() => {});
+    await running;
     await service.stop(sid);
     await expect(starting).rejects.toThrow();
     await Bun.sleep(300);

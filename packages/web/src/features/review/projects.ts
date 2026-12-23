@@ -12,7 +12,7 @@ import type { ReviewSurface } from '@conclave/core/client/review';
 import type { Message, Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
 import { hrefOf } from '@/lib/recents';
-import { useHub } from '@/store/store';
+import { useHub, type HubState } from '@/store/store';
 import { modeOf } from '@/features/home/start';
 import { placeKey, weaknessOf } from './graphModel';
 import { cleanRow, countStates, isUnavailable, matchKey, newest, putRows, setFocus, visibleRows, type FocusWhere, type LoadStatus, type ReviewRow } from './hubRows';
@@ -137,38 +137,38 @@ function lastNotice(list: Message[] | undefined): string {
 }
 
 /** Changes when one of these hunts posts, starts, stops or gets a name. */
-function useNews(mine: (s: Session) => boolean): string {
-  return useHub((h) =>
-    Object.values(h.sessions)
-      .filter((s) => modeOf(s) === 'security' && !s.incognito && mine(s))
-      .map((s) => `${s.id} ${s.status} ${lastNotice(h.messages[s.id])} ${s.title}`)
-      .join('\n'),
-  );
-}
+const newsOf = (h: HubState, mine: (s: Session) => boolean): string =>
+  Object.values(h.sessions)
+    .filter((s) => modeOf(s) === 'security' && !s.incognito && mine(s))
+    .map((s) => `${s.id} ${s.status} ${lastNotice(h.messages[s.id])} ${s.title}`)
+    .join('\n');
 
 /** Reads when opened, then again on news. A hunt posts in bursts: wait for the end of one. */
-function useLive(key: string, news: string, read: () => void) {
-  const opened = useRef<string>(undefined);
+function useLive(key: string, mine: (s: Session) => boolean, read: () => void) {
+  const news = useHub((h) => newsOf(h, mine));
+  /** The store as the last read began: the first answer says which chats are ours, so only then can their news be compared. */
+  const seen = useRef<{ key: string; hub: HubState }>(undefined);
   useEffect(() => {
-    if (opened.current !== key) {
-      opened.current = key;
-      return read();
-    }
-    const t = setTimeout(read, 400);
+    const start = () => {
+      seen.current = { key, hub: useHub.getState() };
+      read();
+    };
+    if (seen.current?.key !== key) return start();
+    if (newsOf(seen.current.hub, mine) === news) return;
+    const t = setTimeout(start, 400);
     return () => clearTimeout(t);
   }, [key, news]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export function useProjects(): ListLoad {
-  useLive('list', useNews(() => true), () => void loadProjects());
+  useLive('list', () => true, () => void loadProjects());
   return useProjectStore((s) => s.list);
 }
 
 export function useProject(id: string): DetailLoad {
   const load = useProjectStore((s) => s.details[id]);
   const d = load?.detail;
-  const news = useNews((s) => !!d && (samePlace(s, d.project) || d.sessions.some((x) => x.id === s.id)));
-  useLive(id, news, () => void loadProject(id));
+  useLive(id, (s) => !!d && (samePlace(s, d.project) || d.sessions.some((x) => x.id === s.id)), () => void loadProject(id));
   return load ?? { status: 'idle' };
 }
 
