@@ -19,7 +19,7 @@ Name a secret, never paste it: `Bearer ${secret:target.app-key}`. Only secrets w
 
 ## Two roles
 
-1. Record the same steps as role A and as role B: HttpSend with `role`, or one HAR per role with `import` and `role`. Use objects each test account made itself.
+1. Record the same steps as role A and as role B: HttpSend with `role`, the browser under `browser_capture` start with `role` (call start again when you switch logins), or one HAR per role with `import` and `role`. Use objects each test account made itself.
 2. Run `check`. Each lead names the exchanges it rests on and the one request that would test it.
 3. Take one lead. Send four requests:
    - A on A's object. It works, so the request is right.
