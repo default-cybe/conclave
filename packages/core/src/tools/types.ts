@@ -122,6 +122,8 @@ export interface ToolHost {
   egressEnv?(): Promise<Record<string, string> | undefined>;
   /** The hunt's gateway for requests the hub sends itself (session/egress.ts), or why the session has none, for LlmProbe. */
   huntGate?(): Promise<import('../session/egress').HuntGate | { refused: string }>;
+  /** This hunt's callback tokens and hits (security/callback-desk.ts), or why the session has none, for Callback. */
+  callbacks?(): import('../security/callback-desk').SessionCallbacks | { refused: string } | undefined;
   /** The value of ${env:NAME} or ${secret:name} in a target's header, or undefined when it is not set or is the hub's own credential. */
   targetSecret?(kind: 'env' | 'secret', name: string): string | undefined;
   /** The session's outputs folder on the hub (<home>/outputs/<sessionId>), made on first use. */

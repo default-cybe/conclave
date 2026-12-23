@@ -15,6 +15,7 @@ import { completeText } from '../session/stream';
 import { reminder } from '../session/transcript';
 import { assistantFor } from '../assistant/registry';
 import { BugStore } from '../review/bugs';
+import { callbacksOf } from '../security/callback-desk';
 import { sessionProject } from '../security/project-desk';
 import { workflowsOf } from '../workflows/attached';
 import { mapsOf } from '../maps/registry';
@@ -310,6 +311,11 @@ export class EngineToolHost implements ToolHost {
   /** LlmProbe: the same gateway, asked before each request the hub sends itself (session/egress.ts). */
   huntGate() {
     return huntGate(this.engine, this.session);
+  }
+
+  /** Callback: this hunt's tokens and their hits (security/callback-desk.ts). */
+  callbacks() {
+    return callbacksOf(this.engine)?.forSession(this.session);
   }
 
   /** One ${env:NAME} or ${secret:name} of a target's header. The hub's own credentials are never sent to a target: they read as not set. */

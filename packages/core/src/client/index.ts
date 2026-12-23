@@ -2261,6 +2261,8 @@ export class ConclaveClient {
   securityProjects = () => this.request<import('./security-projects').SecurityProjectList>('GET', '/api/security/projects');
   /** One project with its scope, chats, findings, entry points and sweeps. */
   securityProject = (id: string) => this.request<import('./security-projects').SecurityProjectDetail>('GET', `/api/security/projects/${encodeURIComponent(id)}`);
+  /** One project's callback tokens and the hits on them, newest first (security/callbacks.ts). */
+  securityCallbacks = (id: string) => this.request<import('./security-callbacks').SecurityCallbackList>('GET', `/api/security/projects/${encodeURIComponent(id)}/callbacks`);
   /** Makes the folder and its scope.yaml when missing; a folder that has a project throws ApiError 409. */
   createSecurityProject = (input: import('./security-projects').SecurityProjectInput) => this.request<import('./security-projects').SecurityProject>('POST', '/api/security/projects', input);
   updateSecurityProject = (id: string, patch: import('./security-projects').SecurityProjectPatch) => this.request<import('./security-projects').SecurityProject>('PATCH', `/api/security/projects/${encodeURIComponent(id)}`, patch);

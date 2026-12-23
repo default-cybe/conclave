@@ -58,6 +58,8 @@ import { UpdateService, type UpdateOptions } from './update/service';
 import { registerUpdateRoutes } from './routes-update';
 import { registerMeetingRoutes } from './routes-meetings';
 import { registerReviewRoutes } from './routes-review';
+import { registerCallbackRoute } from './routes-callback';
+import { callbacksOf } from '@conclave/core/security/callback-desk.ts';
 
 const log = logger('server');
 
@@ -397,6 +399,9 @@ export function createServer(opts: ServerOptions): ConclaveServer {
   // ----- review desk: finding notes across the caller's Security sessions (core review/notes.ts)
   registerReviewRoutes(app, ctx);
 
+  // ----- out-of-band callbacks of Security sessions: public, answers everyone the same (routes-callback.ts)
+  registerCallbackRoute(app, ctx);
+
   // ----- gateway -------------------------------------------------------------
   const gw = (type: WireType | undefined, prefix: (c: { req: { param: (k: string) => string } }) => string) => async (c: any) => {
     const url = new URL(c.req.url);
@@ -571,6 +576,8 @@ export function startServer(engine: EngineApi, opts: StartOptions = {}): Running
   conclave.ctx.remote.attach({ port: server.port ?? cfg.port, host: listen.host, pinned: listen.pinned });
   // serve --port: the Preview refuses the port the hub really listens on
   (engine as { preview?: { hubListening(port: number): void } }).preview?.hubListening(server.port ?? cfg.port);
+  // callback URLs: the hub's address from outside, else where it listens
+  callbacksOf(engine)?.listening(url, () => conclave.ctx.remote.addresses());
   // the hub's own CLIProxyAPI, when models.cliproxy.mode is builtin
   conclave.ctx.cliproxy.attach();
   // and each member's own, for the members with plans

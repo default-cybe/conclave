@@ -179,6 +179,7 @@ import { quotedOf } from '../session/quoted';
 import { assistantFor } from '../assistant/registry';
 import { DEFAULT_LANE, detectLanes, isLane, LANES, laneLabel, laneOf, type SessionLane } from '../security/lanes';
 import { ensureHuntFolder, SECURITY_AGENT } from '../security/workspace';
+import { callbacksOf } from '../security/callback-desk';
 import { projectBlock, sessionProject } from '../security/project-desk';
 import { SecurityProjects } from '../security/projects';
 
@@ -2163,6 +2164,7 @@ export class Engine implements EngineApi {
     // workflow runs first: they are marked interrupted and resume at the next boot
     await workflowsOf(this)?.shutdown().catch(() => {});
     alertsOf(this)?.stop();
+    callbacksOf(this)?.stop();
     meetingsOf(this)?.stop();
     const ending = [...this.runners.entries()].filter(([, r]) => r.started).map(([id]) => this.repos.sessions.get(id)).filter((s): s is Session => !!s);
     // what waits stays stored and runs after the next boot
