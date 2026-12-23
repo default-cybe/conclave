@@ -105,6 +105,8 @@ export interface PickerProps {
 
 export const SECURITY_HELP = 'Loads the security agent and its sec-* roles, and checks every network call against scope.yaml. Off brings back the agent you had.';
 
+export const AUTO_APPROVE_HELP = 'In bypass mode, calls to hosts scope.yaml does not list run without asking, here and in agents this session started. Each one is in the audit log. Out-of-scope hosts stay refused, and live in-scope hosts still need a grant. A sandboxed hunt on the hub still cannot reach unlisted hosts.';
+
 export const SAME_MODEL_HELP = 'Delegate, Task and workflow agents, at any depth, run on this conversation\'s model unless you name another, and never move to another family when it is busy. If its plan is out or refuses, the usual fallback order applies.';
 
 /** The Cyber access programs a model takes (ModelInfo.cyber); none where there is no choice. */
@@ -498,6 +500,9 @@ export interface TurnOption {
   /** session.chat.security. */
   security?: boolean;
   onSecurity?: (on: boolean) => void;
+  /** session.chat.autoApproveUnlisted: a row under Security while that is on. */
+  autoApprove?: boolean;
+  onAutoApprove?: (on: boolean) => void;
 }
 
 /** Web search of a chat (chat.webSearch), a row of Options so "No web" shows on the chip. */
@@ -509,7 +514,7 @@ export interface WebOption {
 export const WEB_HELP = 'Look things up and cite sources';
 
 /** Changes the chip always spells out, never folded into "+1": the risky ones (design review, "never hidden"). */
-const RISKY = new Set(['No memory', 'Security']);
+const RISKY = new Set(['No memory', 'Security', 'Auto-approve']);
 
 /**
  * What Options has changed from the defaults, in words: memory first, so "No
@@ -523,6 +528,7 @@ export function optionsChanges({ style, agent, memory, web, turn }: { style?: Pi
     memory && memory !== 'save' ? MEMORY_WORDS[memory] : undefined,
     web && !web.on ? 'No web' : undefined,
     turn?.onSecurity && turn.security ? 'Security' : undefined,
+    turn?.onAutoApprove && turn.security && turn.autoApprove ? 'Auto-approve' : undefined,
     mode,
     style?.onUltra && style.ultra ? 'Ultra' : undefined,
     custom,
@@ -590,6 +596,7 @@ export function OptionsChip({ style, agent, memory, web, turn }: { style?: Style
     if (turn.onSameModel) items.push({ label: 'Same model for all work', detail: SAME_MODEL_HELP, checked: !!turn.sameModel, keep: true, onSelect: () => turn.onSameModel!(!turn.sameModel) });
     if (adaptive) items.push({ label: 'Adaptive UI', detail: 'Offer controls for tasks in this conversation', checked: adaptive.on, keep: true, onSelect: adaptive.toggle });
     if (turn.onSecurity) items.push({ label: 'Security', detail: SECURITY_HELP, checked: !!turn.security, keep: true, onSelect: () => turn.onSecurity!(!turn.security) });
+    if (turn.security && turn.onAutoApprove) items.push({ label: 'Auto-approve unlisted hosts', detail: AUTO_APPROVE_HELP, checked: !!turn.autoApprove, keep: true, onSelect: () => turn.onAutoApprove!(!turn.autoApprove) });
   }
   if (turn?.onCyber && cyberChoices?.length) {
     if (items.length) items.push({ separator: true, label: '' });

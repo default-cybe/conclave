@@ -468,6 +468,8 @@ export interface GuardCall {
 export interface GuardVerdict {
   decision: 'deny' | 'ask';
   reason: string;
+  /** Set on an ask whose only cause is that these hosts are in no scope file (or are spelled with a shell variable): what chat.autoApproveUnlisted lets pass. */
+  unlisted?: string[];
 }
 
 /** Caido MCP tools that send traffic (send, replay, batch, race, automate, fuzz). Reads (list, get, search) are left alone. */
@@ -525,7 +527,7 @@ function targetsOf(call: GuardCall, scopes: Scope[]): Target[] {
  * | lab           | pass                   | pass                                |
  * | out_of_scope  | deny                   | deny                                |
  * | in_scope      | deny (use validator)   | pass with a live grant, else ask    |
- * | not listed    | pass (research)        | ask                                 |
+ * | not listed    | pass (research)        | ask (`unlisted` names the hosts)    |
  * | no scope file | ask                    | ask                                 |
  *
  * A member's in-scope call is denied (lab only in v1). Caido
@@ -561,6 +563,8 @@ export function decide(call: GuardCall): GuardVerdict | undefined {
   const live = call.member ? [] : call.grants.filter((g) => grantLive(g, now));
   let deny: string | undefined;
   let ask: string | undefined;
+  let needsGrant = false;
+  const unlisted: string[] = [];
   for (const t of targets) {
     const where = `${t.host}${t.path ?? ''}`;
     const c = classifyAll(scopes, t.host, t.path);
@@ -573,11 +577,17 @@ export function decide(call: GuardCall): GuardVerdict | undefined {
       else if (LATER.has(tool)) deny ??= `${t.host} is a live in-scope target. ${tool} runs later in a new session outside this hunt's scope guard and grants; unattended runs stay lab-only.`;
       else if (call.member) deny ??= `${t.host} is a live target. Security mode is lab-only for members in v1.`;
       else if (closedNow(scopes, t.host, t.path, now)) deny ??= `${t.host} may be tested only ${hoursText(closedNow(scopes, t.host, t.path, now)!)} (testing_hours in scope.yaml).`;
-      else if (!live.some((g) => g.hosts.some((h) => hostMatches(h, t.host)))) ask ??= `${t.host} is in scope but no live approval grant covers it. Approve this call, or issue a grant (hosts, accounts, budget, rate, at most 24 h).`;
-    } else if (!HUB_FETCH.has(tool)) ask ??= `${t.host} is not listed in scope.yaml. Approve only if it is not a target (docs, a package registry).`;
+      else if (!live.some((g) => g.hosts.some((h) => hostMatches(h, t.host)))) {
+        needsGrant = true;
+        ask ??= `${t.host} is in scope but no live approval grant covers it. Approve this call, or issue a grant (hosts, accounts, budget, rate, at most 24 h).`;
+      }
+    } else if (!HUB_FETCH.has(tool)) {
+      unlisted.push(t.host);
+      ask ??= `${t.host} is not listed in scope.yaml. Approve only if it is not a target (docs, a package registry).`;
+    }
   }
   if (deny) return { decision: 'deny', reason: `Scope guard: ${deny}` };
   if (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab')) return offAsk(targets.map((t) => t.host).join(', '));
-  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}` };
+  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
   return undefined;
 }

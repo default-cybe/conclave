@@ -124,6 +124,7 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
   const meId = useMeId();
   // Security off in Settings: no Security switch, unless this session has it on (so it can still be turned off)
   const securitySwitch = useModeOn('security') || !!session.chat?.security;
+  const member = useHub((s) => s.me?.role === 'member');
   const { rows: people } = useParticipants(session.id, session.kind === 'chat');
   const sharedChat = !!people?.some((r) => r.state === 'active' || r.state === 'invited');
   const mineRow = people?.find((r) => r.accountId === meId && r.state === 'active');
@@ -630,6 +631,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         onSameModel: (on) => void patch({ chat: { sameModel: on } }),
         security: !!session.chat?.security,
         onSecurity: securitySwitch ? (on) => void patch({ chat: { security: on } }) : undefined,
+        autoApprove: !!session.chat?.autoApproveUnlisted,
+        onAutoApprove: member ? undefined : (on) => void patch({ chat: { autoApproveUnlisted: on } }),
       }}
     />
   );

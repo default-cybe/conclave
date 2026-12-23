@@ -30,13 +30,15 @@ export function mergeChatSettings(base: ChatSettings | undefined, patch: unknown
   if (patch === undefined || patch === null) return next;
   if (typeof patch !== 'object' || Array.isArray(patch)) throw new Error('chat must be an object with webSearch, memory or thinking');
   const p = patch as Record<string, unknown>;
-  // on-only switches: Same model for all work, and Security (sec-* roles for Task)
-  for (const key of ['sameModel', 'security'] as const) {
+  // on-only switches: Same model for all work, Security (sec-* roles for Task) and its Auto-approve unlisted hosts
+  for (const key of ['sameModel', 'security', 'autoApproveUnlisted'] as const) {
     if (p[key] === undefined) continue;
     if (typeof p[key] !== 'boolean') throw new Error(`chat.${key} must be true or false`);
     if (p[key]) next[key] = true;
     else delete next[key];
   }
+  // it goes with Security, so turning Security on again starts with it off
+  if (!next.security) delete next.autoApproveUnlisted;
   for (const key of ['webSearch', 'memory', 'adaptiveUi'] as const) {
     if (p[key] === undefined) continue;
     if (typeof p[key] !== 'boolean') throw new Error(`chat.${key} must be true or false`);

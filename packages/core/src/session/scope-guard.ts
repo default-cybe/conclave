@@ -17,6 +17,10 @@
  *   scopeGuardCheck for them.
  * - It runs in the hub, so it also covers members' sessions, where hook
  *   commands do not run. A member's in-scope call is denied: lab only in v1.
+ * - "Auto-approve unlisted hosts" (chat.autoApproveUnlisted on that topmost
+ *   session, set by the owner only) drops an ask whose one cause is an
+ *   unlisted host, in bypass mode. It is read at each check, never copied, so
+ *   a change reaches agents that already run. Each call it lets pass is audited.
  * - The decision itself is security/scope.ts decide().
  */
 import { join } from 'node:path';
@@ -30,7 +34,9 @@ import type { EventBus } from '../util/bus';
 import { wantsScopeGuard } from '../extensions/agent-hooks';
 import { gatewayDecide } from '../security/gateway';
 import { countUse, grantsOf, type GrantKv } from '../security/grants';
+import { oneLine } from '../util/text';
 import { loadHuntFolders, markHunt } from './hunt-folders';
+import { isUntrusted } from './untrusted';
 import { GRANTS_KV, ScopeError, classifyAll, decide, guardedTool, parseScope, scopeExpired, type Scope, type ScopeGrant, type ScopeState } from '../security/scope';
 
 export interface ScopeGuardHost {
@@ -39,6 +45,7 @@ export interface ScopeGuardHost {
   machineFor(session: Session): Machine;
   isMemberSession(session: Session): boolean;
   repos: { kv: { get<T>(key: string, fallback: T): T } };
+  audit?(sessionId: string, action: string, detail: string): void;
 }
 
 /** The topmost session in the chain whose agent turns the guard on, or undefined when none does. */
@@ -156,6 +163,13 @@ function browserScope(host: ScopeGuardHost, anchor: Session, member: boolean): B
   };
 }
 
+/** Whether the owner lets this session reach unlisted hosts without a card: the hunt's switch as it is now, both sessions in bypass mode, neither a member's nor untrusted. */
+function autoApproves(host: ScopeGuardHost, anchorId: string, sessionId: string): boolean {
+  const anchor = host.getSession(anchorId);
+  if (!anchor?.chat?.security || !anchor.chat.autoApproveUnlisted) return false;
+  return [anchor, host.getSession(sessionId)].every((s) => s?.permissionMode === 'bypass' && !host.isMemberSession(s) && !isUntrusted(s, host.agentFor(s).untrusted));
+}
+
 /** The scope guard's PreToolUse function. Returns undefined when the session is not guarded or the call passes. */
 export async function scopeGuardCheck(host: ScopeGuardHost, input: HookInput): Promise<Partial<HookOutcome> | undefined> {
   const tool = input.tool_name ?? '';
@@ -176,6 +190,12 @@ export async function scopeGuardCheck(host: ScopeGuardHost, input: HookInput): P
   const grants = Array.isArray(all[anchor.id]) ? all[anchor.id] : [];
   const v = decide({ tool, input: input.tool_input ?? {}, scope, grants, member });
   if (!v) return undefined;
+  if (v.unlisted && autoApproves(host, anchor.id, session.id)) {
+    const what = [input.tool_input?.description, input.tool_input?.command].find((x) => typeof x === 'string' && x.trim()) as string | undefined;
+    host.audit?.(session.id, 'security.unlisted-host', `${tool} to ${v.unlisted.join(', ')} not asked about${what ? `: ${oneLine(what, 200)}` : ''}`);
+    // no decision, not an allow: ask rules, the destructive-command check and other hooks still have their say
+    return undefined;
+  }
   return v.decision === 'deny' ? { blocked: true, permissionDecision: 'deny', reason: v.reason } : { permissionDecision: 'ask', reason: v.reason };
 }
 

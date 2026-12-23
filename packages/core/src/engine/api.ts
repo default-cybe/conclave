@@ -179,7 +179,8 @@ export interface EngineApi {
   createSession(input: CreateSessionInput, accountId?: string, opts?: { byPerson?: boolean; meeting?: boolean }): Promise<Session>;
   /** The account's one assistant thread (meta.home), made the first time; two calls at once get the same one. */
   assistantHome(accountId: string): Promise<Session>;
-  updateSession(id: string, patch: SessionPatch): Session;
+  /** byPerson: the patch came from an app; chat.autoApproveUnlisted is refused without it. */
+  updateSession(id: string, patch: SessionPatch, opts?: { byPerson?: boolean }): Session;
   deleteSession(id: string): Promise<void>;
   forkSession(id: string, fromSeq?: number): Session;
   /** Delegated work to the main list: the subagent and delegated marks go, parentId stays, meta.delegate becomes meta.movedFrom. */

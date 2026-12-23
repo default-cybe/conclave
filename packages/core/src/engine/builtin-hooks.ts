@@ -74,7 +74,7 @@ const DEFS: Def[] = [
     id: 'scope-guard',
     event: 'PreToolUse',
     label: 'Scope guard',
-    description: 'Checks the shell, WebFetch, browser, MCP (Caido included) and Delegate calls of a Security mode session against the hunt\'s scope.yaml. Lab networks pass, out-of-scope hosts are refused, in-scope hosts need an approval grant or your answer, unlisted hosts ask.',
+    description: 'Checks the shell, WebFetch, browser, MCP (Caido included) and Delegate calls of a Security mode session against the hunt\'s scope.yaml. Lab networks pass, out-of-scope hosts are refused, in-scope hosts need an approval grant or your answer, unlisted hosts ask unless you turned on Auto-approve unlisted hosts for the session (bypass mode only).',
     canDisable: false,
     onFor: 'Agents with scope-guard in their recipes list, and every session they start. It cannot be turned off for them.',
   },

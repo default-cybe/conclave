@@ -307,6 +307,11 @@ export interface ChatSettings {
   sameModel?: boolean;
   /** Security mode (docs/design/SECURITY-MODE.md): Task offers the sec-* roles (engine.subagents). Off when unset. */
   security?: boolean;
+  /**
+   * Auto-approve unlisted hosts (session/scope-guard.ts): in bypass mode the scope guard does not ask about hosts
+   * scope.yaml does not list, here and in every session below. Only the owner sets it, only with security on. Off when unset.
+   */
+  autoApproveUnlisted?: boolean;
 }
 
 export interface SessionStats {

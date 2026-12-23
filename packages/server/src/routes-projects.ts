@@ -57,11 +57,11 @@ export async function patchSession(ctx: ServerContext, id: string, patch: Sessio
   const { engine } = ctx;
   const s = engine.getSession(id);
   const svc = projectsOf(engine);
-  if (!s || !svc || patch.device === undefined || patch.device === s.device || s.kind === 'chat') return { status: 200, session: engine.updateSession(id, patch) };
+  if (!s || !svc || patch.device === undefined || patch.device === s.device || s.kind === 'chat') return { status: 200, session: engine.updateSession(id, patch, { byPerson: true }) };
   const result = await svc.move(id, { device: patch.device, ...(patch.cwd ? { cwd: patch.cwd } : {}) });
   if (!result.resolved) return { status: 409, result };
   const { device: _d, cwd: _c, ...rest } = patch;
-  const session = Object.keys(rest).length ? engine.updateSession(id, rest) : result.session;
+  const session = Object.keys(rest).length ? engine.updateSession(id, rest, { byPerson: true }) : result.session;
   return { status: 200, session };
 }
 
