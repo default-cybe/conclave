@@ -48,6 +48,7 @@ struct ProjectOverview: View {
     let open: (String) -> Void
     let go: (SecurityProjectPage.Tab) -> Void
     private static let few = 5
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         if d.sessions.isEmpty, rows.isEmpty {
@@ -58,7 +59,7 @@ struct ProjectOverview: View {
         } else {
             VStack(alignment: .leading, spacing: 24) {
                 counts
-                if roomy {
+                if roomy, !textSize.isAccessibilitySize {
                     HStack(alignment: .top, spacing: 40) {
                         VStack(alignment: .leading, spacing: 24) { work; brief }.frame(maxWidth: .infinity)
                         VStack(alignment: .leading, spacing: 24) { chats; sweeps }.frame(maxWidth: .infinity)
@@ -77,7 +78,8 @@ struct ProjectOverview: View {
         let open = rows.filter { $0.status == .open }
         let c = ReviewBoard.counts(open)
         let untested = d.tests == nil ? endpoints.count { $0.rows.isEmpty } : endpoints.count { $0.tests.isEmpty }
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: roomy ? 6 : 3), alignment: .leading, spacing: 14) {
+        let columns = roomy ? 6 : textSize.isAccessibilitySize ? 2 : 3
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .topLeading), count: columns), alignment: .leading, spacing: 14) {
             figure(c[.confirmed] ?? 0, "confirmed", .findings)
             figure(c[.partial] ?? 0, "partial", .findings)
             figure(c[.refuted] ?? 0, "refuted", .findings)
@@ -156,7 +158,7 @@ struct ProjectChats: View {
             ForEach(chats) { c in
                 let live = hub.session(c.id)
                 let title = live?.title.isEmpty == false ? live!.title : c.title
-                Button { open(c.id) } label: {
+                RuledRow { Button { open(c.id) } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(verbatim: title.isEmpty ? "Untitled chat" : title).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(2).multilineTextAlignment(.leading)
@@ -170,9 +172,7 @@ struct ProjectChats: View {
                     .padding(8).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
                 .buttonStyle(QuietPress(radius: Radius.r2))
-                .accessibilityIdentifier("project-chat-" + c.id)
-                .padding(.vertical, 3)
-                .overlay(alignment: .bottom) { Rectangle().fill(Tone.rule).frame(height: 1).padding(.horizontal, 8) }
+                .accessibilityIdentifier("project-chat-" + c.id) }
             }
         }
     }
@@ -329,8 +329,8 @@ struct ProjectWeaknesses: View {
                         Spacer(minLength: 0)
                         Text(verbatim: "\(g.rows.count)").font(.sans(13)).monospacedDigit().foregroundStyle(Tone.fg3).accessibilityLabel(plural(g.rows.count, "finding"))
                     }
-                    .padding(.horizontal, 8).padding(.bottom, 8)
-                    .overlay(alignment: .bottom) { Rectangle().fill(Tone.rule).frame(height: 1).padding(.horizontal, 8) }
+                    .padding(.bottom, 8)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Tone.rule).frame(height: 1) }
                     ForEach(g.rows) { r in RuledRow { ReviewRowItem(row: r, selected: r.id == picked, project: false) { pick(r.id) } } }
                 }
             }

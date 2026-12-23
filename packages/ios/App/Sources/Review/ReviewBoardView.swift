@@ -190,7 +190,7 @@ struct ReviewRowItem: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(verbatim: row.title.isEmpty ? "Untitled finding" : row.title).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(2)
-                        .multilineTextAlignment(.leading)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 6)
                     StateWord(text: row.state.rawValue, color: row.state.tone)
                 }

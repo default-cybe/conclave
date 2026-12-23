@@ -272,7 +272,7 @@ struct RoleLoginForm: View {
                     TextField("Header name", text: bind(h.id, \.name), prompt: Text(verbatim: "Cookie")).plainEntry().deskField()
                     SecureField("Header value", text: bind(h.id, \.value), prompt: Text("Value")).secretEntry().deskField()
                     Button { headers?.removeAll { $0.id == h.id } } label: {
-                        Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(Tone.fg3).frame(width: 36, height: 44).contentShape(Rectangle())
+                        Image(systemName: "xmark").font(.system(size: 13)).foregroundStyle(Tone.fg3).frame(width: 44, height: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Remove header \(h.name)")
                 }

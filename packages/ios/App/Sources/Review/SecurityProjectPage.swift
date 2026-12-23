@@ -23,6 +23,7 @@ struct SecurityProjectPage: View {
     @State private var starting = false
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.scenePhase) private var phase
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var store: SecurityProjectStore { hub.securityProjects }
     private var loaded: SecurityProjectStore.Loaded { store.details[id] ?? .init() }
@@ -85,7 +86,7 @@ struct SecurityProjectPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header(d, rows, endpoints, weak).padding(.horizontal, m.gutter).padding(.top, 20)
                     HStack(spacing: 0) {
-                        ScrollView { list(d, rows, endpoints, weak).padding(.leading, m.gutter - 8).padding(.trailing, 16).padding(.vertical, 16) }
+                        ScrollView { list(d, rows, endpoints, weak).padding(.leading, m.gutter).padding(.trailing, 24).padding(.vertical, 16) }
                             .frame(minWidth: 280, idealWidth: 380, maxWidth: 400)
                             .refreshable { await load() }
                         Rectangle().fill(Tone.rule).frame(width: 1)
@@ -127,21 +128,24 @@ struct SecurityProjectPage: View {
         let device = hub.devices.first { $0.id == p.device }?.name ?? p.device
         let scope = SecurityProjects.scopeWords(d.scope, device: device, today: String(Date().ISO8601Format().prefix(10)))
         let compact = Metrics(sizeClass).compact
+        // large text on a phone: the name gets the whole width, the actions go under it
+        let top = compact && textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 8) {
+            top {
                 Text(verbatim: p.name).font(.sans(compact ? 24 : 20, .semibold)).foregroundStyle(Tone.fg)
-                    .frame(minHeight: 44).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Button(starting ? "Starting…" : "New chat") { Task { await newChat(p, device) } }
-                    .buttonStyle(CVButton(look: .solid, height: 44)).disabled(starting)
-                    .accessibilityIdentifier("project-new-chat")
-                Menu {
-                    Button("Rename", systemImage: "pencil") { editing = .name }
-                    Button(p.archived ? "Restore" : "Archive", systemImage: "archivebox") { Task { refusal = await save(.init(archived: !p.archived)) } }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 16)).foregroundStyle(Tone.fg2).frame(width: 44, height: 44).contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).accessibilityAddTraits(.isHeader)
+                HStack(spacing: 8) {
+                    Button(starting ? "Starting…" : "New chat") { Task { await newChat(p, device) } }
+                        .buttonStyle(CVButton(look: .solid, height: 44)).disabled(starting)
+                        .accessibilityIdentifier("project-new-chat")
+                    Menu {
+                        Button("Rename", systemImage: "pencil") { editing = .name }
+                        Button(p.archived ? "Restore" : "Archive", systemImage: "archivebox") { Task { refusal = await save(.init(archived: !p.archived)) } }
+                    } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 16)).foregroundStyle(Tone.fg2).frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Project actions")
                 }
-                .accessibilityLabel("Project actions")
             }
             VStack(alignment: .leading, spacing: 3) {
                 ProjectPlace(hub: hub, project: p)
@@ -379,11 +383,12 @@ struct SearchBox: View {
     }
 }
 
-/// A list row over a hairline.
+/// A list row over a hairline. The row's own 8 pt go outside, so its words line up with the page.
 struct RuledRow<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
         content().padding(.vertical, 3).overlay(alignment: .bottom) { Rectangle().fill(Tone.rule).frame(height: 1).padding(.horizontal, 8) }
+            .padding(.horizontal, -8)
     }
 }
 
@@ -400,7 +405,7 @@ struct DeskSection<Content: View>: View {
                 Text(verbatim: title).font(.sans(15, .semibold)).foregroundStyle(Tone.fg).accessibilityAddTraits(.isHeader)
                 if count > 0 { Text(verbatim: "\(count)").font(.sans(14)).monospacedDigit().foregroundStyle(Tone.fg3) }
                 Spacer(minLength: 8)
-                if let action { Button(action.0, action: action.1).buttonStyle(CVButton(look: .quiet, height: 44)) }
+                if let action { Button(action.0, action: action.1).buttonStyle(CVButton(look: .quiet, height: 44)).padding(.trailing, -8) }
             }
             .frame(minHeight: 44)
             Rectangle().fill(Tone.rule).frame(height: 1)
