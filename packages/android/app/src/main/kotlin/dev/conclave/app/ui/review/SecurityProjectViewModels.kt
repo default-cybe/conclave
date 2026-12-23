@@ -69,7 +69,6 @@ class NewProjectViewModel(hub: HubRepository) : HubViewModel(hub) {
 
     fun create(name: String, device: String, cwd: String?, inside: String, outside: String, brief: String, onDone: (String) -> Unit) {
         if (busy.value) return
-        val on = NewProjectProblem.On
         val inWrong = SecurityProjects.hostsProblem(inside)
         val outWrong = SecurityProjects.hostsProblem(outside)
         problem.value = when {
