@@ -59,6 +59,8 @@ export const ACCOUNT_TABLES = [
   // what a project's chats tested and retested (security/tests.ts)
   'security_tests',
   'security_retests',
+  // its role logins, sealed (security/target-logins.ts)
+  'security_logins',
 ] as const;
 
 /** Child table to the parent table whose account_id scopes it. */

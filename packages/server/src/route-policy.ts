@@ -205,6 +205,10 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'POST /api/security/projects': 'self',
   'GET /api/security/projects/:id': 'self',
   'PATCH /api/security/projects/:id': 'self',
+  // a project's role logins: the handler refuses a member, and no answer carries a value
+  'POST /api/security/projects/:id/logins': 'self',
+  'PATCH /api/security/projects/:id/logins/:loginId': 'self',
+  'DELETE /api/security/projects/:id/logins/:loginId': 'self',
   // per-model tok/s (routes-next-speed.ts): 404 unless the owner with ui.next on; reads only the caller's own sessions
   'GET /api/next/model-speed': 'self',
   // theme packs (routes-themes.ts): 404 unless the owner with ui.next on

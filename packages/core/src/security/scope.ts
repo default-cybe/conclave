@@ -103,8 +103,11 @@ function timeZone(v: unknown): string | undefined {
   }
 }
 
-/** Set by the connection itself, or a sign-in: a file in the hunt folder must hold neither. */
-const NOT_HERE = /^(host|content-length|transfer-encoding|connection|upgrade|te|trailer|keep-alive|proxy-.*|authorization|cookie)$/i;
+/** Set by the connection itself, never by hand. */
+export const WIRE_HEADER = /^(host|content-length|transfer-encoding|connection|upgrade|te|trailer|keep-alive|proxy-.*)$/i;
+export const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/;
+/** A file in the hunt folder must hold no sign-in. */
+const SIGN_IN = /^(authorization|cookie)$/i;
 const HEADERS_MAX = 20;
 
 function headerMap(v: unknown): Record<string, string> | undefined {
@@ -114,7 +117,7 @@ function headerMap(v: unknown): Record<string, string> | undefined {
   if (all.length > HEADERS_MAX) throw new ScopeError(`headers takes at most ${HEADERS_MAX}`);
   return Object.fromEntries(
     all.map(([k, x]) => {
-      if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/.test(k) || NOT_HERE.test(k)) throw new ScopeError(`headers cannot set ${k}${/^(authorization|cookie)$/i.test(k) ? '; save a sign-in as a role login of the project' : ''}`);
+      if (!HEADER_NAME.test(k) || WIRE_HEADER.test(k) || SIGN_IN.test(k)) throw new ScopeError(`headers cannot set ${k}${SIGN_IN.test(k) ? '; save a sign-in as a role login of the project' : ''}`);
       const value = typeof x === 'number' ? String(x) : x;
       if (typeof value !== 'string' || !/^[\x20-\x7e]{1,1000}$/.test(value)) throw new ScopeError(`headers: the value of ${k} must be one line of plain text`);
       return [k, value];

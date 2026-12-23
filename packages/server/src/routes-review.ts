@@ -8,7 +8,7 @@
 import type { Context, Hono } from 'hono';
 import { ReviewConflictError, ReviewInputError, ReviewNotes } from '@conclave/core/review/notes.ts';
 import { BugStore } from '@conclave/core/review/bugs.ts';
-import { createSecurityProject, securityProjectDetail } from '@conclave/core/security/project-desk.ts';
+import { createSecurityProject, projectLogins, securityProjectDetail } from '@conclave/core/security/project-desk.ts';
 import { SecurityProjects } from '@conclave/core/security/projects.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { HttpError, badRequest, notFound, readJson } from './http';
@@ -18,6 +18,8 @@ import { accountOf } from './scope';
 const BODY_MAX = 64 * 1024;
 // two lists of 100 hosts of 253 characters and a 4000 character brief
 const PROJECT_BODY_MAX = 128 * 1024;
+// 20 headers and a password of 8000 characters each, and 100 hosts
+const LOGIN_BODY_MAX = 256 * 1024;
 
 export function registerReviewRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
   const notes = new ReviewNotes(ctx.engine.repos.db);
@@ -46,6 +48,15 @@ export function registerReviewRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
   app.get('/api/security/projects/:id', async (c) => c.json(await securityProjectDetail(ctx.engine, accountOf(c), c.req.param('id'))));
   app.post('/api/security/projects', async (c) => c.json(await createSecurityProject(ctx.engine, accountOf(c), await readJson<Record<string, unknown>>(c, PROJECT_BODY_MAX))));
   app.patch('/api/security/projects/:id', async (c) => c.json(projects(c).update(c.req.param('id'), await readJson<Record<string, unknown>>(c, PROJECT_BODY_MAX))));
+
+  // role logins: the values only come in, the project's own GET lists the names
+  const logins = (c: Context<HonoEnv>) => projectLogins(ctx.engine, accountOf(c), c.req.param('id')!);
+  app.post('/api/security/projects/:id/logins', async (c) => c.json(logins(c).save(await readJson<Record<string, unknown>>(c, LOGIN_BODY_MAX))));
+  app.patch('/api/security/projects/:id/logins/:loginId', async (c) => c.json(logins(c).save(await readJson<Record<string, unknown>>(c, LOGIN_BODY_MAX), c.req.param('loginId'))));
+  app.delete('/api/security/projects/:id/logins/:loginId', (c) => {
+    if (!logins(c).remove(c.req.param('loginId'))) throw notFound('No such login');
+    return c.json({ ok: true });
+  });
 
   app.patch('/api/review/findings/:messageId', async (c) => {
     const b = await readJson<Record<string, unknown>>(c, BODY_MAX);

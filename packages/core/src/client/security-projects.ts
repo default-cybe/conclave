@@ -89,7 +89,36 @@ export interface SecurityProjectDetail {
   tests?: SecurityTest[];
   /** Every retest of a finding or bug, newest first. */
   retests?: SecurityRetest[];
+  /** The test accounts its chats act as, with no secret in them. */
+  logins?: SecurityLogin[];
 }
+
+/** One role login as the hub shows it. */
+export interface SecurityLogin {
+  id: string;
+  /** What a chat calls it, one word like tenant-b. */
+  label: string;
+  /** Hosts or globs it may be sent to. */
+  hosts: string[];
+  username: string;
+  /** Names of the headers it sets; their values are never sent back. */
+  headers: string[];
+  /** A password is saved. */
+  password: boolean;
+  updatedAt: number;
+}
+
+/** POST /api/security/projects/:id/logins, and PATCH .../logins/:loginId, where a field left out stays. The values are write only. */
+export interface SecurityLoginInput {
+  label?: string;
+  hosts?: string[];
+  username?: string;
+  headers?: Record<string, string>;
+  /** null removes it. */
+  password?: string | null;
+}
+
+export const LOGIN_MAX = { logins: 10, headers: 20, value: 8000, username: 256 } as const;
 
 /** `blocked`: a guard answered before the check under test could. */
 export const TEST_RESULTS = ['clean', 'vulnerable', 'blocked', 'unclear'] as const;

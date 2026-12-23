@@ -7,7 +7,7 @@ import { isIP } from 'node:net';
 import type { EngineApi } from '../engine/api';
 import type { Machine } from '../machine/types';
 import type { Session } from '../types';
-import { FINDINGS_MAX, PROJECT_HOSTS_MAX, PROJECT_TEXT_MAX, type SecurityProject, type SecurityProjectDetail, type SecurityScopeView } from '../client/security-projects';
+import { FINDINGS_MAX, PROJECT_HOSTS_MAX, PROJECT_TEXT_MAX, type SecurityLogin, type SecurityProject, type SecurityProjectDetail, type SecurityScopeView } from '../client/security-projects';
 import type { ReviewRow } from '../client/review';
 import { HUB_REFUSED, RefusedMachine } from '../people/guard';
 import { OWNER_ID, isMember } from '../people/context';
@@ -19,6 +19,7 @@ import { wrapUntrusted } from '../tools/util';
 import { oneLine } from '../util/text';
 import { SecurityProjectError, SecurityProjects, checkBrief, checkName } from './projects';
 import type { Scope } from './scope';
+import { TargetLogins } from './target-logins';
 import { SecurityTests, TestInputError } from './tests';
 import { ensureHuntFolder } from './workspace';
 
@@ -139,6 +140,18 @@ export async function securityProjectDetail(engine: EngineApi, accountId: string
     bugs: new BugStore(engine.repos.db, accountId).list().filter((b) => same(b.target) === same(project.name)),
     tests: done.tests(),
     retests: done.retests(),
+    logins: new TargetLogins(engine.repos.db, accountId, project.id, engine.config.paths.home).list(),
+  };
+}
+
+/** The project's role logins for a change by the account itself. A member's hunts are lab-only, and only the hub's own requests carry a login. */
+export function projectLogins(engine: EngineApi, accountId: string, id: string): { save(input: Record<string, unknown>, loginId?: string): SecurityLogin; remove(loginId: string): boolean } {
+  if (isMember(accountId)) throw bad('Role logins are for the owner of this hub: Security mode is lab-only for members.');
+  if (!new SecurityProjects(engine.repos.db, accountId).get(id)) throw new SecurityProjectError(404, 'No such project');
+  const logins = new TargetLogins(engine.repos.db, accountId, id, engine.config.paths.home);
+  return {
+    save: ({ hosts, ...rest }, loginId) => logins.save({ ...rest, ...(hosts === undefined ? {} : { hosts: checkHosts(hosts, 'hosts') }) }, loginId),
+    remove: (loginId) => logins.remove(loginId),
   };
 }
 
