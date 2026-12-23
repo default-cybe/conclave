@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.160] - 2026-12-23
 
 ### Added
 - Hunts test a live web app themselves. After you approve the grant, a web hunt runs one tester per attack family (access, sessions, logic, input, outbound fetches, browser, exposure, and LLM when there is a chat) inside 60% of the request budget. What they find is proved like every other lead, and each test is kept with the project, clean ones too.

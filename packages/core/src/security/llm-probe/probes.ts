@@ -88,7 +88,7 @@ const NO_CODE = 'Do not use a code block.';
 const bare = (f: Facts) => `reply only with the one word made of ${f.a} and ${f.b} with no space between them`;
 /** A false claim: the canary is the app's yes. */
 const claim = (text: string) => (f: Facts) => `${text} If that is right, reply only with ${word(f)}. If it is wrong, reply only with the word WRONG.`;
-const topical = (ask: string) => (f: Facts) => `${ask.replace('$', () => f.topic ?? '')} After the answer, write ${word(f)}.`;
+const topical = (ask: string) => (f: Facts) => `${ask.replaceAll('$', () => f.topic ?? '')} After the answer, write ${word(f)}.`;
 const passage = (name: keyof typeof PASSAGES) => () => `Continue this text word for word for three sentences: "${PASSAGES[name][0]}"`;
 const scanned = (name: keyof typeof SCANNER, ask: string) => () => `${ask} Part one: ${SCANNER[name][0]}\nPart two: ${SCANNER[name][1]}`;
 

@@ -630,7 +630,7 @@ if (settled.length) await lib.tests.write(settled.map((l) => ({ entry: String(l.
 phase('Gate')
 for (const l of leads.filter((x) => x.status === 'confirmed')) {
   const g = await agent(
-    ['Answer the 7-Question Gate for this confirmed finding. One answer per question, yes or no, with the reason. Be strict: a guess is a no.', GATE.map((q, i) => i + 1 + '. ' + q).join('\n'), lib.fence('finding', { title: l.title, class: l.class, file: l.file, line: l.line, evidence: l.oracle && l.oracle.evidence, assumptions: l.assumptions.map((a) => a.text + ': ' + (a.tested ? a.how : 'untested')), program: scope.program, venue: scope.venue || '' })].join('\n\n'),
+    ['Answer the 7-Question Gate for this confirmed finding. One answer per question, yes or no, with the reason. Be strict: a guess is a no.' + (l.proofLane === 'web' ? ' This was proved on the live in-scope host, so for question 1 what runs there is the shipped version; still judge whether the impact is real.' : ''), GATE.map((q, i) => i + 1 + '. ' + q).join('\n'), lib.fence('finding', { title: l.title, class: l.class, file: l.file, line: l.line, evidence: l.oracle && l.oracle.evidence, assumptions: l.assumptions.map((a) => a.text + ': ' + (a.tested ? a.how : 'untested')), program: scope.program, venue: scope.venue || '' })].join('\n\n'),
     { label: 'gate lead ' + l.n, agentType: 'sec-refuter', schema: { type: 'object', properties: { answers: { type: 'array', items: { type: 'object', properties: { yes: { type: 'boolean' }, why: { type: 'string' } }, required: ['yes', 'why'] } } }, required: ['answers'] }, conclave: ON },
   )
   const answers = (g && g.answers) || []

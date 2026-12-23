@@ -307,8 +307,11 @@ test('one grant covers two leads on the target; it is capped by the scope and st
     return { reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs: await (title === LEAD1.title ? read : wrote)(dir, marker), requests: 6, on: 'app.acme.example' };
   });
   const approvals = t.approvals.length;
+  const sentBefore = t.requests.length;
   const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' });
   expect(h.run.error).toBeUndefined();
+  // a live host names no version: without this the gate parks every web finding
+  expect(t.requests.slice(sentBefore).some((q) => q.includes('7-Question Gate') && q.includes('what runs there is the shipped version'))).toBe(true);
   const asks = t.approvals.slice(approvals).filter((a) => a.includes('grant live requests to'));
   expect(asks.length).toBe(1);
   // the SecurityGrant card (session/grants.ts) names hosts, accounts, budget and rate, expiry and the scope file
