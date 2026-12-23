@@ -1,10 +1,11 @@
 /**
  * The recorded exchanges of a hunt, in findings/<target>-traffic/ on the hub:
- * exchanges.jsonl, one exchange per line with its secrets marked (redact.ts).
- * The oldest go when it is full. The key the marks are made with is in the
- * hub's home: with it the hunt's shell could test guesses against them.
+ * exchanges.jsonl, one signed exchange per line with its secrets marked
+ * (redact.ts). The oldest go when it is full. The key for the marks and the
+ * signatures is in the hub's home: with it the hunt's shell could test guesses
+ * against the marks, or write exchanges that never happened.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { conclaveHome } from '../../config/paths';
@@ -118,6 +119,8 @@ function rawText(r: Redactor, raw: string): string {
   return r.body(lines).text;
 }
 
+const signature = (key: string, x: Exchange) => createHmac('sha256', key).update(`exchange\n${JSON.stringify(x)}`).digest('hex');
+
 /** One writer at a time per folder: ids count up and a full file is rewritten. */
 const queues = new Map<string, Promise<unknown>>();
 
@@ -140,14 +143,15 @@ export class TrafficStore {
     await writeFile(path, randomBytes(24).toString('hex'), { flag: 'wx', mode: 0o600 }).catch(() => {});
     const key = (await readFile(path, 'utf8')).trim();
     if (key.length < 32) throw new Error(`the traffic store's key is broken: ${path}`);
-    // an older store has its key next to it: empty that one. Its exchanges stay readable, new marks use the new key
-    const old = join(this.dir, '.key');
-    if ((await readHuntFile(this.root, old).catch(() => undefined))?.length) await writeHuntFile(this.root, old, '');
     return key;
   }
 
-  /** Every exchange, oldest first. A line that does not parse is left out. */
+  /** Every exchange, oldest first. A line the hub did not write is left out: the hunt's shell can write the file too. */
   async all(): Promise<Exchange[]> {
+    return (await this.lines()).map((l) => l.x);
+  }
+
+  private async lines(): Promise<Array<{ x: Exchange; line: string }>> {
     // twice the cap: the hunt's shell can grow the file too
     const text = await readHuntFile(this.root, this.file, 2 * MAX_STORE_BYTES).then(
       (b) => b.toString('utf8'),
@@ -156,10 +160,13 @@ export class TrafficStore {
         throw err;
       },
     );
+    if (!text) return [];
+    const key = await this.key();
     return text.split('\n').flatMap((line) => {
       try {
-        const x = JSON.parse(line) as Exchange;
-        return typeof x?.id === 'string' && typeof x.url === 'string' && Array.isArray(x.requestHeaders) && Array.isArray(x.responseHeaders) ? [x] : [];
+        const { sig, ...x } = JSON.parse(line) as Exchange & { sig?: unknown };
+        const want = signature(key, x);
+        return typeof sig === 'string' && sig.length === want.length && timingSafeEqual(Buffer.from(sig), Buffer.from(want)) ? [{ x, line: `${line}\n` }] : [];
       } catch {
         return [];
       }
@@ -170,14 +177,14 @@ export class TrafficStore {
   add(raw: RawExchange[]): Promise<Exchange[]> {
     const run = async () => {
       const key = await this.key();
-      const had = await this.all();
-      let next = Number(had.at(-1)?.id.slice(1) ?? 0) + 1;
+      const had = await this.lines();
+      let next = Number(had.at(-1)?.x.id.slice(1) ?? 0) + 1;
       const mine = raw.map((x): Exchange => ({ id: `x${next++}`, ...redactExchange(x, key) }));
-      const line = (x: Exchange) => `${JSON.stringify(x)}\n`;
-      const lines = [...had, ...mine].map(line);
+      const added = mine.map((x) => `${JSON.stringify({ ...x, sig: signature(key, x) })}\n`);
+      const lines = [...had.map((l) => l.line), ...added];
       const size = (l: string[]) => l.reduce((n, s) => n + Buffer.byteLength(s), 0);
       let bytes = size(lines);
-      if (lines.length <= MAX_EXCHANGES && bytes <= MAX_STORE_BYTES) await appendHuntFile(this.root, this.file, mine.map(line).join(''), 0o600);
+      if (lines.length <= MAX_EXCHANGES && bytes <= MAX_STORE_BYTES) await appendHuntFile(this.root, this.file, added.join(''), 0o600);
       else {
         let from = Math.max(0, lines.length - MAX_EXCHANGES * KEEP);
         bytes -= size(lines.slice(0, from));

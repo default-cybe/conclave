@@ -473,13 +473,31 @@ describe('store and HAR', () => {
     expect(statSync(join(folder(), 'exchanges.jsonl')).mode & 0o777).toBe(0o600);
   });
 
-  test('the key is in the hub home and nowhere in the hunt, and an older store loses its own', async () => {
+  test('a line the hub did not write is no traffic: made up, changed or copied from another store', async () => {
+    const [real] = await new TrafficStore(dir.dir, folder()).add([raw({ source: 'send', status: 403 })]);
+    const file = join(folder(), 'exchanges.jsonl');
+    const line = readFileSync(file, 'utf8');
+    const other = join(dir.dir, 'findings', 'other-traffic');
+    await new TrafficStore(dir.dir, other).add([raw({ source: 'send' }), raw({ source: 'send' })]);
+    writeFileSync(
+      file,
+      [
+        line,
+        `${JSON.stringify({ ...real, id: 'x2', status: 200 })}\n`,
+        line.replace('"status":403', '"status":200'),
+        `${JSON.stringify({ ...JSON.parse(line), sig: 'é'.repeat(64) })}\n`,
+        readFileSync(join(other, 'exchanges.jsonl'), 'utf8'),
+      ].join(''),
+    );
+    expect(await stored()).toEqual([real]);
+    // the next one is written and counted as if the others were not there
+    expect((await new TrafficStore(dir.dir, folder()).add([raw()]))[0].id).toBe('x2');
+    expect((await stored()).map((e) => e.id)).toEqual(['x1', 'x2']);
+  });
+
+  test('the key is in the hub home and nowhere in the hunt', async () => {
     const cookie = () => new TrafficStore(dir.dir, folder()).add([raw({ requestHeaders: [['Cookie', 'sid=session-aaa-1']] })]);
-    mkdirSync(folder(), { recursive: true });
-    writeFileSync(join(folder(), '.key'), 'o'.repeat(48));
-    writeFileSync(join(folder(), 'exchanges.jsonl'), `${JSON.stringify({ id: 'x7', ...redactExchange(raw(), 'o'.repeat(48)) })}\n`);
     const [x] = await cookie();
-    expect((await stored()).map((e) => e.id)).toEqual(['x7', 'x8']);
     const [name, ...rest] = readdirSync(join(home.dir, 'traffic-keys'));
     expect(rest).toEqual([]);
     const file = join(home.dir, 'traffic-keys', name);
@@ -487,7 +505,6 @@ describe('store and HAR', () => {
     expect(key).toMatch(/^[0-9a-f]{48}$/);
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(everything()).not.toContain(key);
-    expect(readFileSync(join(folder(), '.key'), 'utf8')).toBe('');
     expect((await cookie())[0].who).toBe(x.who);
     // the agent's own file tools are not in the sandbox
     expect(isHubPrivatePath(file)).toBe(true);
