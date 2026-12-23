@@ -23,15 +23,17 @@ import { pimFor } from '../pim/registry';
 import { watchesOf } from '../watches';
 import { readFileSync } from 'node:fs';
 import { runDelegate } from './delegate';
+import { SecurityProjects } from '../security/projects';
+import { TargetLogins } from '../security/target-logins';
 import { egressEnv, huntGate } from '../session/egress';
-import { noRoles } from '../security/traffic/roles';
+import { guardAnchor } from '../session/scope-guard';
 import { isHubSecretEnv } from '../machine/local';
 import { managedBy } from '../config/secret-names';
 import { incognitoNotice } from '../session/incognito';
 import type { DelegateRequest } from '../tools/delegate';
 import { hubKeyStore, memberKeyStore, memberSearchKeys, storeKeys } from '../tools/search-settings';
 import { accountKv } from '../people/scoped';
-import { isMember } from '../people/context';
+import { OWNER_ID, isMember } from '../people/context';
 import { checkShareable, outputsDir } from '../files/share';
 import type { BrowserManager } from '../browser/manager';
 import { loadPlaywright } from '../browser/runtime';
@@ -326,9 +328,16 @@ export class EngineToolHost implements ToolHost {
     return managedBy(name) ? undefined : this.engine.config.secretValue(name);
   }
 
-  /** The Http tools: a role's headers for a host. Role logins connect here (security/traffic/roles.ts). */
-  targetRole(label: string | undefined, host: string) {
-    return noRoles(label, host);
+  /** The Http tools: the headers of one of the project's role logins for a host (security/target-logins.ts). A subagent acts for the hunt it is in. */
+  async targetRole(label: string | undefined, host: string) {
+    const anchor = label === undefined ? undefined : guardAnchor(this.engine, this.session);
+    if (!label || !anchor || this.engine.isMemberSession(this.session) || this.engine.isMemberSession(anchor)) return undefined;
+    const project = new SecurityProjects(this.engine.repos.db, OWNER_ID).ofSession(anchor.id);
+    if (!project) return undefined;
+    const role = new TargetLogins(this.engine.repos.db, OWNER_ID, project.id, this.engine.config.paths.home).role(label, host);
+    if ('error' in role) return role;
+    if (!Object.keys(role.headers).length) return { error: `the login ${role.label} has only a password. These tools need a header such as Authorization or Cookie: ask the owner to add it on the project's Setup tab` };
+    return { label: role.label, headers: role.headers };
   }
 
   outputsDir() {

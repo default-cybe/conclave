@@ -17,7 +17,9 @@ import { builtinAgents } from '../../src/extensions/builtin-agents';
 import type { AgentDef } from '../../src/extensions/types';
 import { LocalMachine } from '../../src/machine/local';
 import { addGrant, checkGrant, grantsOf } from '../../src/security/grants';
+import { SecurityProjects } from '../../src/security/projects';
 import { parseScope } from '../../src/security/scope';
+import { TargetLogins } from '../../src/security/target-logins';
 import { check } from '../../src/security/traffic/checks';
 import { readRaw } from '../../src/security/traffic/raw';
 import type { RoleSource } from '../../src/security/traffic/roles';
@@ -199,6 +201,29 @@ describe('the gate', () => {
     grant(5, { accounts: ['alice'] });
     expect((await call(HttpSendTool, { url: live('/api/notes'), role: 'bob' })).text).toContain('not bob');
     expect((await call(HttpSendTool, { url: live('/api/notes'), role: 'alice' })).text).toContain('status 200');
+  });
+
+  test('an account may say more than the login label it stands for', async () => {
+    const c = checkGrant({ hosts: ['0.0.0.0'], requestBudget: 5, accounts: ['Alice (test tenant)'] }, [parseScope(`${SCOPE}accounts: ["Alice (test tenant)", "bob"]\n`)]);
+    if (!c.ok) throw new Error(c.why);
+    addGrant(host.repos.kv, 'hunt', c.grant);
+    expect((await call(HttpSendTool, { url: live('/api/notes'), role: 'alice' })).text).toContain('status 200');
+    expect((await call(HttpSendTool, { url: live('/api/notes'), role: 'bob' })).text).toContain('not bob');
+    expect((await call(HttpSendTool, { url: live('/api/notes'), role: 'test' })).text).toContain('not test');
+  });
+
+  test("the program's own headers go on every live request and on no lab request; raw bytes must hold them", async () => {
+    writeFileSync(join(dir.dir, 'targets', 'acme', 'scope.yaml'), `${SCOPE}headers:\n  X-Bug-Bounty: kaivo\n`);
+    grant(10);
+    await call(HttpSendTool, { url: live('/about'), headers: { 'x-bug-bounty': 'someone else' } });
+    await call(HttpRaceTool, { url: live('/about'), count: 2 });
+    expect(hits.map((h) => h.headers['x-bug-bounty'])).toEqual(['kaivo', 'kaivo', 'kaivo']);
+    await send('/about');
+    expect(hits[3].headers['x-bug-bounty']).toBeUndefined();
+    const raw = (extra = '') => call(HttpRawTool, { host: '0.0.0.0', port, raw: `GET /about HTTP/1.1\r\nHost: 0.0.0.0\r\n${extra}Connection: close\r\n\r\n` });
+    expect(await raw()).toMatchObject({ isError: true, text: expect.stringContaining('wants the header X-Bug-Bounty: kaivo') });
+    expect(hits).toHaveLength(4);
+    expect((await raw('x-bug-bounty: kaivo\r\n')).isError).toBe(false);
   });
 
   test('a member is refused, and so is a session outside a hunt', async () => {
@@ -552,6 +577,28 @@ describe('wiring', () => {
       expect(await has({ agent: 'coder' })).toEqual([]);
       const s = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd })).id)!;
       expect(await new EngineToolHost(t.engine, { session: s } as never).targetRole('alice', 'app.acme.com')).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  test("a role is the project's saved login, for its hosts only, also in a subagent of the hunt", async () => {
+    const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+    try {
+      const db = t.engine.repos.db;
+      const make = async (cwd: string, over: Record<string, unknown> = {}) => t.engine.getSession((await t.engine.createSession({ title: 's', cwd: join(t.cwd, cwd), chat: { security: true }, ...over } as never)).id)!;
+      const as = (s: Session, label: string | undefined, h = 'app.acme.com') => new EngineToolHost(t.engine, { session: s } as never).targetRole(label, h);
+      const hunt = await make('acme');
+      const other = await make('other');
+      const logins = new TargetLogins(db, 'owner', new SecurityProjects(db, 'owner').ofSession(hunt.id)!.id, t.home);
+      logins.save({ label: 'alice', hosts: ['app.acme.com'], username: 'al@acme.test', password: 'pw-only-1', headers: { Cookie: 'sid=alice-1' } });
+      logins.save({ label: 'carol', hosts: ['app.acme.com'], password: 'pw-only-2' });
+      const sub = { ...(await make('acme')), chat: undefined, agent: 'sec-tester', parentId: hunt.id } as Session;
+      for (const s of [hunt, sub]) expect(await as(s, 'Alice')).toEqual({ label: 'alice', headers: { Cookie: 'sid=alice-1' } });
+      expect(await as(hunt, undefined)).toBeUndefined();
+      const refused = [await as(hunt, 'alice', 'evil.example'), await as(hunt, 'mallory'), await as(hunt, 'carol'), await as(other, 'alice')];
+      for (const [i, why] of ['is not for evil.example', 'no login mallory', 'only a password', 'no login alice'].entries()) expect((refused[i] as { error: string }).error).toContain(why);
+      expect(JSON.stringify(refused)).not.toMatch(/alice-1|pw-only/);
     } finally {
       await t.close();
     }

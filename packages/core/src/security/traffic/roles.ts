@@ -12,6 +12,3 @@ export interface TargetRole {
 
 /** The role with this label for this host. No label: the headers every request to the host gets, if any. */
 export type RoleSource = (label: string | undefined, host: string) => Promise<TargetRole | { error: string } | undefined>;
-
-/** Until role logins are connected: no roles. */
-export const noRoles: RoleSource = async () => undefined;

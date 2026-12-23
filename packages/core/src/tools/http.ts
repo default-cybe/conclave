@@ -59,10 +59,16 @@ async function plan(input: RequestInput, gate: HuntGate, ctx: ToolContext): Prom
   const pass = await gate.peek(hostOf(url), path);
   if (!pass.allow) return { error: `the egress gateway refuses this target: ${pass.reason}` };
   const accounts = pass.grant?.accounts ?? [];
-  if (input.role && accounts.length && !accounts.includes(input.role)) return { error: `the grant covers the accounts ${accounts.join(', ')}, not ${input.role}` };
+  if (input.role && accounts.length && !accounts.some((a) => isAccount(a, input.role!))) return { error: `the grant covers the accounts ${accounts.join(', ')}, not ${input.role}` };
   const ready = await build(input, url, from, (kind, name) => ctx.host.targetSecret?.(kind, name), async (label, host) => ctx.host.targetRole?.(label, host));
-  return 'error' in ready ? ready : { store, ready, path, pass };
+  if ('error' in ready) return ready;
+  // the headers the program wants on every request, over any of the same name; lower case, as HTTP/2 needs
+  for (const [k, v] of Object.entries(pass.headers ?? {})) ready.headers[k.toLowerCase()] = v;
+  return { store, ready, path, pass };
 }
+
+/** scope.yaml may say more than the label: "tenantA (test)" is the login tenantA. */
+const isAccount = (account: string, role: string) => [account, account.trim().split(/[\s(]/)[0]].some((a) => a.toLowerCase() === role.trim().toLowerCase());
 
 const codeOf = (err: unknown) => {
   const e = err as { code?: unknown; name?: string };
@@ -279,6 +285,10 @@ Lab hosts only for unclear framing: Content-Length with Transfer-Encoding, repea
       if (!v.allow) return no(h === host ? `the egress gateway refuses this target: ${v.reason}` : `the bytes name another host, and the egress gateway refuses it: ${v.reason}`);
       passes.push(v);
     }
+    // exact bytes: the hub adds nothing, so the program's own headers must be in them
+    const sent = text.toLowerCase().split(/\r?\n/);
+    const missing = passes.flatMap((v) => Object.entries(v.headers ?? {})).find(([k, v]) => !sent.some((l) => l.replace(/\s*:\s*/, ':').trim() === `${k}:${v}`.toLowerCase()));
+    if (missing) return no(`the program wants the header ${missing[0]}: ${missing[1]} on every request (scope.yaml). Add it to the bytes`);
     const hide: string[] = [];
     const filled = fillRefs(text, (kind, name) => ctx.host.targetSecret?.(kind, name), hide);
     if ('error' in filled) return no(filled.error);
