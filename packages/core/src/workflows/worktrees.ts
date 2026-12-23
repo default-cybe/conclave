@@ -18,7 +18,7 @@
  */
 import type { Machine } from '../machine/types';
 import type { WorktreeAction, WorktreeState } from '../client/workflows';
-import { git, pathFor, shq, withCommittedBy } from '../github/git';
+import { addAll, git, pathFor, shq, withCommittedBy } from '../github/git';
 import { sha256 } from './store';
 
 export { shq };
@@ -168,7 +168,7 @@ export async function createWorktree(machine: Machine, opts: { home: string; roo
 export async function finishWorktree(machine: Machine, wt: Worktree, message: string, model?: string): Promise<{ state: WorktreeState; commit?: string; files: number }> {
   const status = await git(machine, wt.path, 'status --porcelain');
   if (status.ok && status.out) {
-    await git(machine, wt.path, 'add -A');
+    await addAll(machine, wt.path);
     // the device's own git identity authors it; Conclave only when the device has none, so git does not refuse
     const ident = await identArgs(machine, wt.path);
     const c = await git(machine, wt.path, `${ident}commit -q --no-verify -m ${shq(withCommittedBy(message, model))}`);

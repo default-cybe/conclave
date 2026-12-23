@@ -252,7 +252,7 @@ export function registerExtensionRoutes(app: Hono<HonoEnv>, ctx: ServerContext, 
     const body = await readJson<{ cwd?: unknown; trusted?: unknown }>(c);
     const cwd = requireString(body.cwd, 'cwd');
     if (typeof body.trusted !== 'boolean') throw badRequest('trusted must be a boolean');
-    const info = engine.setProjectTrust(cwd, body.trusted);
+    const info = await engine.setProjectTrust(cwd, body.trusted);
     audit(c, body.trusted ? 'trust.add' : 'trust.remove', cwd);
     changed();
     return c.json(info);

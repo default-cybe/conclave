@@ -6,7 +6,7 @@ import type { Engine } from '../engine/engine';
 import { EngineError } from '../engine/errors';
 import { newId } from '../util/ids';
 import { conclaveHome } from '../config/paths';
-import { huntFolderOf } from '../machine/hunt-folders';
+import { huntExcludes, huntFolderOf } from '../machine/hunt-folders';
 import { logger } from '../util/log';
 
 const log = logger('checkpoints');
@@ -57,6 +57,24 @@ export function shadowDir(engine: Engine, session: Session, machine: Machine, ck
   return machine.resolve(`~/.conclave/checkpoints/${key}`, '/');
 }
 
+/**
+ * The shadow repo that holds this checkpoint. One taken before its folder
+ * became a hunt's is in the hub's own repo, which the folder's sandbox does
+ * not see, so its commits are piped over: the hub's git packs them outside,
+ * and the hunt's repo is only written inside.
+ */
+async function shadowOf(engine: Engine, session: Session, machine: Machine, ckpt: Checkpoint): Promise<string> {
+  const gitDir = shadowDir(engine, session, machine, ckpt);
+  const hunt = onHub(engine, session, machine) ? huntFolderOf(session.cwd) : undefined;
+  if (!hunt || !(await ensureRepo(machine, gitDir, session.cwd))) return gitDir;
+  if ((await git(machine, gitDir, session.cwd, ['cat-file', '-e', `${ckpt.commit}^{commit}`])).code === 0) return gitDir;
+  const old = ckpt.device ? join(hubCheckpoints(engine), shadowKey('local', session.cwd)) : legacyShadowDir(engine, session.cwd);
+  const inside = (await hunt.wrap())(['env', `GIT_DIR=${gitDir}`, 'git', 'index-pack', '--stdin', '--keep'], session.cwd);
+  const res = await machine.exec(`echo ${shq(ckpt.commit)} | git pack-objects --revs --stdout -q | ${inside.map(shq).join(' ')}`, { cwd: '/', env: { GIT_DIR: old, GIT_CONFIG_NOSYSTEM: '1' }, timeoutMs: 120_000 });
+  if (res.exitCode !== 0) log.debug('checkpoint not carried over', res.stderr);
+  return gitDir;
+}
+
 function shq(s: string): string {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
@@ -88,7 +106,8 @@ async function ensureRepo(machine: Machine, gitDir: string, workTree: string): P
  * pathspec form, because git reads ":!__pycache__" as unknown magic "_".
  */
 const SKIP = ['node_modules', '.git', 'target', 'dist', '.venv', '__pycache__'];
-const SKIP_SPECS = SKIP.map((d) => `:(exclude)${d}`);
+/** The hunt folders below this one are left out too (machine/hunt-folders.ts). */
+const skipSpecs = (machine: Machine, cwd: string) => [...SKIP.map((d) => `:(exclude)${d}`), ...(machine.id === 'local' ? huntExcludes(cwd) : [])];
 
 /** Snapshot the session's folder. Returns the checkpoint, or undefined when none was taken. */
 export async function takeCheckpoint(engine: Engine, session: Session, machine: Machine): Promise<Checkpoint | undefined> {
@@ -100,7 +119,7 @@ export async function takeCheckpoint(engine: Engine, session: Session, machine: 
   const gitDir = shadowDir(engine, session, machine);
   if (!(await ensureRepo(machine, gitDir, session.cwd))) return undefined;
   // do not snapshot giant or vendored trees
-  const add = await git(machine, gitDir, session.cwd, ['add', '-A', '--', '.', ...SKIP_SPECS], 30_000);
+  const add = await git(machine, gitDir, session.cwd, ['add', '-A', '--', '.', ...skipSpecs(machine, session.cwd)], 30_000);
   if (add.code !== 0) {
     log.debug('checkpoint add failed', add.stderr);
     return undefined;
@@ -213,7 +232,7 @@ export function parseRawDiff(out: string): ChangedFile[] {
  * git could not tell.
  */
 export async function changesSince(engine: Engine, session: Session, machine: Machine, ckpt: Checkpoint, signal?: AbortSignal): Promise<ChangedFile[] | undefined> {
-  const gitDir = shadowDir(engine, session, machine, ckpt);
+  const gitDir = await shadowOf(engine, session, machine, ckpt);
   const script = [
     'set -e',
     'd=$(mktemp -d "${TMPDIR:-/tmp}/conclave-index-XXXXXX")',
@@ -222,7 +241,7 @@ export async function changesSince(engine: Engine, session: Session, machine: Ma
     // index, so a same-size edit in the second the snapshot was taken is hashed again, not missed
     'if [ -f "$GIT_DIR/index" ]; then cp -p "$GIT_DIR/index" "$d/index"; fi',
     'export GIT_INDEX_FILE="$d/index"',
-    `git add -A -- . ${SKIP_SPECS.map(shq).join(' ')}`,
+    `git add -A -- . ${skipSpecs(machine, session.cwd).map(shq).join(' ')}`,
     `git diff --cached --raw -z --no-renames --no-abbrev ${shq(ckpt.commit)}`,
   ].join('\n');
   try {
@@ -248,7 +267,7 @@ const TREE_PREFIX = 'conclave-before-';
  * out. Returns the temp folder's path; removeTree deletes it.
  */
 export async function treeAt(engine: Engine, session: Session, machine: Machine, ckpt: Checkpoint, overlay: string[], signal?: AbortSignal): Promise<string | undefined> {
-  const gitDir = shadowDir(engine, session, machine, ckpt);
+  const gitDir = await shadowOf(engine, session, machine, ckpt);
   const copies = overlay.map((rel) => {
     const dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
     return `${dir ? `mkdir -p "$d"/${shq(dir)} && ` : ''}cp -- ${shq(rel)} "$d"/${shq(rel)}`;
@@ -291,7 +310,7 @@ export async function restoreCheckpoint(engine: Engine, session: Session, machin
     const name = engine.devices.list().find((d) => d.id === ckpt.device)?.name ?? ckpt.device;
     throw new EngineError(409, `This checkpoint is on ${name} at ${ckpt.root}. Move the session back there to restore it.`);
   }
-  const gitDir = shadowDir(engine, session, machine, ckpt);
+  const gitDir = await shadowOf(engine, session, machine, ckpt);
   // snapshot current state first so a restore is itself undoable
   await takeCheckpoint(engine, session, machine);
   const res = await git(machine, gitDir, session.cwd, ['restore', '--source', ckpt.commit, '--worktree', '--', '.'], 30_000);
