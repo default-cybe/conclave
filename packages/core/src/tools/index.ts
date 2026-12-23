@@ -49,6 +49,8 @@ import { GenerateImageTool } from './generate-image';
 import { BugListTool, BugSaveTool, BugDeleteTool } from './bugs';
 import { SecurityProjectTool } from './security-project';
 import { LlmProbeTool } from './llm-probe';
+import { HttpRaceTool, HttpRawTool, HttpSendTool } from './http';
+import { TrafficTool } from './traffic';
 
 export * from './types';
 export { shellRegistry, ShellRegistry, type ShellInfo } from './shells';
@@ -207,6 +209,11 @@ const BUILTINS: Tool[] = [
   SecurityProjectTool,
   // probes for LLM apps in a hunt (security/llm-probe/), appended so the cached order stays
   LlmProbeTool,
+  // requests to a hunt's target and their record (security/traffic/)
+  HttpSendTool,
+  HttpRaceTool,
+  HttpRawTool,
+  TrafficTool,
 ] as Tool[];
 
 const BY_NAME = new Map(BUILTINS.map((t) => [t.name, t]));
@@ -228,7 +235,7 @@ export function toolByName(name: string): Tool | undefined {
  * rule with content ("Bash(zpool status -x)") brings one back, and then only
  * the calls that rule covers run without asking.
  */
-export const UNTRUSTED_DENY = ['ShowSurface', 'Bash', 'BashOutput', 'KillShell', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'MemorySave', 'MemoryForget', 'ScheduleRoutine', 'GoalList', 'GoalGet', 'GoalCreate', 'GoalUpdate', 'GoalLog', 'BugList', 'BugSave', 'BugDelete', 'SecurityProject', 'LlmProbe', 'DayPlan', 'ProactivePrefs', 'Workflow', 'WorkflowStatus', 'SessionSearch', 'SessionRead', 'SkillManage', 'PlaceSearch', 'PlaceDetails', 'Directions', 'MapImage', 'CalendarList', 'CalendarFreeBusy', 'CalendarEvent', 'MailDraft', 'WatchCreate', 'Delegate', 'ShareFile', 'RenderFile', 'Capture', 'ReadPost', 'SaveInspiration', 'GenerateImage', 'preview_start'];
+export const UNTRUSTED_DENY = ['ShowSurface', 'Bash', 'BashOutput', 'KillShell', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'MemorySave', 'MemoryForget', 'ScheduleRoutine', 'GoalList', 'GoalGet', 'GoalCreate', 'GoalUpdate', 'GoalLog', 'BugList', 'BugSave', 'BugDelete', 'SecurityProject', 'LlmProbe', 'HttpSend', 'HttpRace', 'HttpRaw', 'Traffic', 'DayPlan', 'ProactivePrefs', 'Workflow', 'WorkflowStatus', 'SessionSearch', 'SessionRead', 'SkillManage', 'PlaceSearch', 'PlaceDetails', 'Directions', 'MapImage', 'CalendarList', 'CalendarFreeBusy', 'CalendarEvent', 'MailDraft', 'WatchCreate', 'Delegate', 'ShareFile', 'RenderFile', 'Capture', 'ReadPost', 'SaveInspiration', 'GenerateImage', 'preview_start'];
 
 /** Tools an untrusted session keeps without naming them: they touch nothing outside the session. */
 export const UNTRUSTED_SAFE = ['TodoWrite', 'AskUserQuestion', 'ReadToolOutput', 'EnterPlanMode', 'ExitPlanMode', 'StructuredOutput'];

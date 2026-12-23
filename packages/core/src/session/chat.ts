@@ -106,7 +106,7 @@ export function sessionAllowsTool(s: Pick<Session, 'kind' | 'chat' | 'parentId' 
   // only a session of a security project has one to read (security/project-desk.ts sessionProject checks the rest)
   if (name === 'SecurityProject' && (s.kind || !s.chat?.security || s.parentId || s.incognito)) return false;
   // Security sessions only; a subagent's chain is checked when it runs (session/egress.ts huntGate)
-  if (name === 'LlmProbe' && !s.chat?.security && !s.parentId && s.agent !== 'security') return false;
+  if (['LlmProbe', 'HttpSend', 'HttpRace', 'HttpRaw', 'Traffic'].includes(name) && !s.chat?.security && !s.parentId && s.agent !== 'security') return false;
   const chat = chatSettings(s);
   if (chat) return chatAllowsTool(chat, name);
   // an agent session: only the memory switches (its web tools stay)

@@ -43,9 +43,9 @@ export type Exchange = { status: number; reply: Reply } | { status: number; erro
 const REQUEST_MS = 60_000;
 const MAX_BYTES = 1024 * 1024;
 const PATH = /^(?:[\w$-]+|\[\d+\])(?:\.[\w$-]+|\[\d+\])*$/;
-const REF = /\$\{(env|secret):([A-Za-z0-9_.-]+)\}/g;
+export const REF = /\$\{(env|secret):([A-Za-z0-9_.-]+)\}/g;
 // Host would name another vhost than the one the gateway checked; the rest is the client's own framing
-const OWN_HEADERS = /^(?:host|content-length|transfer-encoding|connection|upgrade|te|trailer|expect|proxy-.*)$/i;
+export const OWN_HEADERS = /^(?:host|content-length|transfer-encoding|connection|upgrade|te|trailer|expect|proxy-.*)$/i;
 const OPEN_HEADERS = /^(?:accept.*|content-type|user-agent|origin|referer)$/i;
 
 const keysOf = (path: string) => path.match(/[^.[\]]+/g) ?? [];
@@ -176,7 +176,7 @@ export function readReply(raw: string, contentType: string, t: Pick<Target, 'rep
   return text === undefined && !tools ? { error: `the reply has nothing at ${t.replyPath}` } : { text: (text ?? '').slice(0, MAX_REPLY), tools: tools.slice(0, MAX_REPLY) };
 }
 
-async function readCapped(res: Response): Promise<string> {
+export async function readCapped(res: Response): Promise<string> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (res.body) {

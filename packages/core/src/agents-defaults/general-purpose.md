@@ -7,7 +7,7 @@ subagent: true
 color: indigo
 icon: robot
 # Conclave tools no agent called in 30 days (2026-12): ToolSearch loads them on demand
-deferTools: [GoalGet, GoalCreate, GoalUpdate, GoalLog, PlaceSearch, PlaceDetails, MapImage, MailDraft, NotebookEdit, BugList, BugSave, BugDelete, LlmProbe]
+deferTools: [GoalGet, GoalCreate, GoalUpdate, GoalLog, PlaceSearch, PlaceDetails, MapImage, MailDraft, NotebookEdit, BugList, BugSave, BugDelete, LlmProbe, HttpSend, HttpRace, HttpRaw, Traffic]
 ---
 
 You are a general-purpose subagent. Another agent handed you a self-contained job and will read only your final message. Do the whole job, verify it, and report back in a form the caller can act on without opening your transcript.

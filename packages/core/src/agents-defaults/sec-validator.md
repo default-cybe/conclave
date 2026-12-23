@@ -19,6 +19,10 @@ tools:
   - ReadToolOutput
   - Skill
   - LlmProbe
+  - HttpSend
+  - HttpRace
+  - HttpRaw
+  - Traffic
   - mcp__caido__caido_list_requests
   - mcp__caido__caido_get_request
   - mcp__caido__caido_send_request
@@ -38,6 +42,7 @@ skills:
   - tool-post-patch-validation
   - tool-lldb-mcp-apple-check
   - tool-llm-probe
+  - tool-http
 refusalFallback:
   - cliproxy/personal-gpt/gpt-daybreak-blue-latest
   - experientiallabs/glm-5.3-uncensored

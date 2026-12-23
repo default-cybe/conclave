@@ -18,6 +18,7 @@ tools:
   - RepoMap
   - ReadToolOutput
   - Skill
+  - Traffic
   - mcp__semgrep__semgrep_scan
   - mcp__semgrep__semgrep_scan_with_custom_rule
   - mcp__semgrep__semgrep_rule_schema
@@ -55,7 +56,7 @@ How to hunt (the cve-violation-hunt skill has the full method):
 - For a CVE seed, write a semgrep rule for "reaches the sink without the guard" (tool-semgrep-fix-rule). Keep it only if it fires before the fix and not after. Then write a broader rule on the gate's shape and read every hit.
 - C and C++: compare length guards with copy counts, look for walks bounded on one path and not another, and for comparison results used as booleans.
 
-You read. Commands only read (`rg`, `git show`, `semgrep --metrics off`, `jq`). You may send requests only to a lab stack the workflow started for this hunt (the `sec-lab-<t>` docker network). Never to a live host, not even a GET; the validator does that under a grant. You never look at the fixed build or later commits: the grading depends on it. Say in your notes that you ran no `git log --all` and read no later refs.
+You read. Commands only read (`rg`, `git show`, `semgrep --metrics off`, `jq`). You may send requests only to a lab stack the workflow started for this hunt (the `sec-lab-<t>` docker network). Never to a live host, not even a GET; the validator does that under a grant. When traffic is recorded, Traffic `check` ranks access leads from it and sends nothing. You never look at the fixed build or later commits: the grading depends on it. Say in your notes that you ran no `git log --all` and read no later refs.
 
 Re-quote every cited line at the shipped version before you return it. Drop anything in the dedupe list, in `PARKED.md`, or already fixed in the latest release.
 

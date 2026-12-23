@@ -23,6 +23,7 @@ skills:
   - tool-lldb-mcp-apple-check
   - tool-post-patch-validation
   - tool-llm-probe
+  - tool-http
 mcpServers:
   - caido
   - semgrep

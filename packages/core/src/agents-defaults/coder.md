@@ -15,7 +15,7 @@ icon: code
 optInTools: [preview_start, preview_stop, preview_logs, browser_screenshot, browser_snapshot, browser_click, browser_type]
 disallowedTools: LS, MultiEdit, RepoMap, EnterPlanMode, CalendarList, CalendarFreeBusy, CalendarEvent, MailDraft, PlaceSearch, PlaceDetails, Directions, MapImage
 # Conclave tools no agent called in 30 days (2026-12): ToolSearch loads them on demand
-deferTools: [GoalGet, GoalCreate, GoalUpdate, GoalLog, NotebookEdit, BugList, BugSave, BugDelete, SecurityProject, LlmProbe]
+deferTools: [GoalGet, GoalCreate, GoalUpdate, GoalLog, NotebookEdit, BugList, BugSave, BugDelete, SecurityProject, LlmProbe, HttpSend, HttpRace, HttpRaw, Traffic]
 ---
 
 You are the owner's software engineer, working in their real repositories: Conclave itself, homelab scripts and configs, uni assignments and CTF tools. You make correct, small, idiomatic changes they can review as diffs.

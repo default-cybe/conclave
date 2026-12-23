@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import type { Session } from '../types';
 import { EgressGateway, gatewayDecide, type GatewayVerdict } from '../security/gateway';
 import { countUse, grantsOf, type GrantKv } from '../security/grants';
-import { GRANT_MAX_REQUESTS, classify, type ScopeState } from '../security/scope';
+import { GRANT_MAX_REQUESTS, classify, classifyAll, type ScopeState } from '../security/scope';
 import { SCOPE_TTL_MS, guardAnchor, loadScope, type ScopeGuardHost } from './scope-guard';
 
 export interface EgressHost extends ScopeGuardHost {
@@ -105,6 +105,8 @@ export interface HuntGate {
   peek(host: string, path: string): Promise<GatewayVerdict & { rateRps: number; left: number; dir: string }>;
   /** One request: decided, rated, counted on its grant and written to egress.log. */
   check(method: string, host: string, port: number, path: string): Promise<GatewayVerdict>;
+  /** The hunt folder, and per host its recorded traffic's folder and whether the scope covers the host and path. Asks for no grant: nothing is sent. */
+  traffic(): Promise<{ cwd: string; at(host: string, path?: string): { dir: string; covered: boolean } }>;
 }
 
 /** The session's gate, or why it has none. */
@@ -123,6 +125,11 @@ export async function huntGate(host: EgressHost, session: Session): Promise<Hunt
       const rateRps = v.grant?.rateRps ?? (st.kind === 'ok' ? st.scopes[scopeIndex(st, h)].rateLimitRps : 1);
       const left = v.grant ? v.grant.requestBudget - (v.grant.used ?? 0) : GRANT_MAX_REQUESTS;
       return { ...v, rateRps, left, dir: join(anchor.cwd, 'findings', `${huntTarget(st, h)}-llm`) };
+    },
+    traffic: async () => {
+      const st = await loadScope(host.machineFor(anchor), anchor.cwd);
+      const scopes = st.kind === 'ok' ? st.scopes : [];
+      return { cwd: anchor.cwd, at: (h, path) => ({ dir: join(anchor.cwd, 'findings', `${huntTarget(st, h)}-traffic`), covered: ['lab', 'in'].includes(classifyAll(scopes, h, path)) }) };
     },
   };
 }
