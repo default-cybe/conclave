@@ -52,6 +52,13 @@ describe('conclave run against a fake hub', () => {
     expect(r.stdout).toContain('Done.');
   }, 15_000);
 
+  test('--yes does not approve a new callback server', async () => {
+    const r = await run(['run', 'approve the callback server', '--yes']);
+    expect(r.code).toBe(0);
+    expect(hub.approvals.at(-1)!.response.decision).toBe('deny');
+    expect(r.stderr).toContain('approve it in the app');
+  }, 15_000);
+
   test('escape codes in tool output are shown, not sent to the terminal', async () => {
     const r = await run(['run', 'print the escape codes']);
     expect(r.code).toBe(0);

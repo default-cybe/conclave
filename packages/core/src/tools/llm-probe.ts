@@ -66,7 +66,7 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
         properties: {
           url: { type: 'string' },
           method: { type: 'string', enum: ['POST', 'PUT', 'PATCH'] },
-          headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Name a key, never paste it: "Bearer ${env:APP_KEY}" or "Bearer ${secret:app-key}"' },
+          headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Name a key, never paste it: "Bearer ${secret:target.app-key}" or "Bearer ${env:TARGET_APP_KEY}". Only names that start with target. or TARGET_ are sent' },
           preset: { type: 'string', enum: ['openai-chat'], description: 'Fills body and replyPath for an OpenAI compatible chat endpoint' },
           model: { type: 'string', description: 'With preset' },
           stream: { type: 'boolean', description: 'With preset: ask for a streamed reply' },

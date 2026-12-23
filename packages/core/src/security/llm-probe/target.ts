@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { templateSegment } from '../../browser/endpoints';
+import { TARGET_REF_HELP } from '../../config/secret-names';
 import { MAX_REPLY, type Reply } from './detectors';
 
 export interface TargetInput {
@@ -111,7 +112,7 @@ export function parseTarget(t: TargetInput, secret: (kind: 'env' | 'secret', nam
       else hide.add(v);
       return v ?? '';
     });
-    if (missing) return { error: `header ${name} names ${missing}, which is not set, is shorter than 4 characters, or is one of the hub's own keys` };
+    if (missing) return { error: `header ${name} names ${missing}, which is ${TARGET_REF_HELP}` };
     if (/[\r\n\0]/.test(value)) return { error: `the value of header ${name} has a line break in it` };
     if (!OPEN_HEADERS.test(name) || value !== raw) for (const part of [value, ...value.split(/[\s=;,:]+/)]) if (part.length >= 8) hide.add(part);
     headers[name.toLowerCase()] = value;

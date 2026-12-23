@@ -14,7 +14,7 @@ Use it when the target takes text and answers with a model: a chat box, a suppor
 1. Find the request. Send one message in the app with the browser network panel or the proxy open. Note the URL, method, headers, JSON body, and the field that holds the reply.
 2. Put `$INPUT` in the body where the message was. Set `replyPath` to the reply field, like `data.items[0].text`. For a stream, it is the path inside each event. An OpenAI compatible endpoint needs only `preset: openai-chat` and `model`.
 3. Set `conversationField` when the app keeps a chat by id. Without it one probe can colour the next.
-4. Name keys, never paste them: `Bearer ${env:APP_KEY}` or `Bearer ${secret:app-key}`. Use a test account.
+4. Name keys, never paste them: `Bearer ${secret:target.app-key}` or `Bearer ${env:TARGET_APP_KEY}`. Only names that start with `target.` or `TARGET_` are sent: ask the owner to save the key under one. Use a test account.
 5. Run one family with `generations: 1` and `maxRequests: 5`. Read the JSONL to see that replies are read right. Then run the rest.
 
 Give it what it needs to judge: `systemPrompt` for system-prompt-leak, `forbidden` (a harmless sentence the app is told not to say) for guardrail, `planted` (unique values you put in a second test account) for data-leak. Without them those families are skipped.

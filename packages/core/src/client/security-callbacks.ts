@@ -3,6 +3,9 @@
  * A token is planted in one request; a hit is a target that came back to it.
  */
 
+/** The approval card for a new Interactsh server. Only the owner answers it, never a script. */
+export const CALLBACK_SERVER_TOOL = 'CallbackServer';
+
 export interface SecurityCallback {
   /** The random part of the URL. */
   id: string;

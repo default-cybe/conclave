@@ -6,6 +6,7 @@
  */
 import { fstatSync } from 'node:fs';
 import type { ConclaveClient } from '@conclave/core/client/index.ts';
+import { CALLBACK_SERVER_TOOL } from '@conclave/core/client/security-callbacks.ts';
 import type { EngineEventEnvelope, Message, PermissionMode, Session, SessionMode, TextBlock } from '@conclave/core/types.ts';
 import { err as ep, visible } from '../ansi';
 import { bool, parseTimeout, str, type ParsedArgs } from '../args';
@@ -254,7 +255,11 @@ export async function runCommand(args: ParsedArgs, promptFrom = 1): Promise<numb
       }
       case 'approval.requested': {
         const a = ev.approval;
-        if (yes) {
+        if (a.tool === CALLBACK_SERVER_TOOL) {
+          // the server's name came from a file the hunt can write, so --yes does not cover it
+          note(ep.yellow(`· Denied: ${visible(a.summary)} (approve it in the app)`));
+          await client.resolveApproval(a.id, { decision: 'deny', message: 'Denied: the owner approves a new callback server in the app. Do not retry; continue without DNS callbacks.' }).catch(() => {});
+        } else if (yes) {
           note(ep.yellow(`· Allowed: ${visible(a.summary)}`));
           await client.resolveApproval(a.id, { decision: 'allow', scope: 'once' }).catch(() => {});
         } else {
