@@ -9,7 +9,7 @@ struct ProjectSetup: View {
     let d: SecurityProjectDetail
     let editBrief: () -> Void
     let save: (SecurityProjectPatch) async -> String?
-    @State private var form: LoginForm.Start?
+    @State private var form: RoleLoginForm.Start?
     @State private var removing: SecurityLogin?
     @State private var error: String?
 
@@ -36,7 +36,7 @@ struct ProjectSetup: View {
         }
         .frame(maxWidth: 720, alignment: .leading)
         .sheet(item: $form) { start in
-            LoginForm(login: start.login) { await hub.securityProjects.saveLogin(d.project.id, $0, loginId: start.login?.id) }
+            RoleLoginForm(login: start.login) { await hub.securityProjects.saveLogin(d.project.id, $0, loginId: start.login?.id) }
         }
         .alert("Remove the login \(removing?.label ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { l in
             Button("Remove", role: .destructive) { Task { error = await hub.securityProjects.removeLogin(d.project.id, l) } }
@@ -161,7 +161,7 @@ extension View {
 }
 
 /// A label over its field, with help under it, or what is wrong.
-struct FormField<Content: View>: View {
+struct DeskField<Content: View>: View {
     let label: String
     var optional = false
     var help: String?
@@ -207,7 +207,7 @@ struct DeskForm<Content: View>: View {
 
 /// Add or edit a role login. The secret fields take no part in state restoration (plain @State) and name
 /// themselves as one-time codes, so iOS does not offer to keep a target's password in iCloud Keychain.
-struct LoginForm: View {
+struct RoleLoginForm: View {
     struct Start: Identifiable {
         let login: SecurityLogin?
         var id: String { login?.id ?? "new" }
@@ -238,16 +238,16 @@ struct LoginForm: View {
 
     var body: some View {
         DeskForm(title: login.map { "Edit \($0.label)" } ?? "Add login", action: "Save", busy: busy ? "Saving" : nil, submit: { Task { await submit() } }) {
-            FormField(label: "Label", help: "One word for the role, like viewer or tenant-b.", error: wrong(.label)) {
+            DeskField(label: "Label", help: "One word for the role, like viewer or tenant-b.", error: wrong(.label)) {
                 TextField("Label", text: $label, prompt: Text("viewer")).plainEntry().deskField().accessibilityIdentifier("login-label")
             }
-            FormField(label: "Hosts", help: "One per line. The login is sent to these only.", error: wrong(.hosts)) {
+            DeskField(label: "Hosts", help: "One per line. The login is sent to these only.", error: wrong(.hosts)) {
                 TextField("Hosts", text: $hosts, prompt: Text(verbatim: "app.acme.test"), axis: .vertical).lineLimit(2...6).plainEntry().deskField()
             }
-            FormField(label: "Username", optional: true) {
+            DeskField(label: "Username", optional: true) {
                 TextField("Username", text: $username, prompt: Text("")).plainEntry().deskField()
             }
-            FormField(label: "Password", optional: login?.password != true,
+            DeskField(label: "Password", optional: login?.password != true,
                       help: login?.password != true ? nil : dropPassword ? "The saved password is removed when you save." : "A password is saved. Type a new one to replace it.") {
                 SecureField("Password", text: $password, prompt: Text(login?.password == true ? "Leave empty to keep it" : "")).secretEntry().deskField().disabled(dropPassword)
                     .accessibilityIdentifier("login-password")
@@ -264,7 +264,7 @@ struct LoginForm: View {
     private var headerFields: some View {
         let saved = login?.headers ?? []
         let names = saved.joined(separator: ", ")
-        return FormField(label: "Headers", optional: saved.isEmpty,
+        return DeskField(label: "Headers", optional: saved.isEmpty,
                          help: saved.isEmpty ? nil : headers == nil ? "Saved: \(names). The values stay on the hub." : "Saving replaces all the saved headers: \(names).",
                          error: wrong(.headers)) {
             ForEach(headers ?? []) { h in
@@ -347,9 +347,9 @@ struct ProjectEditForm: View {
     var body: some View {
         DeskForm(title: what == .name ? "Rename project" : "Edit brief", action: "Save", busy: busy ? "Saving" : nil, submit: { Task { await submit() } }) {
             if what == .name {
-                FormField(label: "Name", help: "Bugs are matched to the project by this name.", error: error) { TextField("Name", text: $text).deskField() }
+                DeskField(label: "Name", help: "Bugs are matched to the project by this name.", error: error) { TextField("Name", text: $text).deskField() }
             } else {
-                FormField(label: "What every chat of this project is told", help: "New chats start with it.", error: error) {
+                DeskField(label: "What every chat of this project is told", help: "New chats start with it.", error: error) {
                     TextField("Brief", text: $text, prompt: Text("The goal, the test accounts to use, what to leave alone."), axis: .vertical).lineLimit(8...16).deskField()
                 }
             }
@@ -393,10 +393,10 @@ struct NewProjectForm: View {
 
     var body: some View {
         DeskForm(title: "New project", action: "Create", busy: busy ? "Creating" : nil, submit: { Task { await create() } }) {
-            FormField(label: "Name", error: wrong(.name)) {
+            DeskField(label: "Name", error: wrong(.name)) {
                 TextField("Name", text: $name, prompt: Text(verbatim: "Acme Invoices")).autocorrectionDisabled().deskField().accessibilityIdentifier("project-name")
             }
-            FormField(label: "Device and folder", help: "Every Security chat in this folder belongs to the project.", error: wrong(.folder)) {
+            DeskField(label: "Device and folder", help: "Every Security chat in this folder belongs to the project.", error: wrong(.folder)) {
                 Menu {
                     Picker("Device", selection: $device) { ForEach(computers) { Text(verbatim: FolderWords.placeName($0)).tag($0.id) } }
                 } label: {
@@ -413,14 +413,14 @@ struct NewProjectForm: View {
                     Button("Browse") { browsing = true }.buttonStyle(CVButton(look: .outline, height: 44))
                 }
             }
-            FormField(label: "In scope", optional: true, error: wrong(.inside)) {
+            DeskField(label: "In scope", optional: true, error: wrong(.inside)) {
                 TextField("In scope", text: $inside, prompt: Text(verbatim: "app.acme.test\n*.api.acme.test"), axis: .vertical).lineLimit(2...8).plainEntry().deskField()
             }
-            FormField(label: "Out of scope", optional: true,
+            DeskField(label: "Out of scope", optional: true,
                       help: "One host per line. A host that is not listed is asked about before any call, and a scope.yaml already in the folder is kept as it is.", error: wrong(.outside)) {
                 TextField("Out of scope", text: $outside, prompt: Text(verbatim: "pay.acme.test"), axis: .vertical).lineLimit(2...8).plainEntry().deskField()
             }
-            FormField(label: "What every chat of this project is told", optional: true, error: wrong(.brief)) {
+            DeskField(label: "What every chat of this project is told", optional: true, error: wrong(.brief)) {
                 TextField("Brief", text: $brief, prompt: Text("The goal, the test accounts to use, what to leave alone."), axis: .vertical).lineLimit(3...10).deskField()
             }
             if let p = problem, p.at == .hub {
