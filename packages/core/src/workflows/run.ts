@@ -1524,6 +1524,11 @@ export class LiveRun {
           return g && !g.revokedAt && Date.now() < g.expiresAt ? Math.max(0, g.requestBudget - (g.used ?? 0)) : 0;
         });
       },
+      // findings of the project the owner fixed or dismissed, for a hunt not to report again
+      closedFindings: () =>
+        this.hostCall('check', 'findings: closed ones', { closedFindings: true }, parentSeq, async () =>
+          ((await this.securityProject()?.read())?.findings ?? []).filter((f) => f.status).map((f) => ({ title: f.title, where: f.location, entry: f.entry ?? '', huntClass: f.huntClass ?? '', cwe: f.cwe ?? '', status: f.status, reason: f.statusReason ?? '' })),
+        ),
       // journaled like the ledger: a resumed run sees what its first attempt saw
       testsRead: () => this.hostCall('check', 'tests: read', { testsRead: true }, parentSeq, async () => (await this.securityProject()?.read())?.tests ?? []),
       testsWrite: (p: unknown) => {

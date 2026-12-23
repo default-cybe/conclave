@@ -146,10 +146,10 @@ async function readRaw(path: string, stdin: AsyncIterable<Buffer | string> & { i
 
 const SEVERITIES = ['high', 'medium', 'low'] as const;
 
-/** Confirmed findings at or above a severity. One recorded without a severity counts, so a gate never passes on a gap. */
+/** Confirmed findings at or above a severity that nobody fixed or dismissed. One recorded without a severity counts, so a gate never passes on a gap. */
 export function atOrAbove(rows: ReviewRow[], level: (typeof SEVERITIES)[number]): ReviewRow[] {
   const from = SEVERITIES.indexOf(level);
-  return rows.filter((r) => r.state === 'confirmed' && (!r.severity || SEVERITIES.indexOf(r.severity) <= from));
+  return rows.filter((r) => r.state === 'confirmed' && !r.status && (!r.severity || SEVERITIES.indexOf(r.severity) <= from));
 }
 
 const folder = (cwd: string) => cwd.replace(/(?<=.)[\\/]+$/, '');
@@ -168,9 +168,9 @@ async function mustExist(api: ReviewApi, items: ReviewRow[], sessionId: string |
 /** A file name in a location. Without a folder it needs a code extension: api.test:443 is a host and its port. */
 const FILE = /[\\/]|\.(?:[cm]?[jt]sx?|py|rb|php|go|rs|java|kts?|swift|c|cc|cpp|h|hpp|mm?|cs|scala|sh|sql|html?|vue|svelte|css|json|ya?ml|toml|xml|tf|gradle|lua|pl|exs?|erl|dart|sol|proto|graphql|env|conf|ini|properties|jsp|aspx?|cshtml|erb|ejs|hbs|twig)$|^(?:dockerfile|makefile)$/i;
 
-/** SARIF 2.1.0 for code scanning tools. A refuted finding is left out; a partial one says it is not proven. */
+/** SARIF 2.1.0 for code scanning tools. A refuted, fixed or dismissed finding is left out; a partial one says it is not proven. */
 export function toSarif(rows: ReviewRow[]) {
-  const kept = rows.filter((r) => r.state !== 'refuted');
+  const kept = rows.filter((r) => r.state !== 'refuted' && !r.status);
   const ruleOf = (r: ReviewRow) => r.cwe || r.huntClass || 'finding';
   return {
     $schema: 'https://json.schemastore.org/sarif-2.1.0.json',
@@ -198,7 +198,7 @@ export function toSarif(rows: ReviewRow[]) {
 }
 
 function rowLine(r: ReviewRow): string[] {
-  return [r.id, r.state, truncate(clean(r.title) || 'Untitled finding', 40), truncate(clean(r.location), 30), truncate(clean(r.sessionTitle), 24), String(r.revision), relativeTime(r.createdAt)];
+  return [r.id, r.status ?? r.state, truncate(clean(r.title) || 'Untitled finding', 40), truncate(clean(r.location), 30), truncate(clean(r.sessionTitle), 24), String(r.revision), relativeTime(r.createdAt)];
 }
 const HEADER = ['ID', 'STATE', 'TITLE', 'LOCATION', 'SESSION', 'REV', 'RECORDED'];
 

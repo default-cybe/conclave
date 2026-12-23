@@ -362,6 +362,15 @@ const knownIds = new Set(known.concat(parkedBefore).map((k) => lib.ledger.id(k))
 const before = kept.length
 kept = kept.filter((l) => !closed.has(lib.ledger.id(l.title)) && !knownIds.has(lib.ledger.id(l.title)))
 if (before > kept.length) log('Dropped ' + (before - kept.length) + ' leads already in the ledger, the catalogue or PARKED.md')
+// closed on the desk: a dismissed finding is not reported again, a fixed one that is back is a regression and stays
+const done = await lib.closedFindings()
+const twinOf = (l, status) => done.find((d) => d.status === status && (lib.ledger.id(d.title) === lib.ledger.id(l.title) || (d.huntClass && d.huntClass === l.huntClass && d.entry && d.entry === l.entry)))
+kept = kept.filter((l) => {
+  const d = twinOf(l, 'dismissed')
+  if (d) log('Dropped ' + l.title + ': the owner dismissed ' + d.title + ' (' + d.reason + ')')
+  else if (twinOf(l, 'fixed')) log('Back after a fix: ' + l.title)
+  return !d
+})
 const leads = kept.map((l, i) => Object.assign({}, l, { n: i + 1, id: lib.ledger.id(l.title), status: 'open' }))
 
 // ----- 5. Refute: one sec-refuter call per lead; its assumptions feed the proof plan, its votes never confirm -----

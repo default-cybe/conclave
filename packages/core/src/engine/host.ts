@@ -16,7 +16,7 @@ import { reminder } from '../session/transcript';
 import { assistantFor } from '../assistant/registry';
 import { BugStore } from '../review/bugs';
 import { callbacksOf } from '../security/callback-desk';
-import { sessionProject } from '../security/project-desk';
+import { huntProject, sessionProject } from '../security/project-desk';
 import { workflowsOf } from '../workflows/attached';
 import { mapsOf } from '../maps/registry';
 import { pimFor } from '../pim/registry';
@@ -215,7 +215,8 @@ export class EngineToolHost implements ToolHost {
   }
 
   get securityProject() {
-    return sessionProject(this.engine, this.session, this.engine.isUntrusted(this.session));
+    const untrusted = this.engine.isUntrusted(this.session);
+    return sessionProject(this.engine, this.session, untrusted) ?? huntProject(this.engine, this.session, guardAnchor(this.engine, this.session), untrusted);
   }
 
   get workflows() {

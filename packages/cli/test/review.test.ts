@@ -129,6 +129,14 @@ describe('conclave review', () => {
     await expect(run(fake(Array.from({ length: 60 }, () => row({ state: 'partial' })), 1).api, ['--fail-on', 'high'])).rejects.toThrow('Too many findings');
   });
 
+  test('a fixed or dismissed finding fails no gate and is not exported', async () => {
+    const f = fake([row({ severity: 'high', status: 'fixed' }), row({ severity: 'high', status: 'dismissed', statusReason: 'by design' })]);
+    expect(await run(f.api, ['--fail-on', 'low'])).toBe(0);
+    expect(stdout).toContain('dismissed');
+    await run(f.api, ['--sarif']);
+    expect(JSON.parse(stdout).runs[0].results).toEqual([]);
+  });
+
   test('--fail-on: a filter that names nothing is an error, a clean target passes', async () => {
     const f = fake([row({ severity: 'high' })]);
     for (const bad of [['--session', 's9'], ['--device', 'latpop'], ['--cwd', '/code/ap'], ['--session', 's0', '--device', 'latpop'], ['--session', 's1', '--cwd', '/code/ap']]) {

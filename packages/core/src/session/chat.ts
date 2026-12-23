@@ -103,8 +103,8 @@ export function chatUsesMemory(s: Pick<Session, 'kind' | 'chat'>): boolean {
  * switches, an agent session's memory switch. Everything else is allowed.
  */
 export function sessionAllowsTool(s: Pick<Session, 'kind' | 'chat' | 'parentId' | 'incognito' | 'agent'>, name: string): boolean {
-  // only a session of a security project has one to read (security/project-desk.ts sessionProject checks the rest)
-  if (name === 'SecurityProject' && (s.kind || !s.chat?.security || s.parentId || s.incognito)) return false;
+  // only a session of a security project has one to read, and a hunt's own roles (security/project-desk.ts checks the rest)
+  if (name === 'SecurityProject' && (s.kind || s.incognito || (s.parentId ? !s.agent?.startsWith('sec-') : !s.chat?.security))) return false;
   // Security sessions only; a subagent's chain is checked when it runs (session/egress.ts huntGate)
   if (['LlmProbe', 'Callback', 'HttpSend', 'HttpRace', 'HttpRaw', 'Traffic'].includes(name) && !s.chat?.security && !s.parentId && s.agent !== 'security') return false;
   const chat = chatSettings(s);

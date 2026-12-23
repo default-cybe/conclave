@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { SecurityProjectInput } from '../../src/client/security-projects';
+import { EngineToolHost } from '../../src/engine/host';
 import { builtinAgents } from '../../src/extensions/builtin-agents';
 import type { Machine } from '../../src/machine/types';
 import { sharedSessionView } from '../../src/people/shared-chats';
@@ -359,6 +360,14 @@ describe('SecurityProject tool', () => {
       expect(has(other)).toBe(false);
       expect((await use(other, {})).isError).toBe(true);
     }
+    // a role of the hunt reads the project of the session it works for, and changes nothing
+    const role = await hunt('acme', { parentId: s.id, agent: 'sec-tester' });
+    expect(has(role)).toBe(true);
+    const host = new EngineToolHost(t.engine, { session: t.engine.getSession(role.id)! } as never);
+    const as = async (input: Record<string, unknown>) => SecurityProjectTool.run(input as never, makeCtx({ cwd: s.cwd, host: fakeHost({ securityProject: host.securityProject }) }));
+    expect((await as({ action: 'read' })).content).toContain('Project: acme');
+    expect((await as({ action: 'inbox', label: 'tenantb' })).content).toContain('no test inbox');
+    for (const input of [{ action: 'brief', brief: 'x' }, { action: 'record', entries: [{ entry: 'GET /', where: 'x' }] }, { action: 'status', id: 'm', status: 'fixed' }]) expect((await as(input)).content).toContain('only reads the project');
     expect(filterTools(builtinTools(), { untrusted: true, allow: ['SecurityProject'] }).map((x) => x.name)).not.toContain('SecurityProject');
     t.engine.patchMeta(s.id, { untrusted: true });
     expect(has(s)).toBe(false);

@@ -16,6 +16,7 @@ import { afterToolResult, svcOf, noHarnesses } from './helpers';
 import { tempDir } from '../extensions/_helpers';
 import { DEFAULT_WORKFLOWS } from '../../src/workflows/defaults';
 import { builtinSkills } from '../../src/extensions/builtin-skills';
+import { ReviewNotes } from '../../src/review/notes';
 import { SecurityProjects } from '../../src/security/projects';
 import { GRANTS_KV, type ScopeGrant } from '../../src/security/scope';
 import { SecurityTests } from '../../src/security/tests';
@@ -391,6 +392,26 @@ test('a refused proof rules nothing out, a confirmed lead is not overwritten, an
   expect(h.result.leads[2].reason).toContain('nothing is ruled out');
   const project = new SecurityProjects(t.engine.repos.db, 'owner').ofSession(h.session.id)!;
   expect(new SecurityTests(t.engine.repos.db, 'owner', project.id).tests().map((x) => [x.entry, x.weakness, x.result])).toEqual([[route, 'sibling-gap', 'vulnerable']]);
+});
+
+test('a finding dismissed on the desk is not reported again, and a fixed one that is back is', async () => {
+  const dir = huntFolder();
+  roles(dir, [LEAD1, LEAD2], () => null);
+  const first = await hunt(dir, { lane: 'source' }, { security: true });
+  const desk = new ReviewNotes(t.engine.repos.db);
+  const rows = desk.list('owner', { sessionId: first.session.id }).items;
+  const close = (title: string, status: string) => {
+    const row = rows.find((x) => x.title === title)!;
+    desk.save('owner', row.id, { note: '', fix: '', revision: row.revision, status, statusReason: 'by design' });
+  };
+  close(LEAD1.title, 'dismissed');
+  close(LEAD2.title, 'fixed');
+  roles(dir, [LEAD1, LEAD2], () => null);
+  const again = await hunt(dir, { lane: 'source' }, { security: true });
+  expect(again.run.error).toBeUndefined();
+  expect(again.result.leads.map((l) => (l as unknown as { title: string }).title)).toEqual([LEAD2.title]);
+  expect(again.logs.some((l) => l.includes('the owner dismissed') && l.includes('by design'))).toBe(true);
+  expect(again.logs).toContain(`Back after a fix: ${LEAD2.title}`);
 });
 
 test('no grant, or a source hunt: no tester runs', async () => {
