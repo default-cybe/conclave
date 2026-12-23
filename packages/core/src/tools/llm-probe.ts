@@ -89,6 +89,13 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
     additionalProperties: false,
   },
   readOnly: false,
+  async granted(i, host) {
+    const gate = await host.huntGate?.();
+    if (!gate || 'refused' in gate || !URL.canParse(i.target?.url)) return false;
+    const u = new URL(i.target.url);
+    const pass = await gate.peek(u.hostname, servedPath(u.pathname) ?? u.pathname);
+    return pass.allow && !!pass.grant;
+  },
   summarize: (i) => `Probe ${shownUrl(i.target?.url)}: ${Array.isArray(i.families) && i.families.length ? i.families.join(', ') : 'default families'}`,
   async run(input, ctx) {
     if (!ctx.host.huntGate) return fail('LlmProbe is not available on this hub.');

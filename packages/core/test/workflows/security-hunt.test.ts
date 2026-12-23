@@ -359,6 +359,40 @@ test('the web lane tests by family inside the budget, tests late routes, and rec
   expect(h.notices.some((m) => m.meta!.type === 'surface' && JSON.stringify(m.meta!.entries).includes('/api/v1/export'))).toBe(true);
 });
 
+test('a refused proof rules nothing out, a confirmed lead is not overwritten, and two bugs on one route are both proved', async () => {
+  const dir = huntFolder(SCOPE.replace(/request_budget: \d+/, 'request_budget: 200'));
+  const r = roles(dir, [], () => null);
+  const route = 'PATCH /api/v2/invoices/{id}';
+  const at = { file: route, line: 1, entry: route, role: 'tenantA' };
+  const leads = [
+    { ...LEAD1, ...at, weakness: 'sibling-gap' },
+    { ...LEAD2, ...at, weakness: 'sibling-gap' },
+    // the same class and place as the first, another weakness
+    { ...LEAD1, ...at, title: 'Two saves at once keep both', weakness: 'race-state' },
+  ];
+  const failed = (list: typeof PASS) => list.map((x) => ({ ...x, pass: false }));
+  answers.unshift(
+    ['Run the lane oracle', (body) => {
+      if (afterToolResult(body)) return done();
+      const p = firstUserText(body);
+      const marker = /CANARY-[a-z0-9]+/i.exec(p)![0];
+      r.result(marker);
+      const base = { evidence: marker, result: 'findings/acme-hunt/RESULT.txt', pairs: 'x1, x2' };
+      if (p.includes(LEAD1.title)) return so({ ...base, reproduced: true, runs: PASS, controls: CONTROLS })(body);
+      // the second: the guard answered. The third: the gateway refused everything, the controls too
+      return so({ ...base, reproduced: false, runs: failed(PASS), controls: p.includes(LEAD2.title) ? CONTROLS : failed(CONTROLS) })(body);
+    }],
+    ['one attack family: access', so({ tests: [], leads, routes: [], requests: 3 })],
+    ['for one attack family', so({ tests: [], leads: [], routes: [], requests: 1 })],
+  );
+  const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' }, { security: true });
+  expect(h.run.error).toBeUndefined();
+  expect(h.result.leads.map((l) => l.status)).toEqual(['confirmed', 'refuted', 'partial']);
+  expect(h.result.leads[2].reason).toContain('nothing is ruled out');
+  const project = new SecurityProjects(t.engine.repos.db, 'owner').ofSession(h.session.id)!;
+  expect(new SecurityTests(t.engine.repos.db, 'owner', project.id).tests().map((x) => [x.entry, x.weakness, x.result])).toEqual([[route, 'sibling-gap', 'vulnerable']]);
+});
+
 test('no grant, or a source hunt: no tester runs', async () => {
   const dir = huntFolder();
   roles(dir, [], () => null);

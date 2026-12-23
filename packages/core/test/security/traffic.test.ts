@@ -226,6 +226,20 @@ describe('the gate', () => {
     expect((await raw('x-bug-bounty: kaivo\r\n')).isError).toBe(false);
   });
 
+  test('a grant covers its requests without another question, but never a DELETE, a lab host or a path out of scope', async () => {
+    const covered = (tool: Tool<any>, input: Record<string, unknown>) => tool.granted!(input, fakeHost({ huntGate: () => huntGate(host, session) }));
+    expect(await covered(HttpSendTool, { url: live('/about') })).toBe(false);
+    grant(5);
+    expect(await covered(HttpSendTool, { url: live('/about') })).toBe(true);
+    expect(await covered(HttpRaceTool, { url: live('/api/coupon'), method: 'POST', count: 3 })).toBe(true);
+    for (const input of [{ url: live('/api/notes/note-1001'), method: 'DELETE' }, { url: live('/billing/1') }, { url: `http://127.0.0.1:${port}/about` }, { url: 'https://example.org/' }, { exchange: 'x9' }]) {
+      expect(await covered(HttpSendTool, input), JSON.stringify(input)).toBe(false);
+    }
+    expect(await covered(HttpRaceTool, { url: live('/about'), variants: [{}, { method: 'DELETE' }] })).toBe(false);
+    // asking counts nothing, and raw bytes are always shown to the owner
+    expect([used(), hits.length, HttpRawTool.granted]).toEqual([0, 0, undefined]);
+  });
+
   test('a member is refused, and so is a session outside a hunt', async () => {
     member = true;
     for (const [tool, input] of [[HttpSendTool, { url: live('/') }], [HttpRaceTool, { url: live('/') }], [HttpRawTool, { host: '127.0.0.1', port, raw: 'x' }], [TrafficTool, { action: 'list' }]] as Array<[Tool<any>, any]>) {
@@ -577,6 +591,32 @@ describe('wiring', () => {
       expect(await has({ agent: 'coder' })).toEqual([]);
       const s = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd })).id)!;
       expect(await new EngineToolHost(t.engine, { session: s } as never).targetRole('alice', 'app.acme.com')).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  test.each([
+    ['the approved grant is the only question, but a DELETE asks', [], ['GET'], 1],
+    ["the owner's ask rule still asks for every request", ['HttpSend'], [], 2],
+  ] as Array<[string, string[], string[], number]>)('in a session: %s', async (_, ask, sent, asked) => {
+    const step = (input: Record<string, unknown>) => [{ tool: 'HttpSend', input }];
+    const t = await startTestEngine({
+      script: [step({ url: live('/about') }), step({ url: live('/api/notes/note-1001'), method: 'DELETE' }), [{ text: 'done' }]],
+      overrides: { permissions: { mode: 'default', allow: [], deny: [], ask, additionalDirectories: [] } } as never,
+    });
+    try {
+      mkdirSync(join(t.cwd, 'targets', 'acme'), { recursive: true });
+      writeFileSync(join(t.cwd, 'targets', 'acme', 'scope.yaml'), SCOPE);
+      const s = await t.engine.createSession({ title: 'x', cwd: t.cwd, agent: 'security', chat: { security: true } } as never);
+      const c = checkGrant({ hosts: ['0.0.0.0'], requestBudget: 5 }, [parseScope(SCOPE)]);
+      if (!c.ok) throw new Error(c.why);
+      addGrant(t.engine.repos.kv, s.id, c.grant);
+      await t.run(s.id, 'go');
+      // the harness says no to every question
+      expect(hits.map((h) => h.method)).toEqual(sent);
+      expect(t.approvals).toHaveLength(asked);
+      expect(t.approvals.at(-1)).toContain('DELETE');
     } finally {
       await t.close();
     }

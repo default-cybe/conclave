@@ -1515,6 +1515,15 @@ export class LiveRun {
         return hit;
       },
       recordFindings: (p: unknown) => this.recordFindings(Array.isArray((p as { findings?: unknown })?.findings) ? ((p as { findings: unknown[] }).findings) : []),
+      // what a grant has left, as the gateway counted it, never as an agent says
+      grantLeft: (p: unknown) => {
+        const id = String((p as { id?: unknown })?.id ?? '');
+        return this.hostCall('check', 'grant: requests left', { grantLeft: id, seq: this.seq }, parentSeq, async () => {
+          const session = this.sessionOf();
+          const g = session && grantsOf(this.engine.repos.kv, (guardAnchor(this.engine, session) ?? session).id).find((x) => x.id === id);
+          return g && !g.revokedAt && Date.now() < g.expiresAt ? Math.max(0, g.requestBudget - (g.used ?? 0)) : 0;
+        });
+      },
       // journaled like the ledger: a resumed run sees what its first attempt saw
       testsRead: () => this.hostCall('check', 'tests: read', { testsRead: true }, parentSeq, async () => (await this.securityProject()?.read())?.tests ?? []),
       testsWrite: (p: unknown) => {

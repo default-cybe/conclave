@@ -226,6 +226,8 @@ export interface Tool<I = Record<string, any>> {
    * session and sends nothing out, so it runs there without asking (MailSearch).
    */
   untrustedReader?: boolean;
+  /** True when an approval grant the owner gave covers this call, so it runs without asking again. An ask rule or a hook still asks. */
+  granted?(input: I, host: ToolHost): Promise<boolean>;
   /** The tool validates its own input, so the runner's top-level check is skipped (StructuredOutput lists every problem by path). */
   validatesInput?: boolean;
   /**

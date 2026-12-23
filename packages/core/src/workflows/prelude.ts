@@ -430,6 +430,8 @@ export function preludeSource(opts: { argsJson: string; nested: boolean }): stri
     ask: (question, options) => call('ask', { question, options: options || [], at: here() }),
     // lib.approve({ grant }) or lib.approve(text, { grant }) asks for a Security mode approval grant; resolves to the grant or false, never ends the run
     approve: (p, o) => call('approve', p && typeof p === 'object' ? { grant: p.grant, at: here() } : { text: p, grant: o && o.grant ? o.grant : undefined, at: here() }),
+    // requests left on a grant, by the gateway's own count; 0 when it ended
+    grantLeft: (id) => call('grantLeft', { id }),
     scope: (file, o) => call('scope', { file, hosts: (o && o.hosts) || [] }),
     notice: (type, text, meta) => call('notice', { type, text, meta: meta || {} }),
   };

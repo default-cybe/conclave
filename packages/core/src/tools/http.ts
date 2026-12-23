@@ -16,7 +16,7 @@ import { headerOf, type Exchange, type RawExchange, type TrafficStore } from '..
 import { parseAnswer, placeOf, race, sendRaw } from '../security/traffic/wire';
 import type { HuntGate } from '../session/egress';
 import { openStore, show } from './traffic';
-import type { Tool, ToolContext } from './types';
+import type { Tool, ToolContext, ToolHost } from './types';
 import { fail } from './util';
 
 const SEND_MS = 60_000;
@@ -46,8 +46,8 @@ interface Planned {
   pass: Verdict;
 }
 
-/** Everything about one request that can be refused before a byte or a login leaves. */
-async function plan(input: RequestInput, gate: HuntGate, ctx: ToolContext): Promise<Planned | { error: string }> {
+/** Where a request would go, and what the gateway says to it. */
+async function aim(input: RequestInput, gate: HuntGate) {
   const store = await openStore(await gate.traffic(), input.url && URL.canParse(input.url) ? new URL(input.url).hostname : undefined);
   if ('error' in store) return store;
   const from = input.exchange ? (await store.all()).find((x) => x.id === input.exchange) : undefined;
@@ -56,7 +56,25 @@ async function plan(input: RequestInput, gate: HuntGate, ctx: ToolContext): Prom
   if ('error' in url) return url;
   const path = servedPath(url.pathname);
   if (path === undefined) return { error: 'the path has a broken %-escape. HttpRaw sends one to a lab host' };
-  const pass = await gate.peek(hostOf(url), path);
+  return { store, from, url, path, pass: await gate.peek(hostOf(url), path) };
+}
+
+/** Every request goes to a live host under a grant the owner approved. A DELETE is asked about each time, and so is a lab host: loopback is the hub's own machine. */
+async function underGrant(inputs: RequestInput[], host: ToolHost): Promise<boolean> {
+  const gate = await host.huntGate?.();
+  if (!gate || 'refused' in gate) return false;
+  for (const input of inputs) {
+    const a = await aim(input, gate);
+    if ('error' in a || !a.pass.allow || !a.pass.grant || (input.method ?? a.from?.method)?.toUpperCase() === 'DELETE') return false;
+  }
+  return inputs.length > 0;
+}
+
+/** Everything about one request that can be refused before a byte or a login leaves. */
+async function plan(input: RequestInput, gate: HuntGate, ctx: ToolContext): Promise<Planned | { error: string }> {
+  const a = await aim(input, gate);
+  if ('error' in a) return a;
+  const { store, from, url, path, pass } = a;
   if (!pass.allow) return { error: `the egress gateway refuses this target: ${pass.reason}` };
   const accounts = pass.grant?.accounts ?? [];
   if (input.role && accounts.length && !accounts.some((a) => isAccount(a, input.role!))) return { error: `the grant covers the accounts ${accounts.join(', ')}, not ${input.role}` };
@@ -123,6 +141,7 @@ export const HttpSendTool: Tool<RequestInput> = {
 Redirects are reported, not followed. The exchange is stored without its secrets (Traffic). Load the tool-http skill first.`,
   inputSchema: { type: 'object', properties: REQUEST_FIELDS, additionalProperties: false },
   readOnly: false,
+  granted: (i, host) => underGrant([i], host),
   summarize: (i) => `${i.method ?? (i.exchange ? 'Replay' : 'GET')} ${shownUrl(i)}${i.role ? ` as ${i.role}` : ''}`,
   async run(input, ctx) {
     if (!ctx.host.huntGate) return fail('HttpSend is not available on this hub.');
@@ -178,6 +197,7 @@ Reports statuses, timings, how the answers differ and how tight the release was.
     additionalProperties: false,
   },
   readOnly: false,
+  granted: ({ count: _, variants, ...base }, host) => underGrant((variants?.length ? variants : [{}]).map((v) => ({ ...base, ...v })), host),
   summarize: (i) => `Race ${i.count ?? (i.variants?.length || 10)} x ${i.method ?? ''} ${shownUrl(i.url || i.exchange ? i : (i.variants?.[0] ?? i))}${i.role ? ` as ${i.role}` : ''}`,
   async run(input, ctx) {
     if (!ctx.host.huntGate) return fail('HttpRace is not available on this hub.');
