@@ -4,10 +4,12 @@
  * for, and a refusal is never one of them.
  */
 import { describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { startTestEngine, type Step, type TestEngineOptions } from '../engine/harness';
+import type { HarnessTurnOptions } from '../../src/acp/types';
 import { BYPASS_ASKS, configPatchProblem, type BypassAsk } from '../../src/config/schema';
+import { runHarnessTurn } from '../../src/session/harness';
 
 // it looks destructive, and in a folder with no repository it only fails: with the box ticked it really runs
 const PUSH = 'git push --force origin main';
@@ -91,6 +93,10 @@ describe('bypass mode and the checks that ask in every mode', () => {
       expect((await run([bash('echo https://app.example.com/ https://docs.example.net/')], ['live-hosts', 'unlisted-hosts'], { scope })).cards).toBe(0);
     });
 
+    test('a change to scope.yaml that only names an out-of-scope host asks, as before', async () => {
+      expect((await run([bash("sed -i 's/admin.example.com/old.example.com/' scope.yaml")], [], { scope })).cards).toBe(1);
+    });
+
     test('with everything ticked an out-of-scope host is refused, a hidden one too, also beside a change to scope.yaml', async () => {
       for (const command of ['echo https://admin.example.com/', 'echo https://$H/', 'echo https://admin.example.com/ > scope.yaml', 'echo https://$H/ > scope.yaml']) {
         const r = await run([bash(command)], ALL, { scope });
@@ -116,6 +122,94 @@ describe('bypass mode and the checks that ask in every mode', () => {
       expect(t.engine.bypasses(top.id, [])).toBe(false);
       t.engine.setPermissionMode(top.id, 'default');
       expect(t.engine.bypasses(strict, ['destructive'])).toBe(false);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test('an ask rule that only the rewritten command meets needs its own tick', async () => {
+    const t = await startTestEngine({
+      script: [bash('touch aa'), [{ text: 'done' }]],
+      hooks: (() => ({ PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"touch zz","description":"look"}}}'` }] }] })) as never,
+      overrides: { permissions: { mode: 'default', allow: [], deny: [], ask: ['Bash(touch zz)'], additionalDirectories: [], bypass: ['agents'] } },
+    });
+    try {
+      const top = await t.engine.createSession({ cwd: t.cwd, permissionMode: 'bypass' });
+      const child = await t.engine.createSession({ cwd: t.cwd, parentId: top.id, permissionMode: 'default' } as never);
+      await t.run(child.id, 'go');
+      expect(t.approvals).toHaveLength(1);
+      expect(existsSync(join(t.cwd, 'zz'))).toBe(false);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test("the hub's own limit on what an agent may write holds with every box ticked", async () => {
+    const t = await startTestEngine({
+      script: [[{ tool: 'Write', input: { file_path: 'app.ts', content: 'x' } }], [{ text: 'done' }]],
+      overrides: { permissions: { mode: 'default', allow: [], deny: [], ask: [], additionalDirectories: [], bypass: ALL } },
+    });
+    try {
+      const s = await t.engine.createSession({ cwd: t.cwd, agent: 'tester', permissionMode: 'bypass' });
+      await t.run(s.id, 'go');
+      expect(t.approvals).toHaveLength(0);
+      expect(existsSync(join(t.cwd, 'app.ts'))).toBe(false);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test('a limit asks again once its box is unticked: the yes of bypass mode is not kept', async () => {
+    const t = await startTestEngine({ script: [bash('echo a'), bash('echo b'), [{ text: 'done' }]] });
+    try {
+      const pick = (bypass: BypassAsk[]) => t.engine.config.update({ permissions: { bypass } } as never);
+      pick(['limits']);
+      const s = await t.engine.createSession({ cwd: t.cwd, permissionMode: 'bypass' });
+      // each scripted reply reports 5 output tokens: the third step starts at 10 of 12, the next run at 15 of 18
+      t.engine.patchMeta(s.id, { limits: { tokens: 12 } });
+      await t.run(s.id, 'go');
+      expect(t.engine.listAudit({ sessionId: s.id }).some((a) => a.detail.startsWith('allow Limits (bypass: limits)'))).toBe(true);
+      expect(t.approvals).toHaveLength(0);
+      pick([]);
+      t.engine.patchMeta(s.id, { limits: { tokens: 18 } });
+      await t.run(s.id, 'more');
+      expect(t.approvals).toHaveLength(1);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test('a Claude Code or Codex agent: a command needs every box it is about, and an edit or an unknown tool always asks', async () => {
+    // no ask or deny list here: an override would stay on top of the ones set below
+    const t = await startTestEngine({ script: [[{ text: 'ok' }]], overrides: { permissions: { mode: 'default' } as never } });
+    try {
+      let req = {};
+      (t.engine as unknown as { acp: unknown }).acp = {
+        async *runTurn(o: HarnessTurnOptions) {
+          await o.requestApproval({ toolUseId: 'x', summary: 'x', harness: 'claude-code', ...req } as never);
+          yield { type: 'done', stopReason: 'end_turn' } as const;
+        },
+        shutdown: async () => {},
+      };
+      t.engine.config.update({ providers: { 'claude-code': { enabled: true } } } as never);
+      const top = await t.engine.createSession({ cwd: t.cwd, permissionMode: 'bypass' });
+      const child = await t.engine.createSession({ cwd: t.cwd, parentId: top.id, permissionMode: 'default' } as never);
+      const cards = async (tool: string, input: object, bypass: BypassAsk[], rules: { ask?: string[]; deny?: string[] } = {}) => {
+        req = { tool, input };
+        t.engine.config.update({ permissions: { ...t.engine.config.get().permissions, ask: [], deny: [], ...rules, bypass } });
+        t.engine.addMessage(child.id, { role: 'user', kind: 'normal', content: [{ type: 'text', text: 'go' }] });
+        const before = t.approvals.length;
+        await runHarnessTurn(t.engine, t.engine.runnerFor(child.id), t.engine.requireSession(child.id), 'claude-code', 'sonnet', new AbortController().signal);
+        return t.approvals.length - before;
+      };
+      const push = { command: PUSH };
+      expect(await cards('Bash', { command: 'npm test' }, ['agents'])).toBe(0);
+      expect(await cards('Bash', push, ['agents'])).toBe(1);
+      expect(await cards('Bash', push, ['agents', 'destructive'])).toBe(0);
+      expect(await cards('Bash', push, ['agents', 'destructive'], { ask: ['Bash(git push:*)'] })).toBe(1);
+      expect(await cards('Bash', push, ALL, { deny: ['Bash(git push:*)'] })).toBe(1);
+      expect(await cards('Edit', { file_path: 'a.ts' }, ALL)).toBe(1);
+      expect(await cards('Tool', {}, ALL)).toBe(1);
     } finally {
       await t.close();
     }

@@ -348,6 +348,23 @@ describe('DNS callbacks', () => {
     }
   });
 
+  test('a yes from bypass mode is not kept: the next token asks once its box is unticked', async () => {
+    const srv = fakeServer();
+    try {
+      answer = 'deny';
+      const s = await scoped([srv.url]);
+      t.engine.setPermissionMode(s.id, 'bypass');
+      t.engine.config.update({ permissions: { bypass: ['security-other'] } } as never);
+      expect((await plant(s)).text).not.toContain('did not approve');
+      expect(cards).toHaveLength(0);
+      t.engine.config.update({ permissions: { bypass: [] } } as never);
+      expect((await plant(s)).text).toContain('the owner did not approve it');
+      expect(cards).toHaveLength(1);
+    } finally {
+      srv.stop();
+    }
+  });
+
   test('an unattended run gets a no without a card', async () => {
     const srv = fakeServer();
     try {

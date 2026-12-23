@@ -8,7 +8,7 @@
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { api, connectClient } from '../src/lib/api';
-import { useHub } from '../src/store/store';
+import { reloadConfig, updateConfig, useHub } from '../src/store/store';
 import { familyOrder, limitValue, moveFamily, routeState, saveLimit, WorkflowsBody } from '../src/features/settings/workflows';
 import { overflowWords, waitStrip, waitWord } from '../src/features/workflows/words';
 
@@ -75,5 +75,34 @@ describe('Settings > Workflows and subagents', () => {
     expect((useHub.getState().config?.workflows as { perProvider?: number }).perProvider).toBe(10);
     expect(await saveLimit('perProvider', null)).toBe(true);
     expect(sent[1]).toEqual({ workflows: { perProvider: null } });
+  });
+
+  test('a slow reload does not undo a newer save, and the config is loaded again after it', async () => {
+    await connectClient({ baseUrl: 'http://hub.test', token: 't' });
+    let hub: Record<string, unknown> = { x: 1 };
+    const waiting: Array<() => void> = [];
+    Object.assign(api(), {
+      // the hub reads its config when the call comes in; only the answer is slow
+      config: () => {
+        const config = { ...hub };
+        return new Promise((done) => waiting.push(() => done({ config, secrets: {} })));
+      },
+      updateConfig: async (p: Record<string, unknown>) => {
+        await Bun.sleep(5);
+        hub = { ...hub, ...p };
+      },
+    });
+    const x = () => (useHub.getState().config as unknown as { x: number }).x;
+    const old = reloadConfig();
+    const save = updateConfig({ x: 2 });
+    waiting.shift()!();
+    await old;
+    expect(x()).toBe(2);
+    await save;
+    expect(waiting).toHaveLength(1);
+    waiting.shift()!();
+    await Bun.sleep(1);
+    expect(x()).toBe(2);
+    useHub.setState({ config: undefined });
   });
 });

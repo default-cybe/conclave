@@ -13,7 +13,7 @@ like `## [0.4.16] - 2026-10-24`.
 - Settings > Permissions > Bypass mode lists the 14 checks that still ask in bypass mode, each with its risk. Tick the ones that should run without asking, or use Bypass everything. It counts for sessions in bypass mode and the agents they started, also those already running, and each call it lets through is in the audit log. Nothing is ticked until you do it. Deny rules, out-of-scope hosts, plan mode and members' sessions stay as they are.
 
 ### Fixed
-- A command that changes `scope.yaml` and also reaches an out-of-scope host is refused. It asked before.
+- Settings: two quick changes no longer undo each other when the hub's answer to the first one is slow.
 
 ## [0.4.162] - 2026-12-23
 

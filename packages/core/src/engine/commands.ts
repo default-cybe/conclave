@@ -172,6 +172,27 @@ async function runSkill(engine: Engine, s: Session, name: string, args: string):
   return {};
 }
 
+/** The rules, mode and destructive check a shell command gets in this session, with the name of each one that asks (session/bypass.ts). */
+export async function judgeShell(engine: Engine, s: Session, command: string): Promise<{ decision: 'allow' | 'ask' | 'deny'; reason: string; asks: BypassAsk[] }> {
+  const v = checkPermission({
+    tool: BashTool as unknown as Tool,
+    input: { command },
+    content: command.trim(),
+    mode: s.permissionMode,
+    rules: engine.permissionRulesFor(s),
+    sessionAllow: engine.runnerFor(s.id).sessionAllow,
+    cwd: s.cwd,
+    home: (await engine.machineHome(engine.machineFor(s))) ?? '/',
+    workspaceRoots: [s.cwd, ...engine.config.get().permissions.additionalDirectories],
+    shell: machineShell(engine.machineFor(s)),
+  });
+  const asks: BypassAsk[] = v.decision === 'ask' ? [v.rule ? 'ask-rules' : engine.isUntrusted(s) ? 'untrusted' : 'agents'] : [];
+  const danger = dangerousCommand(command);
+  if (danger) asks.push('destructive');
+  if (danger && v.decision === 'allow') return { decision: 'ask', reason: 'Potentially destructive command', asks };
+  return { decision: v.decision, reason: v.reason, asks };
+}
+
 /**
  * A !`cmd` line in a command or skill, or a flow's Run (flows/service.ts),
  * gets the check a Bash call in this session gets: rules, mode, the
@@ -179,29 +200,14 @@ async function runSkill(engine: Engine, s: Session, name: string, args: string):
  * Returns why it may not run, or undefined.
  */
 export async function bashRefusal(engine: Engine, s: Session, command: string, summary: string, signal: AbortSignal): Promise<string | undefined> {
-  const runner = engine.runnerFor(s.id);
   const input = { command };
-  let v = checkPermission({
-    tool: BashTool as unknown as Tool,
-    input,
-    content: command.trim(),
-    mode: s.permissionMode,
-    rules: engine.permissionRulesFor(s),
-    sessionAllow: runner.sessionAllow,
-    cwd: s.cwd,
-    home: (await engine.machineHome(engine.machineFor(s))) ?? '/',
-    workspaceRoots: [s.cwd, ...engine.config.get().permissions.additionalDirectories],
-    shell: machineShell(engine.machineFor(s)),
-  });
-  const asks: BypassAsk[] = v.decision === 'ask' ? [v.rule ? 'ask-rules' : engine.isUntrusted(s) ? 'untrusted' : 'agents'] : [];
-  if (dangerousCommand(command)) asks.push('destructive');
-  if (v.decision === 'allow' && dangerousCommand(command)) v = { decision: 'ask', reason: 'Potentially destructive command' };
+  const v = await judgeShell(engine, s, command);
   if (v.decision === 'deny') return v.reason;
   if (v.decision === 'allow') return undefined;
   const rule = BashTool.suggestRule?.(input);
-  const res = await engine.requestApproval(s.id, { toolUseId: newId('cmd'), tool: 'Bash', input, summary, suggestedRule: rule }, signal, asks);
+  const res = await engine.requestApproval(s.id, { toolUseId: newId('cmd'), tool: 'Bash', input, summary, suggestedRule: rule }, signal, v.asks);
   if (res.decision !== 'allow') return 'the user denied it';
-  if (res.scope === 'session') runner.sessionAllow.push(res.rule ?? rule ?? 'Bash');
+  if (res.scope === 'session') engine.runnerFor(s.id).sessionAllow.push(res.rule ?? rule ?? 'Bash');
   return undefined;
 }
 

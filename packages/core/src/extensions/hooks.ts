@@ -612,8 +612,9 @@ export class Hooks implements HookRunner {
 
     // the planned hook commands come first in parts, the hub's own functions after them
     if (opts.ignoreBlocks) {
-      for (const p of parts.slice(0, planned.length)) {
-        if (!p.blocked && p.permissionDecision !== 'deny') continue;
+      for (const [i, p] of parts.slice(0, planned.length).entries()) {
+        // write-scope is the hub's own limit on what an agent may write (extensions/agent-hooks.ts), not a hook of the owner's
+        if ((!p.blocked && p.permissionDecision !== 'deny') || planned[i].recipe === 'write-scope') continue;
         p.blocked = false;
         delete p.permissionDecision;
         delete p.reason;

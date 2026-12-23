@@ -2236,6 +2236,8 @@ export class SessionRunner {
         shell,
       });
     };
+    // every check this call would be asked about: bypass mode goes on without the card only when the owner ticked all of them (session/bypass.ts)
+    const asks = new Set<BypassAsk>();
     let decision: { decision: 'allow' | 'ask' | 'deny'; reason: string; rule?: string };
     if (!rewritten) {
       const judged = judge(input);
@@ -2250,10 +2252,10 @@ export class SessionRunner {
       const before = judge(original);
       const after = judge(input);
       decision = rewriteVerdict(before, after);
+      // the verdict keeps one of the two reasons, so an ask rule for only the other is named here
+      if ([before, after].some((v) => v.decision === 'ask' && v.rule)) asks.add('ask-rules');
       if (pre.permissionDecision === 'allow' && before.decision === 'allow' && decision.decision === 'allow' && !untrusted) decision = { decision: 'allow', reason: 'Allowed by hook' };
     }
-    // every check this call would be asked about: bypass mode goes on without the card only when the owner ticked all of them (session/bypass.ts)
-    const asks = new Set<BypassAsk>();
     if (decision.decision === 'ask') asks.add(decision.rule ? 'ask-rules' : untrusted ? 'untrusted' : 'agents');
     for (const cmd of tool.name === 'Bash' || tool.name === 'preview_start' ? [original.command, input.command] : []) {
       if (typeof cmd !== 'string') continue;

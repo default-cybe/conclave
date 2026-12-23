@@ -236,6 +236,19 @@ function ownerOnlyAfter(me: Promise<MeDto | undefined>) {
 /** Bumped by stopLive: an answer read for the connection before (another account, another hub) lands nowhere. */
 let gen = 0;
 
+/** Config saves on their way, and how many ever started: an answer older than one would undo it on screen, and the next save would send that. */
+const saves = { open: 0, started: 0, reload: false };
+
+/** The hub's config, or undefined to keep the one held while a save is on its way (updateConfig loads it again after). */
+async function configNow(c: ReturnType<typeof api>): Promise<Awaited<ReturnType<ReturnType<typeof api>['config']>> | undefined> {
+  const { open, started } = saves;
+  const cfg = await settle(c.config(), undefined);
+  if (!open && started === saves.started) return cfg;
+  if (!saves.open) return configNow(c);
+  saves.reload = true;
+  return undefined;
+}
+
 /**
  * Refetch the hub's state. transcripts also refetches every chat opened in this tab (a resync, a reconnect, a restore).
  * ready: called once who is signed in, the config, the chats and what waits on you are in; the rest loads after it.
@@ -256,7 +269,7 @@ export async function loadAll(opts: { transcripts?: boolean; ready?: () => void 
       allPages((offset) => c.listSessions({ parentId: 'none', archived: false, limit: SESSION_PAGE, offset })),
       [],
     ),
-    settle(c.config(), undefined),
+    configNow(c),
     meP,
     settle(c.agents(), []),
     settle(c.models(), []),
@@ -1026,11 +1039,18 @@ export function useIsOwner(): boolean {
 export async function updateConfig(patch: Record<string, unknown>) {
   const prev = get().config ?? {};
   set({ config: mergeDeep(structuredClone(prev), patch) as HubConfig });
+  saves.open++;
+  saves.started++;
   try {
     await api().updateConfig(patch);
   } catch (e) {
     set({ config: prev });
     throw e;
+  } finally {
+    if (!--saves.open && saves.reload) {
+      saves.reload = false;
+      void reloadConfig();
+    }
   }
 }
 
@@ -1058,7 +1078,7 @@ export async function reloadDevices() {
 
 /** Reload the hub config (after setSecret or a settings change elsewhere). */
 export async function reloadConfig() {
-  const cfg = await settle(api().config(), undefined);
+  const cfg = await configNow(api());
   if (cfg) set({ config: cfg.config as HubConfig, secrets: cfg.secrets, configVersion: get().configVersion + 1 });
 }
 

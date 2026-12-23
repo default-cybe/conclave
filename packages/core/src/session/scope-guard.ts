@@ -194,10 +194,8 @@ export async function scopeGuardCheck(host: ScopeGuardHost, input: HookInput): P
   const v = decide({ tool, input: input.tool_input ?? {}, scope, grants, member });
   if (!v) return undefined;
   const auto = !!v.unlisted && autoApproves(host, anchor.id, session.id);
-  // nobody would be asked, so a name that hides the host is refused: it could be an out-of-scope one, and the agent can write it out
-  if (v.hidden && (auto || host.bypasses?.(session.id, v.asks ?? []))) {
-    return { blocked: true, permissionDecision: 'deny', reason: `Scope guard: ${v.hidden} does not show which host this reaches, so it cannot be checked against scope.yaml. Write the host out in the command and run it again; a variable in the port or the path is fine.` };
-  }
+  // nobody would be asked, so it is refused, with what the agent can do instead
+  if (v.never && (auto || host.bypasses?.(session.id, v.asks ?? []))) return { blocked: true, permissionDecision: 'deny', reason: v.never };
   if (v.unlisted && auto) {
     const what = [input.tool_input?.description, input.tool_input?.command].find((x) => typeof x === 'string' && x.trim()) as string | undefined;
     host.audit?.(session.id, 'security.unlisted-host', `${tool} to ${v.unlisted.join(', ')} not asked about${what ? `: ${oneLine(what, 200)}` : ''}`);

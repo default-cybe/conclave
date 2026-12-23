@@ -671,7 +671,8 @@ export interface ApprovalRequest {
 }
 
 export type ApprovalResponse =
-  | { decision: 'allow'; scope?: 'once' | 'session' | 'always'; rule?: string }
+  /** bypassed: bypass mode said yes, not the owner (session/bypass.ts). Never keep it as a standing yes. */
+  | { decision: 'allow'; scope?: 'once' | 'session' | 'always'; rule?: string; bypassed?: true }
   | { decision: 'deny'; message?: string };
 
 export interface QuestionRequest {

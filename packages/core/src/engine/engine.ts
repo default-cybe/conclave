@@ -1590,7 +1590,7 @@ export class Engine implements EngineApi {
     }
     if (this.bypasses(sessionId, why)) {
       this.audit(sessionId, 'approval', `allow ${partial.tool} (bypass: ${why.join(', ')}): ${oneLine(partial.summary ?? '', 200)}`);
-      return Promise.resolve({ decision: 'allow', scope: 'once' });
+      return Promise.resolve({ decision: 'allow', scope: 'once', bypassed: true });
     }
     // an untrusted session never gets a standing rule from one answer
     const session = this.repos.sessions.get(sessionId);

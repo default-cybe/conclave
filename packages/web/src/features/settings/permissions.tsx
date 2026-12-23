@@ -50,11 +50,11 @@ const CHECKS: Record<BypassAsk, { label: string; help: string }> = {
   'ask-rules': { label: 'Your ask rules', help: 'The rules below that say ask. Deny rules still refuse.' },
   'hook-asks': { label: 'Hooks that ask', help: 'A plugin or a hook of yours wants a yes first.' },
   'hook-blocks': { label: 'Hooks that block', help: 'A plugin or a hook of yours refuses a call, such as GateGuard. The call runs anyway.' },
-  agents: { label: 'Agents in a stricter mode', help: 'Subagents and workflows whose own mode asks. Read-only agents stay read-only.' },
+  agents: { label: 'Agents in a stricter mode', help: 'Subagents and workflows whose own mode asks. Read-only agents stay read-only, and a Claude Code or Codex agent without file tools still asks before an edit.' },
   plans: { label: 'Plans', help: 'Agents start without waiting for you to approve a plan.' },
   github: { label: 'Pushes and pull requests', help: 'Code can reach GitHub before you have seen it.' },
   files: { label: 'Shared and moved folders', help: 'A write to a file another chat just changed, and the first write after a session moved to another folder.' },
-  limits: { label: 'Spending limits', help: 'A session goes on past its limit. This can cost money.' },
+  limits: { label: 'Spending limits', help: 'The question at 80% of a limit, and the one about a model with no price. The limit itself still stops the session.' },
   untrusted: { label: 'Sessions that read mail and other untrusted text', help: 'Text in a mail or on a page can make the agent act, and nobody checks first. The riskiest one here.' },
   'unlisted-hosts': { label: 'Security: hosts not in scope.yaml', help: 'A hunt can reach hosts nobody listed.' },
   'live-hosts': { label: 'Security: live targets', help: 'A hunt sends requests to in-scope hosts, and gives itself the grant for them.' },
@@ -90,7 +90,7 @@ function BypassChecks({ picked }: { picked: BypassAsk[] }) {
         }}
         busy="Saving"
         title="Bypass everything?"
-        body="Sessions in bypass mode then run every call without asking: commands that delete data, pushes, spending past a limit, live targets of a hunt, and what text in a mail tells an agent to do. Nothing brings back what a wrong command deletes. You can turn it off here at any time."
+        body="Sessions in bypass mode then go on without any of these questions: commands that delete data, pushes, live targets of a hunt, and what text in a mail tells an agent to do. Nothing brings back what a wrong command deletes. You can turn it off here at any time."
         confirm="Bypass everything"
       />
     </Group>

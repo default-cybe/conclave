@@ -473,8 +473,8 @@ export interface GuardVerdict {
   unlisted?: string[];
   /** On an ask: every check it is for, by its name in permissions.bypass (session/bypass.ts). */
   asks?: BypassAsk[];
-  /** On an ask: a host that is not spelled out. It could be an out-of-scope one, so no switch lets it pass. */
-  hidden?: string;
+  /** On an ask: why only the owner's own yes may let it pass, never a switch: it reaches, or could reach, an out-of-scope host. */
+  never?: string;
 }
 
 /** Caido MCP tools that send traffic (send, replay, batch, race, automate, fuzz). Reads (list, get, search) are left alone. */
@@ -543,9 +543,10 @@ export function decide(call: GuardCall): GuardVerdict | undefined {
   const { tool } = call;
   if (!guardedTool(tool)) return undefined;
   const hosts = EDIT_TOOLS.has(tool) ? undefined : decideHosts(call);
-  // the same command may also reach a host: a refused one stays refused
-  if (!editsScopeFile(tool, call.input) || hosts?.decision === 'deny') return hosts;
-  return { decision: 'ask', asks: ['scope-file', ...(hosts?.asks ?? [])], ...(hosts?.hidden ? { hidden: hosts.hidden } : {}), reason: 'Scope guard: this call changes a scope.yaml. The owner sets the scope; approve only if you asked for this change.' };
+  if (!editsScopeFile(tool, call.input)) return hosts;
+  // the same command may also reach a host; one that only writes its name into the file looks the same here, so the owner may still say yes
+  const never = hosts?.decision === 'deny' ? `${hosts.reason} To change scope.yaml, use Edit or Write.` : hosts?.never;
+  return { decision: 'ask', asks: ['scope-file', ...(hosts?.asks ?? [])], ...(never ? { never } : {}), reason: 'Scope guard: this call changes a scope.yaml. The owner sets the scope; approve only if you asked for this change.' };
 }
 
 function decideHosts(call: GuardCall): GuardVerdict | undefined {
@@ -601,10 +602,11 @@ function decideHosts(call: GuardCall): GuardVerdict | undefined {
   const asks: BypassAsk[] = [...(needsGrant ? (['live-hosts'] as const) : []), ...(unlisted.length ? (['unlisted-hosts'] as const) : [])];
   // a variable port is fine; a variable or a pattern in the name is not
   const hidden = unlisted.find((h) => !/^[\w.:-]+$/.test(h.replace(/:\$[^:]*$/, '')));
+  const never = hidden && { never: `Scope guard: ${hidden} does not show which host this reaches, so it cannot be checked against scope.yaml. Write the host out in the command and run it again; a variable in the port or the path is fine.` };
   if (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab')) {
     const off = offAsk(targets.map((t) => t.host).join(', '));
-    return { ...off, asks: [...off.asks!, ...asks], ...(hidden ? { hidden } : {}) };
+    return { ...off, asks: [...off.asks!, ...asks], ...never };
   }
-  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, asks, ...(hidden ? { hidden } : {}), ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
+  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, asks, ...never, ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
   return undefined;
 }
