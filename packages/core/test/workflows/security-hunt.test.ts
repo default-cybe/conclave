@@ -16,7 +16,9 @@ import { afterToolResult, svcOf, noHarnesses } from './helpers';
 import { tempDir } from '../extensions/_helpers';
 import { DEFAULT_WORKFLOWS } from '../../src/workflows/defaults';
 import { builtinSkills } from '../../src/extensions/builtin-skills';
+import { SecurityProjects } from '../../src/security/projects';
 import { GRANTS_KV, type ScopeGrant } from '../../src/security/scope';
+import { SecurityTests } from '../../src/security/tests';
 
 let t: TestEngine;
 let answers: Array<[string, (body: RequestBody) => Step | number | undefined]> = [];
@@ -94,10 +96,10 @@ function roles(dir: string, leads: Array<Record<string, unknown>>, validate: (ti
   return { result: (marker: string) => writeFileSync(join(dir, 'findings', 'acme-hunt', 'RESULT.txt'), `# run 1 of 3\nGET /api/v2/invoices/inv_b HTTP/1.1\n\n200 ${marker}\n`) };
 }
 
-async function hunt(dir: string, args: Record<string, unknown>, opts: { unattended?: boolean } = {}) {
+async function hunt(dir: string, args: Record<string, unknown>, opts: { unattended?: boolean; security?: boolean } = {}) {
   const svc = svcOf(t.engine);
   // a security session with Same model for all work: the pin, not a model in the script, puts every sec-* role on the mock
-  const s = await t.engine.createSession({ cwd: dir, agent: 'security', chat: { sameModel: true } } as never);
+  const s = await t.engine.createSession({ cwd: dir, agent: 'security', chat: { sameModel: true, ...(opts.security ? { security: true } : {}) } } as never);
   const run = await svc.wait((await svc.startRun({ name: 'security-hunt', sessionId: s.id, args: { target: 'acme', ...args } }, { unattended: opts.unattended })).id);
   const calls = svc.store.calls(run.id);
   const logs = svc.store.logs(run.id).map((l) => l.text);
@@ -308,6 +310,64 @@ test('one grant covers two leads on the target; it is capped by the scope and st
   expect(g[0].scope?.program).toBe('acme');
   expect(g[0].requestBudget).toBe(40);
   expect(g[0].expiresAt - g[0].issuedAt).toBeLessThanOrEqual(24 * 3_600_000);
+});
+
+test('the web lane tests by family inside the budget, tests late routes, and records what was tested', async () => {
+  const dir = huntFolder(SCOPE.replace(/request_budget: \d+/, 'request_budget: 200'));
+  const r = roles(dir, [], () => null);
+  const route = 'GET /api/v2/invoices/{id}';
+  const nothing = { tests: [], leads: [], routes: [], requests: 2 };
+  answers.unshift(
+    // roles() knows only the hunters' leads, and this one comes from a live tester
+    ['Run the lane oracle', (body) => {
+      if (afterToolResult(body)) return done();
+      const marker = /CANARY-[a-z0-9]+/i.exec(firstUserText(body))![0];
+      r.result(marker);
+      return so({ reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs: 'findings/acme-hunt/pairs.har', requests: 6 })(body);
+    }],
+    ['one attack family: access', (body) => {
+      if (afterToolResult(body)) return done();
+      if (firstUserText(body).includes('/api/v1/export')) return so({ ...nothing, tests: [{ entry: 'GET /api/v1/export', weakness: 'missing-auth', result: 'blocked', evidence: 'login wall' }] })(body);
+      return so({
+        tests: [{ entry: route, weakness: 'sibling-gap', role: 'tenantA', result: 'lead', evidence: 'x3: 200 with tenantB data' }, { entry: 'GET /api/v2/members', weakness: 'missing-auth', result: 'clean', evidence: 'x4: 403' }],
+        leads: [{ ...LEAD1, file: route, line: 1, weakness: 'sibling-gap', role: 'tenantA', entry: route }],
+        routes: [{ entry: 'GET /api/v1/export', where: 'a link in x2' }],
+        requests: 9,
+      })(body);
+    }],
+    ['for one attack family', so(nothing)],
+  );
+  const [approvals, requests] = [t.approvals.length, t.requests.length];
+  const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' }, { security: true });
+  expect(h.run.error).toBeUndefined();
+  // one card before the first live request, and it covers the proof too
+  expect(t.approvals.slice(approvals).filter((a) => a.includes('grant live requests to'))).toHaveLength(1);
+  const testers = h.calls.filter((c) => c.agentType === 'sec-tester').map((c) => c.label!);
+  // no chat endpoint was seen, so no llm tester; the late route got a second round
+  expect(testers).not.toContain('live llm');
+  expect(testers).toEqual(expect.arrayContaining(['live access', 'live session', 'live access r2']));
+  // all shares of round 1 together stay inside 60% of the budget
+  const each = Number(/Your share is (\d+) requests/.exec(t.requests.slice(requests).find((x) => x.includes('Live test of target acme'))!)![1]);
+  expect(each).toBeGreaterThan(0);
+  expect(each * testers.filter((l) => !l.endsWith(' r2')).length).toBeLessThanOrEqual(120);
+  expect(h.result.leads).toMatchObject([{ status: 'confirmed', proofLane: 'web' }]);
+  // the tester's guess became the oracle's answer, and clean and blocked tests are kept
+  const project = new SecurityProjects(t.engine.repos.db, 'owner').ofSession(h.session.id)!;
+  const rows = new SecurityTests(t.engine.repos.db, 'owner', project.id).tests().map((x) => [x.entry, x.role, x.result]);
+  expect(rows).toHaveLength(3);
+  expect(rows).toEqual(expect.arrayContaining([[route, 'tenantA', 'vulnerable'], ['GET /api/v2/members', '', 'clean'], ['GET /api/v1/export', '', 'blocked']]));
+  expect(h.notices.some((m) => m.meta!.type === 'surface' && JSON.stringify(m.meta!.entries).includes('/api/v1/export'))).toBe(true);
+});
+
+test('no grant, or a source hunt: no tester runs', async () => {
+  const dir = huntFolder();
+  roles(dir, [], () => null);
+  const denied = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' }, { unattended: true });
+  const source = await hunt(dir, { lane: 'source', url: 'https://app.acme.example' });
+  for (const h of [denied, source]) {
+    expect(h.run.error).toBeUndefined();
+    expect(h.calls.some((c) => c.agentType === 'sec-tester')).toBe(false);
+  }
 });
 
 test('a source lead only the live host can prove switches to the web lane, logged and shown', async () => {

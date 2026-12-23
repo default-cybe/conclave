@@ -424,6 +424,8 @@ export function preludeSource(opts: { argsJson: string; nested: boolean }): stri
     diff: (seq) => call('diff', { seq }),
     dropDismissed: (list) => call('dropDismissed', { findings: list || [] }),
     recordFindings: (list) => call('recordFindings', { findings: list || [] }),
+    // the security project's record of what was tested; both do nothing outside one
+    tests: Object.freeze({ read: () => call('testsRead', {}), write: (list) => call('testsWrite', { tests: list || [] }) }),
     ledger,
     ask: (question, options) => call('ask', { question, options: options || [], at: here() }),
     // lib.approve({ grant }) or lib.approve(text, { grant }) asks for a Security mode approval grant; resolves to the grant or false, never ends the run

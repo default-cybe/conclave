@@ -39,6 +39,7 @@ import { captureUrl, hubCapture, type CaptureOptions } from '../browser/capture'
 import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
 import { classifyAll, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
 import { grantsOf } from '../security/grants';
+import { RecordError, sessionProject } from '../security/project-desk';
 import { egressEnv } from '../session/egress';
 import { mintJobKey, revokeJobKeys } from '../gateway/jobKeys';
 import { OWNER_ID } from '../people/context';
@@ -1373,6 +1374,27 @@ export class LiveRun {
     return true;
   }
 
+  private securityProject() {
+    const session = this.sessionOf();
+    return session && sessionProject(this.engine, session, this.engine.isUntrusted(session));
+  }
+
+  /** lib.tests.write: what live testers tried, kept with the session's security project. A row that does not fit is left out and logged. */
+  private recordTests(list: unknown[]): number {
+    const project = this.securityProject();
+    if (!project) return 0;
+    let n = 0;
+    for (const t of list.slice(0, 500)) {
+      try {
+        n += project.record({ tests: [t] }).tests;
+      } catch (err) {
+        if (!(err instanceof RecordError)) throw err;
+        this.log(`a test was not recorded: ${err.message}`);
+      }
+    }
+    return n;
+  }
+
   // ----- the sandbox -----
 
   private hostFns(parentSeq: number | undefined, nested: boolean) {
@@ -1492,6 +1514,13 @@ export class LiveRun {
         return hit;
       },
       recordFindings: (p: unknown) => this.recordFindings(Array.isArray((p as { findings?: unknown })?.findings) ? ((p as { findings: unknown[] }).findings) : []),
+      // journaled like the ledger: a resumed run sees what its first attempt saw
+      testsRead: () => this.hostCall('check', 'tests: read', { testsRead: true }, parentSeq, async () => (await this.securityProject()?.read())?.tests ?? []),
+      testsWrite: (p: unknown) => {
+        const tests = (p as { tests?: unknown })?.tests;
+        const list = Array.isArray(tests) ? tests : [];
+        return this.hostCall('check', `tests: record ${list.length}`, { testsWrite: list }, parentSeq, async () => this.recordTests(list));
+      },
       ask: (p: unknown) => {
         const o = (p ?? {}) as { question?: unknown; options?: unknown; at?: unknown };
         const question = String(o.question ?? '');

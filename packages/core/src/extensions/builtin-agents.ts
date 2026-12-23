@@ -30,6 +30,7 @@ import workflowMd from '../agents-defaults/workflow.md' with { type: 'text' };
 import emailMd from '../agents-defaults/email.md' with { type: 'text' };
 import secReconMd from '../agents-defaults/sec-recon.md' with { type: 'text' };
 import secHunterMd from '../agents-defaults/sec-hunter.md' with { type: 'text' };
+import secTesterMd from '../agents-defaults/sec-tester.md' with { type: 'text' };
 import secFuzzerMd from '../agents-defaults/sec-fuzzer.md' with { type: 'text' };
 import secValidatorMd from '../agents-defaults/sec-validator.md' with { type: 'text' };
 import secExploiterMd from '../agents-defaults/sec-exploiter.md' with { type: 'text' };
@@ -65,6 +66,7 @@ const DEFAULT_FILES: Array<[string, string]> = [
   ['security', securityMd],
   ['sec-recon', secReconMd],
   ['sec-hunter', secHunterMd],
+  ['sec-tester', secTesterMd],
   ['sec-fuzzer', secFuzzerMd],
   ['sec-validator', secValidatorMd],
   ['sec-exploiter', secExploiterMd],
