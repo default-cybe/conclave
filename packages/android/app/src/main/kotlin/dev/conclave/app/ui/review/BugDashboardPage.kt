@@ -141,7 +141,7 @@ internal fun BugRow(bug: SecurityBug, retests: List<SecurityRetest> = emptyList(
                         BugBoard.cvss(bug)?.let { Text(it, style = ConclaveType.metaNum, color = c.fg3) }
                     }
                     StateWordText(status, statusTone)
-                    if (bug.cwe.isNotEmpty()) Text(bug.cwe, style = ConclaveType.code, color = c.fg2)
+                    if (bug.cwe.isNotEmpty()) Text(bug.cwe, style = ConclaveType.meta, color = c.fg2)
                 }
                 if (reference.isNotEmpty()) Text(reference, style = ConclaveType.code, color = c.fg3)
             }
