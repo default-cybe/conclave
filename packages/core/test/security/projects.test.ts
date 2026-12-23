@@ -262,6 +262,53 @@ describe('SecurityProject tool', () => {
     }
   });
 
+  test('tests are shared, clean ones too; a new result replaces the old one of the same entry point, weakness and role', async () => {
+    const [a, b] = [await hunt(), await hunt()];
+    const T = { entry: 'GET /api/invoices/:id', weakness: 'sibling-gap', role: 'tenant-b', result: 'clean', evidence: '403 for the other tenant' };
+    expect((await use(a, { action: 'record', tests: [T, { ...T, role: undefined, result: 'blocked' }] })).text).toBe('Tests: 2 recorded.');
+    await use(b, { action: 'record', tests: [{ ...T, result: 'vulnerable', evidence: '200 with their invoice' }] });
+    const { tests } = await securityProjectDetail(t.engine, 'owner', store.list()[0].id);
+    expect(tests!.map((x) => [x.role, x.result, x.sessionId]).sort()).toEqual([['', 'blocked', a.id], ['tenant-b', 'vulnerable', b.id]]);
+    expect((await use(a, { query: 'tenant-b' })).text).toContain('[vulnerable] GET /api/invoices/:id | sibling-gap | as tenant-b | 200 with their invoice');
+    // one bad item keeps none of them, the finding beside it included
+    const bad = await use(a, { action: 'record', findings: [IDOR], tests: [{ ...T, entry: 'GET /new' }, { ...T, result: 'fine' }] });
+    expect(bad).toMatchObject({ isError: true, text: expect.stringContaining('Test 2: result must be one of') });
+    const after = await securityProjectDetail(t.engine, 'owner', store.list()[0].id);
+    expect([after.tests!.length, after.findings.length]).toEqual([2, 0]);
+  });
+
+  test('a retest needs a finding or bug of this project, and every one is kept', async () => {
+    const s = await hunt();
+    const f = finding(s, 'a');
+    const other = finding(await hunt('other'), 'b');
+    const R = { subject: f.id, result: 'still', evidence: 'same reply' };
+    await use(s, { action: 'record', retests: [R] });
+    await use(s, { action: 'record', retests: [{ ...R, result: 'fixed', evidence: '404 now' }] });
+    expect((await use(s, { action: 'record', retests: [{ ...R, subject: other.id }] })).text).toContain('finding or bug of this project');
+    const p = store.list().find((x) => x.name === 'acme')!;
+    expect((await securityProjectDetail(t.engine, 'owner', p.id)).retests!.map((r) => [r.subject, r.result])).toEqual([[f.id, 'fixed'], [f.id, 'still']]);
+  });
+
+  test('status: closed with a reason, open again, and a dismissed finding is not recorded again', async () => {
+    const s = await hunt();
+    const notes = new ReviewNotes(t.engine.repos.db);
+    await use(s, { action: 'record', findings: [IDOR] });
+    const { id } = notes.list('owner').items[0];
+    expect((await use(s, { action: 'status', id, status: 'dismissed' })).text).toContain('Say why');
+    expect((await use(s, { action: 'status', id })).text).toContain('status must be');
+    notes.save('owner', id, { note: 'mine', fix: 'f', revision: 0 });
+    await use(s, { action: 'status', id, status: 'dismissed', reason: 'public data' });
+    expect(notes.get('owner', id)).toMatchObject({ note: 'mine', fix: 'f', status: 'dismissed', statusReason: 'public data', state: 'partial' });
+    expect((await use(s, { action: 'record', findings: [IDOR] })).text).toContain(`already recorded as ${id}, dismissed: public data`);
+    // an app that does not know the status leaves it as it is
+    expect(notes.save('owner', id, { note: 'n', fix: '', revision: 2 })).toMatchObject({ status: 'dismissed', statusReason: 'public data' });
+    await use(s, { action: 'status', id, status: 'open' });
+    expect(notes.get('owner', id)!.status).toBeUndefined();
+    expect((await use(await hunt('other'), { action: 'status', id, status: 'fixed' })).text).toContain('no finding');
+    const asks = (action: string) => !(SecurityProjectTool.readOnly as (i: unknown) => boolean)({ action });
+    expect([asks('status'), asks('record')]).toEqual([true, false]);
+  });
+
   test('only a project session has it, never an untrusted, incognito, sub or plain one', async () => {
     const has = (s: Session) => {
       const now = t.engine.getSession(s.id)!;

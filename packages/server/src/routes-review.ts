@@ -49,7 +49,7 @@ export function registerReviewRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
 
   app.patch('/api/review/findings/:messageId', async (c) => {
     const b = await readJson<Record<string, unknown>>(c, BODY_MAX);
-    const row = run(() => notes.save(accountOf(c), c.req.param('messageId'), { note: b.note, fix: b.fix, revision: b.revision }));
+    const row = run(() => notes.save(accountOf(c), c.req.param('messageId'), { note: b.note, fix: b.fix, revision: b.revision, status: b.status, statusReason: b.statusReason }));
     if (!row) throw notFound('No such finding');
     return c.json(row);
   });

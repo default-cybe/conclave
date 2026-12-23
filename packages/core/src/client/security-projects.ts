@@ -85,7 +85,40 @@ export interface SecurityProjectDetail {
   sweeps: SecuritySweep[];
   /** Bug dashboard rows whose target is the project's name, case aside. */
   bugs: Bug[];
+  /** What was tested, clean results included, newest first. Absent from an older hub, as retests. */
+  tests?: SecurityTest[];
+  /** Every retest of a finding or bug, newest first. */
+  retests?: SecurityRetest[];
 }
+
+/** `blocked`: a guard answered before the check under test could. */
+export const TEST_RESULTS = ['clean', 'vulnerable', 'blocked', 'unclear'] as const;
+export const RETEST_RESULTS = ['still', 'fixed', 'unclear'] as const;
+
+/** The newest test of one entry point for one weakness as one role. */
+export interface SecurityTest {
+  entry: string;
+  /** A hunt class or a CWE. */
+  weakness: string;
+  /** The role login's label, or '' for none. */
+  role: string;
+  result: (typeof TEST_RESULTS)[number];
+  evidence: string;
+  sessionId: string;
+  at: number;
+}
+
+export interface SecurityRetest {
+  id: string;
+  /** The finding's or the bug's id. */
+  subject: string;
+  result: (typeof RETEST_RESULTS)[number];
+  evidence: string;
+  sessionId: string;
+  at: number;
+}
+
+export const TEST_TEXT_MAX = { entry: 300, weakness: 60, role: 60, evidence: 1000 } as const;
 
 export const PROJECT_TEXT_MAX = { name: 80, cwd: 1000, brief: 4000, host: 253 } as const;
 export const PROJECT_HOSTS_MAX = 100;
