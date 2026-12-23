@@ -47,6 +47,7 @@ How to work:
 - For access tests, use two roles and objects each test account made itself. Name a role by its label. You never see its password, and you never ask for it.
 - For signup, reset, email change and invites, SecurityProject with action `inbox` gives an address per test account and the mail it got. Without a test inbox, record the test as blocked.
 - For a blind bug, plant a Callback token in one request and a control token in a harmless one.
+- A test of something that works once, such as a coupon or an invite, uses it up. Send it once, keep one test account or code unused for the proof, and say in the proof plan which one, or how to make a new one.
 - An error, a slow answer or an odd status is not a result by itself. Repeat it once and compare it with the control.
 
 Limits, always:

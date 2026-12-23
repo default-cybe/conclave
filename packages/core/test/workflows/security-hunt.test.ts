@@ -9,7 +9,7 @@
  * - roles go by agentType, never a model; memory read first, written last.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { firstUserText, startTestEngine, type RequestBody, type Step, type TestEngine } from '../engine/harness';
 import { afterToolResult, svcOf, noHarnesses } from './helpers';
@@ -421,7 +421,8 @@ test('a web proof counts only with exchanges of this run in the store, or pairs 
   const good = await prove('x1, x2', [LATER, LATER]);
   expect(good.status).toBe('confirmed');
   // the store drops its oldest, so the cited ones are kept with the finding
-  expect(readFileSync(join(good.dir, 'findings', 'acme-hunt', 'lead-1-exchanges.jsonl'), 'utf8').trim().split('\n')).toHaveLength(2);
+  const kept = readdirSync(join(good.dir, 'findings', 'acme-hunt')).find((n) => n.endsWith('-exchanges.jsonl'))!;
+  expect(readFileSync(join(good.dir, 'findings', 'acme-hunt', kept), 'utf8').trim().split('\n')).toHaveLength(2);
   for (const [pairs, times, status, why] of [
     ['x1, x9', [LATER], 200, 'no answered exchange x9'],
     ['x1', ['2020-01-01T00:00:00.000Z'], 200, 'no answered exchange x1'],
@@ -433,6 +434,52 @@ test('a web proof counts only with exchanges of this run in the store, or pairs 
     expect([pairs, bad.status]).toEqual([pairs, 'partial']);
     expect(bad.reason).toContain(why);
   }
+});
+
+test('copies of one web bug take one place under the limit, an untested assumption is no failed control, and each lead keeps its own evidence', async () => {
+  const dir = huntFolder(SCOPE.replace(/request_budget: \d+/, 'request_budget: 200'));
+  // another tester's copy, a hunter's copy that cites the traffic file, and a second bug less serious than all three
+  const route = 'GET /api/v2/invoices/{id}';
+  const bug = { ...LEAD1, cwe: 'CWE-639', role: 'tenantA' };
+  const copies = [
+    { ...bug, file: route, line: 1, entry: route, weakness: 'sibling-gap' },
+    { ...bug, file: route, line: 1, entry: 'GET /api/v2/invoices/:id', weakness: 'object-binding', title: 'Invoice by id skips the tenant' },
+  ];
+  const other = { ...LEAD2, entry: 'PATCH /api/v2/invoices/{id}', priority: 'P2' };
+  const r = roles(dir, [{ ...bug, file: 'findings/acme-traffic/exchanges.jsonl', line: 97, entry: route, title: 'Hunter saw it too' }, other], () => null);
+  await stored(dir, [LATER]);
+  const files: string[] = [];
+  answers.unshift(
+    ['Run the lane oracle', (body) => {
+      if (afterToolResult(body)) return done();
+      const p = firstUserText(body);
+      const marker = /CANARY-[a-z0-9]+/i.exec(p)![0];
+      const file = /findings\/acme-hunt\/lead-\w+-RESULT\.txt/.exec(p)![0];
+      files.push(file);
+      writeFileSync(join(dir, file), `200 ${marker}\n`);
+      // the full path, as agents give it
+      return so({ reproduced: true, runs: PASS, controls: CONTROLS, assumptions: [{ text: 'The live app runs the lab version.', state: 'untested', how: 'no docker here' }], evidence: '200 ' + marker, result: join(dir, file), pairs: 'x1' })(body);
+    }],
+    ['Write back the hunt ledger', so({ appended: 2, catalogueDiff: '+ a new class' })],
+    ['one attack family: access', so({ tests: [], leads: copies, routes: [], requests: 3 })],
+    ['for one attack family', so({ tests: [], leads: [], routes: [], requests: 1 })],
+  );
+  const asked: string[] = [];
+  const off = t.engine.bus.on((e) => {
+    if (e.type !== 'question.asked') return;
+    const q = e.question.questions[0].question;
+    asked.push(q);
+    queueMicrotask(() => t.engine.answerQuestion(e.question.id, { [q]: 'Not now' }));
+  });
+  const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example', maxLeads: 2 }, { security: true });
+  off();
+  expect(h.run.error).toBeUndefined();
+  expect(h.result.leads.map((l) => [(l as unknown as { where: string }).where, l.status])).toEqual([[route + ':1', 'confirmed'], [other.entry + ':1', 'confirmed']]);
+  expect(new Set(files).size).toBe(2);
+  // the question about the catalogue holds up no report
+  const at = (label: string) => h.calls.find((c) => c.label?.startsWith(label))!.seq;
+  expect(asked).toHaveLength(1);
+  expect(at('ask: ')).toBeGreaterThan(at('report lead 2'));
 });
 
 test('a finding dismissed on the desk is not reported again, and a fixed one that is back is', async () => {
