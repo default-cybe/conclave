@@ -50,6 +50,10 @@ export interface SecurityScopeView {
   outOfScope: string[];
   lab: string[];
   expires?: string;
+  /** When live hosts may be tested, in words, one per scope file that limits it. */
+  hours?: string[];
+  /** The program's own headers, "Name: value". */
+  headers?: string[];
 }
 
 /** One class a hunt swept: `checked` under `sites` is a partial sweep. */

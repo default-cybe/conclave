@@ -15,7 +15,7 @@ import { Group, save, SettingRow } from './parts';
 type Row = { model?: string | null; fallback?: string[] | null };
 
 /** The order Security mode works in: recon first, reporter last. */
-const ORDER = ['sec-recon', 'sec-hunter', 'sec-fuzzer', 'sec-validator', 'sec-exploiter', 'sec-refuter', 'sec-chainer', 'sec-reporter', 'sec-patcher'];
+const ORDER = ['sec-recon', 'sec-hunter', 'sec-tester', 'sec-fuzzer', 'sec-validator', 'sec-exploiter', 'sec-refuter', 'sec-chainer', 'sec-reporter', 'sec-patcher'];
 
 export const ROLES_ORDER_LINE = 'First match wins: a model you name, then Same model for all work, then this table, then the role\u2019s own model, then the chat\u2019s model when none of those can run.';
 

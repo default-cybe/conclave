@@ -117,8 +117,14 @@ export function weaknessOf(r: Pick<ReviewRow, 'title' | 'cwe'>): string | undefi
 /** A row's state as the desk reads it: an unknown one reads partial. */
 export const stateOf = (r: ReviewRow): ReviewRow['state'] => (r.state === 'confirmed' || r.state === 'refuted' ? r.state : 'partial');
 
+/** Nothing left to do on it: refuted by the hunt, or fixed or dismissed by the owner. Drawn quiet. */
+export const spent = (r: ReviewRow) => !!r.status || stateOf(r) === 'refuted';
+
 /** How bad the live findings under a node are, for its colour: a confirmed one, else an open one. */
-export const heat = (rows: ReviewRow[]) => (rows.some((r) => stateOf(r) === 'confirmed') ? 'hot' : rows.some((r) => stateOf(r) === 'partial') ? 'warm' : undefined);
+export const heat = (rows: ReviewRow[]) => {
+  const live = rows.filter((r) => !spent(r));
+  return live.some((r) => stateOf(r) === 'confirmed') ? 'hot' : live.length ? 'warm' : undefined;
+};
 
 /** Node ids from tuples, so no text can collide with a separator or another kind. */
 const nid = (kind: EvKind, ...parts: string[]) => `${kind}:${JSON.stringify(parts)}`;
@@ -196,9 +202,9 @@ export interface Chain {
   word: string;
 }
 
-/** Pairs in one project where one finding yields a word the other needs. Refuted findings lead nowhere. */
+/** Pairs in one project where one finding yields a word the other needs. Refuted and closed findings lead nowhere. */
 export function chainsOf(rows: ReviewRow[]): Chain[] {
-  const live = rows.filter((r) => stateOf(r) !== 'refuted');
+  const live = rows.filter((r) => !spent(r));
   const out: Chain[] = [];
   for (const from of live) {
     if (!from.yields) continue;
@@ -329,7 +335,7 @@ export function buildGraph(rows: ReviewRow[], { surface = [], folded = (_id, ope
     omitted += items.length - shown.length;
     shown.forEach(({ id, row }, i) => {
       const top = y + i * FINDING_ROW;
-      nodes.push({ id, kind: 'finding', label: clean(row.title, 200) || 'Untitled finding', sub: `${stateOf(row)}, ${clean(row.location, 120) || 'no location recorded'}`, rows: [row], x: FINDING_X, y: top, w: FINDING_W, h: FINDING_H });
+      nodes.push({ id, kind: 'finding', label: clean(row.title, 200) || 'Untitled finding', sub: `${row.status ?? stateOf(row)}, ${clean(row.location, 120) || 'no location recorded'}`, rows: [row], x: FINDING_X, y: top, w: FINDING_W, h: FINDING_H });
       edges.push({ id: `on:${from}>${id}`, from, to: id, kind: 'on' });
       at.set(row, { id, y: top });
     });

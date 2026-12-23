@@ -152,7 +152,14 @@ describe('create', () => {
     const text = readFileSync(join(p.cwd, 'scope.yaml'), 'utf8');
     expect(text).toContain('"*.acme.example"');
     expect(parseScope(text)).toMatchObject({ inScope: ['*.acme.example', 'app.acme.example:8443', '10.0.0.5'], outOfScope: ['pay.acme.example'] });
-    expect((await securityProjectDetail(t.engine, 'owner', p.id)).scope).toMatchObject({ state: 'ok', programs: ['acme'], outOfScope: ['pay.acme.example'] });
+    const { scope } = await securityProjectDetail(t.engine, 'owner', p.id);
+    expect(scope).toMatchObject({ state: 'ok', programs: ['acme'], outOfScope: ['pay.acme.example'] });
+    expect(scope.hours ?? scope.headers).toBeUndefined();
+    // every optional line of the new file works once its first # is gone, and the page shows the limits
+    const all = text.replace(/^# (?=[a-z_]+: )/gm, '');
+    expect(parseScope(all)).toMatchObject({ accounts: ['tenant-a', 'tenant-b'], callback: ['oast.example.com'] });
+    writeFileSync(join(p.cwd, 'scope.yaml'), all);
+    expect((await securityProjectDetail(t.engine, 'owner', p.id)).scope).toMatchObject({ state: 'ok', expires: '2027-01-31', hours: ['Mon-Fri 09:00-18:00 Europe/Berlin'], headers: ['X-Bug-Bounty: your-handle'] });
   });
 
   test('an existing scope.yaml is never touched', async () => {

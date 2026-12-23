@@ -21,7 +21,7 @@ import { defuseFrameworkTags } from '../session/untrusted';
 import { wrapUntrusted } from '../tools/util';
 import { oneLine } from '../util/text';
 import { SecurityProjectError, SecurityProjects, checkBrief, checkName } from './projects';
-import type { Scope } from './scope';
+import { hoursText, type Scope } from './scope';
 import { TargetLogins } from './target-logins';
 import { SecurityTests, TestInputError } from './tests';
 import { ensureHuntFolder } from './workspace';
@@ -110,7 +110,19 @@ export async function scopeView(m: Machine | undefined, cwd: string, waitMs = SC
     if (s.kind === 'none') return { state: 'none', ...NO_SCOPE };
     const all = (pick: (x: Scope) => string[]) => [...new Set(s.scopes.flatMap(pick))];
     const expires = s.scopes.flatMap((x) => x.expires ?? []).sort()[0];
-    return { state: 'ok', files: s.files, programs: all((x) => [x.program]), inScope: all((x) => x.inScope), outOfScope: all((x) => x.outOfScope), lab: all((x) => x.lab), ...(expires ? { expires } : {}) };
+    const hours = all((x) => (x.hours ? [hoursText(x)] : []));
+    const headers = all((x) => Object.entries(x.headers ?? {}).map(([k, v]) => `${k}: ${v}`));
+    return {
+      state: 'ok',
+      files: s.files,
+      programs: all((x) => [x.program]),
+      inScope: all((x) => x.inScope),
+      outOfScope: all((x) => x.outOfScope),
+      lab: all((x) => x.lab),
+      ...(expires ? { expires } : {}),
+      ...(hours.length ? { hours } : {}),
+      ...(headers.length ? { headers } : {}),
+    };
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<SecurityScopeView>((done) => {

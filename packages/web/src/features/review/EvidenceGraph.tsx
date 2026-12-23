@@ -29,7 +29,7 @@ import { Notice, SectionHeading, TextAction } from '@/components/ui/Section';
 import { FilterLinks } from '@/components/ui/Tags';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useWeaknesses } from './classification';
-import { DRAW_LIMIT, STATES, STATE_TONE, buildGraph, chainsOf, clean, datasetKey, filterRows, groupRows, heat, locationInfo, related, sharedFixes, stateOf, stateWords, weaknessOf, type Chain, type EvGraph, type EvKind, type EvNode, type StateFilter } from './graphModel';
+import { DRAW_LIMIT, STATES, STATE_TONE, buildGraph, chainsOf, clean, datasetKey, filterRows, groupRows, heat, locationInfo, related, sharedFixes, spent, stateOf, stateWords, weaknessOf, type Chain, type EvGraph, type EvKind, type EvNode, type StateFilter } from './graphModel';
 import { MapControls } from './MapControls';
 import { busiest, layoutNetwork, markOf, placeLabel } from './networkLayout';
 
@@ -61,11 +61,14 @@ interface EvData extends Record<string, unknown> {
   onToggle: (n: EvNode) => void;
 }
 
+/** A closed finding looks like a refuted one, with its own word. */
+const drawnAs = (r: ReviewRow) => (spent(r) ? 'refuted' : stateOf(r));
+
 /** A node of the network: a mark with its words under it. Colour is severity; a filled mark is confirmed, a ring is not yet. */
 const NetNodeView = memo(function NetNodeView({ data }: NodeProps<Node<EvData>>) {
   const { node: n, name, dim, onToggle } = data;
   const row = n.rows[0];
-  const st = n.kind === 'finding' ? stateOf(row) : undefined;
+  const st = n.kind === 'finding' ? drawnAs(row) : undefined;
   const mark = markOf(n);
   const middle = { left: '50%', top: mark / 2, transform: 'translate(-50%, -50%)' };
   const more = n.folds && n.collapsed && (
@@ -103,7 +106,7 @@ const NetNodeView = memo(function NetNodeView({ data }: NodeProps<Node<EvData>>)
         <span className="net-words">
           {n.kind === 'weakness' && <span className="ev-ink">{n.label}</span>}
           <span className={cn('net-title', n.kind === 'project' ? 'truncate' : 'line-clamp-2')}>{n.kind === 'weakness' ? (name ?? 'Weakness') : n.label}</span>
-          {st && <span className="net-state">{[row.severity, st].filter(Boolean).join(', ')}</span>}
+          {st && <span className="net-state">{[row.severity, row.status ?? st].filter(Boolean).join(', ')}</span>}
           {n.kind === 'fix' && <span className="net-state">Shared fix</span>}
           {more}
         </span>
@@ -129,7 +132,7 @@ function NetEdge({ id, sourceX: x, sourceY: y, targetX, targetY, markerEnd, data
 const EvNodeView = memo(function EvNodeView({ data }: NodeProps<Node<EvData>>) {
   const { node: n, name, dim, onToggle } = data;
   const row = n.rows[0];
-  const st = n.kind === 'finding' ? stateOf(row) : undefined;
+  const st = n.kind === 'finding' ? drawnAs(row) : undefined;
   const loc = st && row.location ? locationInfo(row.location) : undefined;
   return (
     <div
@@ -184,7 +187,7 @@ const EvNodeView = memo(function EvNodeView({ data }: NodeProps<Node<EvData>>) {
           <span className="ev-title line-clamp-2">{n.label}</span>
           <span className="ev-meta flex items-center gap-2.5">
             {/* refuted is good news here: quiet, not the alarm tone lists use */}
-            {st === 'refuted' ? <span>refuted</span> : <StateWord tone={STATE_TONE[st]}>{st}</StateWord>}
+            {st === 'refuted' ? <span>{row.status ?? st}</span> : <StateWord tone={STATE_TONE[st]}>{st}</StateWord>}
             {row.severity && <span className="ev-sev">{row.severity}</span>}
             {weaknessOf(row) && <span className="mono">{weaknessOf(row)}</span>}
             {loc && <span className="mono ml-auto truncate">{loc.kind === 'Source' && loc.line ? `${loc.label}:${loc.line}` : loc.label}</span>}
@@ -405,7 +408,7 @@ function MapView({ net, asked, compact, graph, picked: chosen, onActivate, onTog
           label: e.label,
           markerEnd: e.kind === 'chain' ? { type: MarkerType.ArrowClosed, color: 'var(--signal)', width: 14, height: 14 } : undefined,
           zIndex: e.kind === 'chain' && !net ? 1 : 0,
-          className: cn(`ev-${e.kind}`, row && stateOf(row) !== 'refuted' && row.severity && `ev-${row.severity}`, picked && (on ? 'ev-live' : 'ev-dim')),
+          className: cn(`ev-${e.kind}`, row && !spent(row) && row.severity && `ev-${row.severity}`, picked && (on ? 'ev-live' : 'ev-dim')),
         };
       }),
     [net, graph, byId, lit, picked],

@@ -36,6 +36,8 @@ export function Setup({ d, onEditBrief, onSave }: { d: SecurityProjectDetail; on
     ['In scope', scope.inScope],
     ['Out of scope', scope.outOfScope],
     ['Lab', scope.lab],
+    ['Hours', scope.hours ?? []],
+    ['Headers', scope.headers ?? []],
     ['Until', scope.expires ? [scope.expires.slice(0, 10)] : []],
   ] as const;
   return (

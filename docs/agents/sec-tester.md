@@ -1,0 +1,3 @@
+# sec-tester
+
+Security-mode subagent. Opus (`cliproxy/claude-opus-5-5`), then GLM. Tests one attack family (access, session, logic, input, fetch, browser, exposure or llm) on a live in-scope app, under the hunt's approval grant and its share of the request budget. Sends only through the hub's own tools (HttpSend, HttpRace, Callback, LlmProbe), so every request passes the hunt's gateway: no shell, no browser, no web tools. Returns every test, clean ones too, and leads for `sec-validator`, never findings. Skills: web-playbooks, tool-http, tool-callback, tool-llm-probe. Full shipped prompt: `packages/core/src/agents-defaults/sec-tester.md`.

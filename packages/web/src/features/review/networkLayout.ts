@@ -6,12 +6,12 @@
  * and boxes push until none overlap. Pure, with no random step, so the same
  * findings always draw the same map.
  */
-import { stateOf, type EvGraph, type EvNode } from './graphModel';
+import { spent, type EvGraph, type EvNode } from './graphModel';
 
 /** The mark's width: a project largest, a finding by its severity. */
 export function markOf(n: EvNode): number {
   if (n.kind === 'project') return 56;
-  if (n.kind === 'finding') return stateOf(n.rows[0]) === 'refuted' ? 18 : { high: 34, medium: 28, low: 22 }[n.rows[0].severity ?? 'low'];
+  if (n.kind === 'finding') return spent(n.rows[0]) ? 18 : { high: 34, medium: 28, low: 22 }[n.rows[0].severity ?? 'low'];
   return n.kind === 'asset' ? 14 : 20;
 }
 
@@ -36,7 +36,7 @@ const PULL = { has: 0.09, on: 0.09, is: 0.05, fix: 0.04, chain: 0.01 } as const;
 const WEIGHT = { high: 9, medium: 3, low: 1 } as const;
 /** The finding to centre a `w` by `h` frame on, so the most severe open ones are in sight. Undefined when none is open. */
 export function busiest(nodes: EvNode[], w: number, h: number): EvNode | undefined {
-  const open = nodes.filter((n) => n.kind === 'finding' && stateOf(n.rows[0]) !== 'refuted');
+  const open = nodes.filter((n) => n.kind === 'finding' && !spent(n.rows[0]));
   const mid = (n: EvNode) => [n.x + n.w / 2, n.y + n.h / 2];
   let best: EvNode | undefined;
   let most = 0;
