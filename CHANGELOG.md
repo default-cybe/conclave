@@ -7,6 +7,11 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Fixed
+- On a hub with bwrap, a hunt inside another repository is refused, also when you turn Security on there or move a hunt into one. Git in that repository could run a program the hunt left, outside its sandbox. Hunts that are already inside one keep working: move them to a folder of their own.
+
 ## [0.4.160] - 2026-12-23
 
 ### Added

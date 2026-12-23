@@ -5,8 +5,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Hooks } from '../../src/extensions/hooks';
 import { addHuntFolder, huntFolderOf, removeHuntFolder } from '../../src/machine/hunt-folders';
 import { identifyFolder } from '../../src/projects/identity';
@@ -26,8 +26,8 @@ describe.skipIf(!bwrapPath())('hunt folder marks', () => {
     t = await startTestEngine({ script: [[{ text: 'hello' }], [{ text: 'hello' }]], approve: 'deny' });
     const agentFor = t.engine.agentFor.bind(t.engine);
     t.engine.agentFor = (s: Session) => (guarded.has(s.id) ? { ...agentFor(s), recipes: ['scope-guard'] } : agentFor(s));
-    // not under /tmp, which the sandbox replaces
-    base = mkdtempSync(join(resolve(import.meta.dir, '../../../..'), '.sbx-'));
+    // not under /tmp, which the sandbox replaces, nor in this checkout: a hunt may not be inside a repository
+    base = realpathSync(mkdtempSync(join(homedir(), '.sbx-')));
     mkdirSync(join(base, 'out'));
   });
   afterAll(async () => {

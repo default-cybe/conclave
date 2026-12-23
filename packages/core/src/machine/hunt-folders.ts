@@ -65,7 +65,7 @@ export function huntExcludes(cwd: string): string[] {
 }
 
 /** The repository a real path is in. */
-function repoAt(path: string): string | undefined {
+export function repoAt(path: string): string | undefined {
   for (let dir = path; ; dir = dirname(dir)) {
     if (existsSync(join(dir, '.git'))) return dir;
     if (dir === dirname(dir)) return undefined;

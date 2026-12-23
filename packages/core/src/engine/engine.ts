@@ -892,6 +892,11 @@ export class Engine implements EngineApi {
       if (keep) next.chat = chat;
       else delete next.chat;
     }
+    // the Security switch, or a hunt that moves: the same check as for a new one
+    if (kind !== 'chat' && next.chat?.security && next.device === 'local' && (!s.chat?.security || next.cwd !== s.cwd || next.device !== s.device)) {
+      const unfit = huntFolderProblem(this, this.localMachine.resolve(next.cwd, ''));
+      if (unfit) throw new EngineError(400, unfit);
+    }
     if (design?.image) this.repos.kv.set(designImageKey(id), design.image.data);
     else if ('design' in patch && !readDesign(next.meta)?.image) this.repos.kv.delete(designImageKey(id));
     // before anything runs git for it: the Security switch, another folder, or an agent that hunts
