@@ -396,7 +396,7 @@ private fun TrustBlock(hub: HubRepository, cwd: String, trust: ProjectTrustInfo,
     val c = Conclave.colors
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    val has = trust.hooks > 0 || trust.allow > 0
+    val has = trust.hooks > 0 || trust.allow > 0 || trust.hunt
     if (!has) return
     fun set(trusted: Boolean) {
         busy = true
@@ -418,8 +418,8 @@ private fun TrustBlock(hub: HubRepository, cwd: String, trust: ProjectTrustInfo,
     }
     Column(Modifier.padding(top = 12.dp)) {
         if (ExtensionWords.needsTrust(trust)) {
-            Text("This folder has ${ExtensionWords.trustWhat(trust)} that stay off until you trust it.", style = ConclaveType.body, color = c.warn)
-            Text("Trust it only if you know who wrote these files. Trust covers its subfolders too. Deny and ask rules apply either way.", style = ConclaveType.meta, color = c.fg2)
+            Text(if (trust.hunt) "A Security hunt worked in this folder. Its project hooks, Preview and copy back stay off, and checks run without network, until you trust it." else "This folder has ${ExtensionWords.trustWhat(trust)} that stay off until you trust it.", style = ConclaveType.body, color = c.warn)
+            Text((if (trust.hunt) "Delete its Security sessions first, and look at what they changed, .git/config too." else "Trust it only if you know who wrote these files.") + " Trust covers its subfolders too. Deny and ask rules apply either way.", style = ConclaveType.meta, color = c.fg2)
         } else {
             Text("You trust this folder and its subfolders: its ${ExtensionWords.trustWhat(trust)} are on.", style = ConclaveType.meta, color = c.fg2)
         }

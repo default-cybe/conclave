@@ -27,7 +27,7 @@ like `## [0.4.16] - 2026-10-24`.
 - Copies of one web bug take one place in a hunt, so they no longer push another bug over the limit. Each lead has its own evidence file.
 - A request an approved grant covers runs without another question. DELETE, raw bytes and lab hosts still ask.
 - `conclave review --fail-on` and `--sarif` leave out fixed and dismissed findings.
-- On a hub with bwrap, a hunt needs a folder of its own, not your home folder. Claude Code, Codex and Preview servers do not run in a hunt there, because they cannot be kept in its sandbox, and project hooks do not run in a hunt folder.
+- On a hub with bwrap, a hunt needs a folder of its own, not your home folder. Claude Code, Codex and Preview servers do not run in a hunt there, because they cannot be kept in its sandbox, and project hooks do not run in a hunt folder. To use the folder as an ordinary project again, delete its Security sessions and trust it in Extensions > Hooks.
 
 ### Fixed
 - LLM probes and HTTP requests can only use secrets named `target.*` and variables named `TARGET_*`, not any secret saved on the hub. Rename a secret you used in a probe.

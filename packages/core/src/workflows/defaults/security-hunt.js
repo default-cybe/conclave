@@ -425,20 +425,70 @@ const inFolder = (p) => {
   return at < 0 ? s : s.slice(at + 1)
 }
 
-const nameOf = (s) => String(s || '').trim().split(/[\s(]/)[0].toLowerCase()
+// which test account a role or a recorded login is, by its place in the scope; -1 when it is none of them, or could be two
+const ACCOUNTS = scope.accounts.map((a) => a.trim().toLowerCase())
+const accountOf = (who) => {
+  const n = String(who || '').trim().toLowerCase()
+  if (!n || ACCOUNTS.includes(n)) return ACCOUNTS.indexOf(n)
+  const bare = (s) => s.replace(/\s*\(.*$/, '')
+  // scope.yaml may say more than the label: "tenantA (test)" is the login tenantA
+  const near = ACCOUNTS.flatMap((a, i) => (bare(a) === bare(n) || a.split(/[\s(]/)[0] === n ? [i] : []))
+  return near.length === 1 ? near[0] : -1
+}
+
+const pathOf = (url) => url.replace(/^[a-z]+:\/\/[^/?#]*/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase()
+const readRoute = (s) => /^(?:([a-z*]+(?:\s*[/|,]\s*[a-z*]+)*)\s+)?((?:https?:\/\/[^/\s]+)?\/\S*)/i.exec(String(s || '').trim())
+// a route template as a pattern: {id}, :id, <id> and [id] are one part, {path...}, [...path] and * the rest
+const routePattern = (path) => {
+  const PARAM = /\{[^}]*\}|<[^>]*>|\[+[^\]]*\]+|:\w+/
+  const segs = pathOf(path).split('/').filter(Boolean)
+  const whole = (s) => /^\d+$/.test(s) || /^[0-9a-f-]{16,}$/.test(s)
+  const rest = (s) => /^(?:\*+|\{\*[^}]*\}|\{[^}]*(?:\.\.\.|\*)\}|\[+\.\.\.[^\]]*\]+|<path:[^>]*>|:\w+\*)$/.test(s)
+  const fixed = segs.filter((s) => !whole(s) && !rest(s) && /\w/.test(s.split(PARAM).join(''))).length
+  const parts = segs.map((s) => rest(s) ? '.+' : whole(s) ? '[^/]+' : s.split(PARAM).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[^/]+'))
+  // the app may be served below a base path the code does not show
+  return { fixed, at: new RegExp('^' + (fixed ? '(?:/[^/]+){0,2}' : '') + parts.map((s) => '/' + s).join('') + '$') }
+}
+// a GraphQL entry names a field, not a route
+const fieldOf = (l) => (/^(?:query|mutation|subscription)[.:\s]+(\w+)/i.exec(String(l.entry || '').trim()) || [])[1] || ''
 // whether a recorded request went to the lead's route; null when the lead names none
-const routeTest = (l) => {
-  const read = (s) => /^(?:([A-Z]+(?:[/|,][A-Z]+)*)\s+)?(?:https?:\/\/[^/\s]+)?(\/\S*)/.exec(String(s || '').trim())
-  const inFile = read(l.file)
-  const m = read(l.entry) || (inFile && inFile[1] ? inFile : null)
+const routeTest = (l, wider) => {
+  if (fieldOf(l)) return (x) => x.named
+  const m = readRoute(l.entry) || (/^[A-Z][A-Z/|, ]* \//.test(l.file) ? readRoute(l.file) : null)
   if (!m) return null
-  const parts = (p) => p.replace(/^[a-z]+:\/\/[^/?#]*/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase().split('/')
-  const want = parts(m[2])
-  const varies = (s) => /^[:{<*]/.test(s) || /^\d+$/.test(s) || /^[0-9a-f-]{16,}$/.test(s)
-  return (x) => {
-    const got = parts(x.url)
-    return (!m[1] || m[1].split(/[/|,]/).includes(x.method)) && got.length === want.length && want.every((s, i) => varies(s) || s === got[i])
+  let route = routePattern(m[2])
+  // a lead may name one object by a word, /users/alice: the validator's template counts when it leaves only that part open
+  const w = readRoute(wider)
+  const open = w && routePattern(w[2])
+  if (open && open.fixed && open.fixed >= route.fixed - 1 && open.at.test(pathOf(m[2]))) route = open
+  const methods = (m[1] || '').toUpperCase().split(/[\s/|,]+/).filter(Boolean)
+  const any = !methods.length || methods.some((s) => s === 'ANY' || s === 'ALL' || s === '*')
+  return (x) => (any || methods.includes(x.method.toUpperCase())) && route.at.test(pathOf(x.url))
+}
+
+// what is missing in the hub's own record of a web proof, or '' when it holds
+const recordGap = (l, seen, onRoute) => {
+  const authz = l.class === 'read-authz' || l.class === 'write-authz'
+  // a write is often answered with a redirect, but not with one to the login
+  const got = (x) => l.class === 'write-authz' ? x.reached || (x.status >= 300 && x.status < 400 && !x.refused) : authz || l.class === 'auth-bypass' ? x.reached : true
+  const hits = seen.filter((x) => onRoute(x) && got(x))
+  const named = accountOf(l.role)
+  const by = (i) => hits.filter((x) => accountOf(x.who) === i)
+  // an auth bypass is proved without the login it was found with
+  const proofs = authz ? (named >= 0 ? [named] : ACCOUNTS.map((_, i) => i)).map(by).sort((a, b) => b.length - a.length)[0] || [] : named >= 0 && l.class !== 'auth-bypass' ? by(named) : hits
+  if (proofs.length < 3) return 'the hub recorded ' + proofs.length + ' of 3 ' + (authz || l.class === 'auth-bypass' ? 'successful' : 'answered') + ' requests with the marker on ' + (l.entry || l.file) + (named >= 0 && l.class !== 'auth-bypass' ? ' as ' + l.role : authz ? ' as one test account' : '')
+  if (!authz) return ''
+  const me = accountOf(proofs[0].who)
+  const others = seen.filter((x) => accountOf(x.who) >= 0 && accountOf(x.who) !== me)
+  if (l.class === 'read-authz') {
+    // its own object would answer it too: the address must be one the other account uses
+    const theirs = new Set(others.filter((x) => x.reached).map((x) => x.url))
+    const same = proofs.filter((x) => theirs.has(x.url)).length
+    return same < 3 ? 'the hub recorded the other account at the same address for only ' + same + ' of 3 requests' : ''
   }
+  const written = new Set(proofs.map((x) => pathOf(x.url)))
+  const readBack = others.some((x) => x.reached && (x.method === 'GET' ? x.echoed || written.has(pathOf(x.url)) : x.echoed && /graphql/i.test(x.url)))
+  return readBack ? '' : 'the hub recorded no read by the other account of what was written'
 }
 
 const oracleCheck = async (l, v, proofLane, marker) => {
@@ -463,15 +513,11 @@ const oracleCheck = async (l, v, proofLane, marker) => {
     const ids = pairs.match(/\bx\d+\b/g) || []
     // a file of pairs is the agent's word: only what the hub itself recorded counts
     if (!ids.length) return { state: 'partial', why: 'no stored exchange is cited, only ' + pairs.slice(0, 200) }
-    const onRoute = routeTest(l)
+    const onRoute = routeTest(l, v.route)
     if (!onRoute) return { state: 'partial', why: 'the lead names no route, so no recorded request can be tied to it' }
-    const seen = (await lib.exchanges(ids, { host: LIVE[0], mark: marker, keep: proofOf(l, 'exchanges.jsonl') })).filter((x) => x.thisRun && x.marked && x.status > 0)
-    const access = l.class === 'read-authz' || l.class === 'write-authz' || l.class === 'auth-bypass'
-    // an auth bypass is proved without the login it was found with
-    const role = l.class !== 'auth-bypass' && scope.accounts.map(nameOf).includes(nameOf(l.role)) ? nameOf(l.role) : ''
-    const proofs = seen.filter((x) => onRoute(x) && (!role || nameOf(x.who) === role) && (!access || x.status < 400))
-    if (proofs.length < 3) return { state: 'partial', why: 'the hub recorded ' + proofs.length + ' of 3 ' + (access ? 'successful' : 'answered') + ' requests with the marker on ' + (l.entry || l.file) + (role ? ' as ' + l.role : '') }
-    if (l.class === 'write-authz' && new Set(seen.map((x) => x.who)).size < 2) return { state: 'partial', why: 'the hub recorded no read by the other account' }
+    const seen = (await lib.exchanges(ids, { host: LIVE[0], mark: marker, field: fieldOf(l), keep: proofOf(l, 'exchanges.jsonl') })).filter((x) => x.thisRun && x.marked && x.status > 0)
+    const gap = recordGap(l, seen, onRoute)
+    if (gap) return { state: 'partial', why: gap }
   }
   // the evidence file is read here, not taken from the agent: it must exist and hold this lead's marker
   const file = typeof v.result === 'string' && v.result.trim() ? inFolder(v.result) : proofOf(l, 'RESULT.txt')
@@ -530,7 +576,7 @@ for (const l of live) {
     [
       'Run the lane oracle for lead ' + l.n + ' on target ' + T + ' and report what happened. Default verdict: not reproduced.',
       proofLane === 'web'
-        ? 'Web black-box: in-scope hosts ' + LIVE.join(', ') + ' only, with the owner\u2019s test accounts (' + (scope.accounts.join(', ') || 'none listed') + '), at most ' + grantLeft + ' requests at ' + grant.rateRps + ' per second. Send with HttpSend as the two role logins (HttpRace for a race) and compare the answers; a browser only for what a page does with them. Put the header X-Canary: ' + marker + ' on every request of the proof and the controls. The hub checks its own record: 3 answered requests with that marker on the lead\u2019s route, as the lead\u2019s role, and for a write also the read by the other account. Give the id of each stored exchange as pairs, no ranges. When a request is refused, say so in that run: it is no result.'
+        ? 'Web black-box: in-scope hosts ' + LIVE.join(', ') + ' only, with the owner\u2019s test accounts (' + (scope.accounts.join(', ') || 'none listed') + '), at most ' + grantLeft + ' requests at ' + grant.rateRps + ' per second. Send with HttpSend as the two role logins (HttpRace for a race) and compare the answers; a browser only for what a page does with them. Put the header X-Canary: ' + marker + ' on every request of the proof and the controls. The hub checks its own record: 3 answered requests with that marker on the lead\u2019s route, as the lead\u2019s role. For an access bug it also needs the other account\u2019s own successful request: for a read to the same address, for a write the GET that shows the change. Give the id of each stored exchange as pairs, no ranges. When a request is refused, say so in that run: it is no result.'
         : 'White-box source: the lab stack on ' + (scope.lab.join(', ') || 'the sec-lab-' + T + ' network') + ' at the shipped version (docker exec checks the compiled code), seeded with two tenants or roles. No live host.',
       row ? 'Oracle for ' + l.class + ': ' + row.proof + ' Negative controls: ' + row.controls.join('; ') + '.' : 'Oracle (written before the run): ' + (l.observable || 'none') + '. Negative control: ' + (l.negativeControl || 'none') + '.',
       'Seed or use the marker ' + marker + ' as the canary. Run the proof 3 times, each from a fresh state and session where the app allows one, then each negative control. Write every command, request and response pair (auth headers redacted) and exit code to ' + proofOf(l, 'RESULT.txt') + ', with the marker in it.',
@@ -552,6 +598,7 @@ for (const l of live) {
           evidence: { type: 'string', description: 'The key request and response, auth redacted' },
           result: { type: 'string', description: 'Path of the evidence file' },
           pairs: { type: 'string', description: 'Web lane: the id of each stored exchange of the runs and controls, like x12, x13, x14' },
+          route: { type: 'string', description: 'Web lane, only when the lead\u2019s entry names one object by a word, such as GET /users/alice: the same route with that part open, GET /users/{name}' },
           requests: { type: 'integer', minimum: 0, description: 'Requests sent to live hosts' },
           on: { type: 'string', description: 'Where it ran: the lab network or the live host' },
         },

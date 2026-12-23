@@ -313,9 +313,11 @@ export async function restoreCheckpoint(engine: Engine, session: Session, machin
   const gitDir = await shadowOf(engine, session, machine, ckpt);
   // snapshot current state first so a restore is itself undoable
   await takeCheckpoint(engine, session, machine);
-  const res = await git(machine, gitDir, session.cwd, ['restore', '--source', ckpt.commit, '--worktree', '--', '.'], 30_000);
+  // the snapshot above leaves out a hunt folder below, so what the hunt did there could not be brought back
+  const paths = ['.', ...(machine.id === 'local' ? huntExcludes(session.cwd) : [])];
+  const res = await git(machine, gitDir, session.cwd, ['restore', '--source', ckpt.commit, '--worktree', '--', ...paths], 30_000);
   if (res.code !== 0) {
-    const co = await git(machine, gitDir, session.cwd, ['checkout', ckpt.commit, '--', '.'], 30_000);
+    const co = await git(machine, gitDir, session.cwd, ['checkout', ckpt.commit, '--', ...paths], 30_000);
     if (co.code !== 0) throw new Error(`Restore failed: ${res.stderr || co.stderr}`);
   }
   engine.audit(session.id, 'checkpoint:restore', `Restored files to checkpoint at seq ${ckpt.seq}`);

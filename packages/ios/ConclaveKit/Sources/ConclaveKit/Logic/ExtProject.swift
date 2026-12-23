@@ -70,16 +70,19 @@ public struct ProjectTrustInfo: Sendable, Hashable, Decodable {
     public var allow = 0
     public var mcpServers = 0
     public var files: [String] = []
+    /// A Security hunt worked in the folder, so the hub keeps it apart until it is trusted.
+    public var hunt = false
 
     /// Show the banner: not trusted and something to trust (web needsTrust).
-    public var needsTrust: Bool { !trusted && (hooks > 0 || allow > 0) }
+    public var needsTrust: Bool { !trusted && (hooks > 0 || allow > 0 || hunt) }
 
-    public init(cwd: String = "", trusted: Bool = false, hooks: Int = 0, allow: Int = 0, mcpServers: Int = 0, files: [String] = []) {
-        self.cwd = cwd; self.trusted = trusted; self.hooks = hooks; self.allow = allow; self.mcpServers = mcpServers; self.files = files
+    public init(cwd: String = "", trusted: Bool = false, hooks: Int = 0, allow: Int = 0, mcpServers: Int = 0, files: [String] = [], hunt: Bool = false) {
+        self.cwd = cwd; self.trusted = trusted; self.hooks = hooks; self.allow = allow; self.mcpServers = mcpServers; self.files = files; self.hunt = hunt
     }
-    private enum K: String, CodingKey { case cwd, trusted, hooks, allow, mcpServers, files }
+    private enum K: String, CodingKey { case cwd, trusted, hooks, allow, mcpServers, files, hunt }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
+        hunt = (try? c.or(.hunt, false)) ?? false
         cwd = (try? c.or(.cwd, "")) ?? ""
         trusted = (try? c.or(.trusted, false)) ?? false
         hooks = (try? c.or(.hooks, 0)) ?? 0

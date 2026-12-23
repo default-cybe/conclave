@@ -510,6 +510,9 @@ describe('store and HAR', () => {
     const [x] = await new TrafficStore(dir.dir, folder()).add([
       raw({ method: 'POST', requestBody: JSON.stringify({ verificationCode: '482913', sms_code: 730154, code: 'E1234' }), responseBody: JSON.stringify({ backupCodes: ['aaaa-1111'], error_code: 'bad_input', echo: '482913' }) }),
     ]);
+    const [y] = await new TrafficStore(dir.dir, folder()).add([raw({ method: 'POST', requestBody: '{"code":"493817"}', responseBody: '{"code":10042,"echo":"493817"}' })]);
+    expect(JSON.stringify(y)).not.toContain('493817');
+    expect(y.responseBody).toContain('10042');
     for (const v of ['482913', '730154', 'aaaa-1111']) expect(JSON.stringify(x)).not.toContain(v);
     for (const v of ['E1234', 'bad_input']) expect(JSON.stringify(x)).toContain(v);
   });

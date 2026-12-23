@@ -66,7 +66,7 @@ data class ToolDetail(
 data class ToolCheckResult(val decision: String = "ask", val reason: String = "", val rule: String? = null, val ruleSource: String? = null, val dangerous: JsonElement? = null, val hooks: Int = 0)
 
 @Serializable
-data class TrustInfo(val cwd: String = "", val trusted: Boolean = false, val hooks: Int = 0, val allow: Int = 0, val mcpServers: Int = 0, val files: List<String> = emptyList())
+data class TrustInfo(val cwd: String = "", val trusted: Boolean = false, val hooks: Int = 0, val allow: Int = 0, val mcpServers: Int = 0, val files: List<String> = emptyList(), val hunt: Boolean = false)
 
 @Serializable
 data class HookHandler(

@@ -64,21 +64,30 @@ export function huntExcludes(cwd: string): string[] {
   return [...new Set(out)];
 }
 
+/** The repository a real path is in. */
+function repoAt(path: string): string | undefined {
+  for (let dir = path; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) return dir;
+    if (dir === dirname(dir)) return undefined;
+  }
+}
+
+/** Whether the repository this folder is in has a hunt folder in it. */
+export function huntInRepo(cwd: string): boolean {
+  const real = folders.size ? realOf(cwd) : undefined;
+  const top = real && repoAt(real);
+  return !!top && huntsBelow(top).length > 0;
+}
+
 /**
  * Environment that keeps the hub's git in this folder out of nested
  * repositories, when a hunt folder lies in the same repository. For git add see huntExcludes.
  */
 export function huntGitEnv(cwd: string): Record<string, string> {
-  let top = folders.size ? realOf(cwd) : undefined;
-  if (!top) return {};
-  // git works on the whole repository, also from a folder next to the hunt's
-  for (let dir = top; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, '.git'))) {
-      top = dir;
-      break;
-    }
-    if (dir === dirname(dir)) break;
-  }
+  const real = folders.size ? realOf(cwd) : undefined;
+  if (!real) return {};
+  // git works on the whole repository, also from a folder next to the hunt's; a checkpoint has its repository elsewhere
+  const top = repoAt(real) ?? real;
   if (!huntsBelow(top).length) return {};
   const config = [['diff.ignoreSubmodules', 'all'], ['submodule.recurse', 'false']];
   // a submodule's own setting is stronger than diff.ignoreSubmodules

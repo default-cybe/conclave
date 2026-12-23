@@ -39,6 +39,7 @@ import { captureUrl, hubCapture, type CaptureOptions } from '../browser/capture'
 import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
 import { classifyAll, normHost, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
 import { writeHuntFile } from '../security/hunt-files';
+import { reached, refused } from '../security/traffic/checks';
 import { openStore } from '../tools/traffic';
 import { grantsOf } from '../security/grants';
 import { RecordError, sessionProject } from '../security/project-desk';
@@ -1529,10 +1530,11 @@ export class LiveRun {
       },
       // the stored exchanges a proof cites, read by the hub and copied to `keep`, since the store drops its oldest
       exchanges: (p: unknown) => {
-        const o = (p ?? {}) as { ids?: unknown; host?: unknown; keep?: unknown; mark?: unknown };
+        const o = (p ?? {}) as { ids?: unknown; host?: unknown; keep?: unknown; mark?: unknown; field?: unknown };
         const ids = Array.isArray(o.ids) ? [...new Set(o.ids.map(String))].slice(0, 100) : [];
         const mark = String(o.mark ?? '');
-        return this.hostCall('check', `exchanges: ${ids.length} cited`, { exchanges: ids, host: String(o.host), mark, keep: String(o.keep), seq: this.seq }, parentSeq, async () => {
+        const field = String(o.field ?? '').replace(/\W/g, '');
+        return this.hostCall('check', `exchanges: ${ids.length} cited`, { exchanges: ids, host: String(o.host), mark, field, keep: String(o.keep), seq: this.seq }, parentSeq, async () => {
           const session = this.sessionOf();
           const gate = session && (await huntGate(this.engine, session));
           if (!gate || 'refused' in gate) return [];
@@ -1542,7 +1544,19 @@ export class LiveRun {
           // an imported HAR is a file's word, not what the hub sent or saw
           const found = (await store.all()).filter((x) => x.source !== 'har' && ids.includes(x.id));
           if (found.length && o.keep) await writeHuntFile(traffic.cwd, join(traffic.cwd, String(o.keep)), found.map((x) => `${JSON.stringify(x)}\n`).join(''), { mode: 0o600 });
-          return found.map((x) => ({ id: x.id, who: x.who, method: x.method, url: x.url, status: x.status, marked: !!mark && JSON.stringify(x).includes(mark), thisRun: Date.parse(x.at) >= (this.row.startedAt ?? this.row.createdAt) }));
+          return found.map((x) => ({
+            id: x.id,
+            who: x.who,
+            method: x.method,
+            url: x.url,
+            status: x.status,
+            reached: reached(x),
+            refused: refused(x),
+            marked: !!mark && JSON.stringify(x).includes(mark),
+            echoed: !!mark && !!x.responseBody?.includes(mark),
+            named: !!field && new RegExp(`\\b${field}\\b`, 'i').test(`${x.url} ${x.requestBody ?? ''}`),
+            thisRun: Date.parse(x.at) >= (this.row.startedAt ?? this.row.createdAt),
+          }));
         });
       },
       // findings of the project the owner fixed or dismissed, for a hunt not to report again

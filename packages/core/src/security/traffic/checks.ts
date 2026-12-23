@@ -32,9 +32,9 @@ export function similarity(a: string, b: string): number {
 }
 
 const toLogin = (x: Exchange) => x.status >= 300 && x.status < 400 && /log-?in|sign-?in|sso|auth/i.test(headerOf(x.responseHeaders, 'location') ?? '');
-const refused = (x: Exchange) => [401, 403, 404].includes(x.status) || toLogin(x);
+export const refused = (x: Exchange) => [401, 403, 404].includes(x.status) || toLogin(x);
 /** A 2xx that carries an error is a refusal in GraphQL and many JSON APIs. */
-const reached = (x: Exchange) => x.status >= 200 && x.status < 300 && !/^\s*\{\s*"(?:errors?"\s*:\s*(?!null|false|\[\]|""|0)|success"\s*:\s*false|ok"\s*:\s*false)/.test(x.responseBody ?? '');
+export const reached = (x: Exchange) => x.status >= 200 && x.status < 300 && !/^\s*\{\s*"(?:errors?"\s*:\s*(?!null|false|\[\]|""|0)|success"\s*:\s*false|ok"\s*:\s*false)/.test(x.responseBody ?? '');
 const cachedForAll = (x: Exchange) => /\bpublic\b/i.test(headerOf(x.responseHeaders, 'cache-control') ?? '');
 
 // ids ----------------------------------------------------------------------

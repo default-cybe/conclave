@@ -82,6 +82,8 @@ export function redactExchange(raw: RawExchange, key: string): Omit<Exchange, 'i
   r.learnHeaders(raw.requestHeaders);
   r.learnUrl(raw.url);
   if (raw.requestBody) r.learnBody(raw.requestBody, headerOf(raw.requestHeaders, 'content-type'));
+  // a number sent as plain "code" is mostly a one-time code; in an answer it is mostly an error's
+  for (const m of raw.requestBody?.matchAll(/(?:"code"\s*:\s*"?|(?:^|&)code=|\bname="code"\r\n\r\n)(\d{4,10})(?!\d)/gi) ?? []) r.learn(m[1], true);
   r.learnHeaders(raw.responseHeaders);
   if (raw.responseBody) r.learnBody(raw.responseBody);
 
@@ -165,11 +167,16 @@ export class TrafficStore {
     );
     if (!text) return [];
     const key = await this.key();
+    const seen = new Set<string>();
     return text.split('\n').flatMap((line) => {
       try {
         const { sig, ...x } = JSON.parse(line) as Exchange & { sig?: unknown };
         const want = signature(key, x);
-        return typeof sig === 'string' && sig.length === want.length && timingSafeEqual(Buffer.from(sig), Buffer.from(want)) ? [{ x, line: `${line}\n` }] : [];
+        if (typeof sig !== 'string' || sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return [];
+        // a copied line keeps its signature, and is still one request
+        if (seen.has(x.id)) return [];
+        seen.add(x.id);
+        return [{ x, line: `${line}\n` }];
       } catch {
         return [];
       }

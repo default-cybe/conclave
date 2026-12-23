@@ -30,6 +30,7 @@ struct ExtProjectTests {
         #expect(ExtProject.trustWhat(t) == "1 hook and 2 allow rules")
         #expect(ExtProject.inFolder(t.files[0], cwd: "/p/") == ".claude/settings.json")
         #expect(!ProjectTrustInfo(cwd: "/p", trusted: false).needsTrust)
+        #expect(try JSONDecoder().decode(ProjectTrustInfo.self, from: Data(#"{"cwd":"/p","trusted":false,"hooks":0,"allow":0,"files":[],"hunt":true}"#.utf8)).needsTrust)
 
         let ov = try JSONDecoder().decode(HooksOverview.self, from: Data(#"{"events":[{"event":"PreToolUse","groups":[{"matcher":"Bash","source":"config","hooks":[{"type":"command","command":"a"}]},{"matcher":"Edit","source":"project","hooks":[{"type":"command","command":"b"}]},{"source":"project","hooks":[{"type":"command","command":"c"}]}]}]}"#.utf8))
         let proj = HookEdit.scope(ov, project: true)

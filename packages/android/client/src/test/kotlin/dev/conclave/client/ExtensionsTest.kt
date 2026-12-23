@@ -150,6 +150,7 @@ class ExtensionsTest {
         val t = ProjectTrustInfo(cwd = "/home/me/p", hooks = 2, allow = 1, mcpServers = 3, files = listOf("/home/me/p/.claude/settings.json"))
         assertTrue(ExtensionWords.needsTrust(t))
         assertFalse(ExtensionWords.needsTrust(t.copy(hooks = 0, allow = 0)))
+        assertTrue(ExtensionWords.needsTrust(t.copy(hooks = 0, allow = 0, hunt = true)))
         assertEquals("2 hooks and 1 allow rule", ExtensionWords.trustWhat(t))
         assertEquals(".claude/settings.json", ExtensionWords.inFolder(t.files[0], "/home/me/p"))
     }

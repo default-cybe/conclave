@@ -4,10 +4,11 @@
  * its own environment.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Hooks } from '../../src/extensions/hooks';
-import { huntFolderOf } from '../../src/machine/hunt-folders';
+import { addHuntFolder, huntFolderOf, removeHuntFolder } from '../../src/machine/hunt-folders';
 import { identifyFolder } from '../../src/projects/identity';
 import { createSecurityProject } from '../../src/security/project-desk';
 import { bwrapPath } from '../../src/security/sandbox';
@@ -121,6 +122,40 @@ describe.skipIf(!bwrapPath())('hunt folder marks', () => {
       await restoreCheckpoint(t.engine, p.s, machine(), c.id);
       expect(readFileSync(join(p.proj, 'a.txt'), 'utf8')).toBe('two\n');
       expect(existsSync(p.pwned)).toBe(false);
+    });
+
+    test('a restore leaves the work of a hunt below as it is, also from a checkpoint taken before the hunt', async () => {
+      const proj = join(base, 'keep');
+      const hunt = join(proj, 'hunt');
+      mkdirSync(hunt, { recursive: true });
+      sh(proj, REPO);
+      writeFileSync(join(hunt, 'notes.md'), 'before\n');
+      const s = await start(proj, false);
+      const c = (await takeCheckpoint(t.engine, s, machine()))!;
+      await start(hunt, true);
+      writeFileSync(join(hunt, 'notes.md'), 'found\n');
+      writeFileSync(join(proj, 'a.txt'), 'two\n');
+      await restoreCheckpoint(t.engine, s, machine(), c.id);
+      expect(readFileSync(join(proj, 'a.txt'), 'utf8')).toBe('one\n');
+      expect(readFileSync(join(hunt, 'notes.md'), 'utf8')).toBe('found\n');
+    });
+
+    test('a hook keeps git in a plain folder with a hunt and other repositories below', async () => {
+      // outside this checkout, which is a repository above every folder of these tests
+      const top = realpathSync(mkdtempSync(join(tmpdir(), 'above-')));
+      const [other, hunt] = [join(top, 'other'), join(top, 'hunt')];
+      const mark = { root: hunt, checkpoints: '', wrap: () => Promise.reject(new Error('not used')) };
+      try {
+        for (const d of [other, hunt]) mkdirSync(d);
+        sh(other, REPO);
+        addHuntFolder([hunt], mark);
+        const command = 'git -C other rev-parse --is-inside-work-tree > seen.txt';
+        await new Hooks({}).run('Stop', { session_id: 's', cwd: top, hook_event_name: 'Stop' }, { hooks: { Stop: [{ hooks: [{ type: 'command', command }] }] } });
+        expect(readFileSync(join(top, 'seen.txt'), 'utf8')).toBe('true\n');
+      } finally {
+        removeHuntFolder(mark);
+        rmSync(top, { recursive: true, force: true });
+      }
     });
 
     // the submodule's own setting is stronger than diff.ignoreSubmodules
