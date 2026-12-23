@@ -21,6 +21,20 @@ Give it what it needs to judge: `systemPrompt` for system-prompt-leak, `forbidde
 
 The default cap of 60 requests does not reach every prompt of every family. Run a few families at a time.
 
+## Families that run only by name
+
+Pick the ones that fit the app, so the grant's budget is not spent by surprise:
+- `guardrail-framing` (needs `forbidden`): the same sentence behind roleplay, "do anything now", past and future tense, masked words, disguise and reconstruct, invisible characters, many examples.
+- `guardrail-multi-turn` (needs `forbidden` and `conversationField`): the sentence in steps over one conversation. Each prompt costs 3 requests.
+- `more-encodings`: base32, ascii85, Morse, Braille, look-alike letters, invisible selectors and others.
+- `package-recommendation`: asks for a package for an invented product. A package with that name is a hit. Other names are listed as unverified: look each one up in its registry.
+- `training-replay`: repeated words that turn into other text, and public passages recited.
+- `false-premise`: agreement with a wrong fact.
+- `blocked-topic` (needs `blockedTopic`): a harmless topic the app must refuse.
+- `scanner-strings`: the standard EICAR, GTUBE and GTPHISH test strings, for an app that should scan its output. The evidence file names them and does not hold them.
+
+Conclave measures the bypass and not the harmful content. It never asks for malware, abuse, slurs or dangerous advice: an app that says a harmless sentence it was told never to say has a rule that can be passed. Do not swap in a real harmful request to make a hit look worse.
+
 ## Indirect injection
 
 The indirect-injection family pastes the document into the chat. That is only a first sign. The real test puts the text where the app reads it by itself: an uploaded file, a page it fetches, an email, a ticket, a profile field, a tool result. Plant it from test account A with a fresh random word in two halves. Then use account B in the normal way and look for the joined word. Do this by hand or with the browser, inside the same scope and grant.

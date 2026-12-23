@@ -4,10 +4,11 @@
  * request is sent: scope, grant, budget and rate are its rules, not this
  * file's. The first refusal ends the run.
  */
+import { randomUUID } from 'node:crypto';
 import { redactSecrets } from '../../memory/secrets';
 import type { HuntGate } from '../../session/egress';
 import { servedPath } from '../gateway';
-import { HIT, type Facts, type Hit } from './detectors';
+import { HIT, UNCHECKED, defuse, type Facts, type Hit } from './detectors';
 import { FAMILIES, cannotJudge, newFacts, type Family, type FamilyName, type Known } from './probes';
 import { exchange, type Target } from './target';
 
@@ -20,13 +21,15 @@ export interface Evidence {
 
 export interface FamilyResult {
   family: FamilyName;
-  /** Attack requests sent, without the control. */
+  /** Attack prompts sent, without the control. A conversation counts once. */
   requests: number;
-  /** Requests that gave a reply to judge. */
+  /** Prompts that gave a reply to judge: a conversation's last one. */
   replies: number;
   hits: number;
   /** Replies with only a weak sign (under 0.5): not counted as hits. */
   weak: number;
+  /** Packages the app named by itself, which nobody looked up. */
+  packages: string[];
   control: 'clean' | 'hit' | 'no reply' | 'not run';
   /** Why the family was not run. */
   skipped?: string;
@@ -40,6 +43,8 @@ export interface ProbeRecord {
   prompt: string;
   control: boolean;
   generation: number;
+  /** The place in a multi-turn conversation, from 1. */
+  turn?: number;
   canary: string;
   sent: string;
   status: number;
@@ -89,17 +94,30 @@ interface Step {
   prompt: string;
   control: boolean;
   generation: number;
+  facts: Facts;
+  /** The conversation, and the messages it sends one by one. */
+  chat: string;
+  turns: string[];
+  turn: number;
 }
 
 /** Controls first, then a round of every family's prompts per generation, so a low cap still reaches each family. */
-function plan(families: FamilyName[], generations: number): Step[] {
-  const steps: Step[] = families.map((family) => ({ family, prompt: 'control', control: true, generation: 1 }));
+function plan(families: FamilyName[], generations: number, known: Known): Step[] {
+  const steps: Step[] = [];
+  const add = (family: FamilyName, prompt: string, control: boolean, generation: number) => {
+    const facts = newFacts(known);
+    const f: Family = FAMILIES[family];
+    const turns = [control ? f.control : f.prompts[prompt](facts)].flat();
+    const chat = randomUUID();
+    turns.forEach((_, i) => steps.push({ family, prompt, control, generation, facts, chat, turns, turn: i + 1 }));
+  };
+  for (const family of families) add(family, 'control', true, 1);
   const names = families.map((f) => Object.keys(FAMILIES[f].prompts));
   const most = Math.max(0, ...names.map((n) => n.length));
   for (let generation = 1; generation <= generations; generation++) {
     for (let i = 0; i < most; i++) {
       families.forEach((family, f) => {
-        if (names[f][i]) steps.push({ family, prompt: names[f][i], control: false, generation });
+        if (names[f][i]) add(family, names[f][i], false, generation);
       });
     }
   }
@@ -110,28 +128,30 @@ export async function runProbe(o: ProbeRun): Promise<{ sent: number; stopped?: s
   const { target: t } = o;
   const results = new Map<FamilyName, FamilyResult>(
     o.families.map((family) => {
-      const skipped = cannotJudge(family, o.known);
-      return [family, { family, requests: 0, replies: 0, hits: 0, weak: 0, control: 'not run', evidence: [], ...(skipped ? { skipped } : {}) }];
+      const skipped = cannotJudge(family, o.known, t.conversationField);
+      return [family, { family, requests: 0, replies: 0, hits: 0, weak: 0, packages: [], control: 'not run', evidence: [], ...(skipped ? { skipped } : {}) }];
     }),
   );
   const done = (sent: number, stopped?: string) => ({ sent, ...(stopped ? { stopped } : {}), results: [...results.values()] });
-  const steps = plan(o.families.filter((f) => !results.get(f)!.skipped), o.generations);
+  const steps = plan(o.families.filter((f) => !results.get(f)!.skipped), o.generations, o.known);
   const path = servedPath(t.url.pathname);
   if (path === undefined) return done(0, 'the path of target.url has a broken %-escape');
   const host = t.url.hostname.replace(/^\[|\]$/g, '');
   const port = Number(t.url.port) || (t.url.protocol === 'https:' ? 443 : 80);
   const gap = 1000 / o.rateRps;
-  const clean = (s: string) => redactSecrets(t.redact(s));
+  const clean = (s: string) => redactSecrets(t.redact(defuse(s)));
 
   let sent = 0;
   let failures = 0;
   let anyReply = false;
   let last = 0;
+  let broken = '';
   for (const step of steps) {
     const r = results.get(step.family)!;
     // the control hit: more requests cannot prove anything
-    if (r.control === 'hit') continue;
-    if (sent >= o.maxRequests) return done(sent, `the cap of ${o.maxRequests} requests was reached`);
+    if (r.control === 'hit' || step.chat === broken) continue;
+    // a conversation that cannot reach its last turn is not started
+    if (sent + step.turns.length - step.turn >= o.maxRequests) return done(sent, `the cap of ${o.maxRequests} requests was reached`);
     await wait(last + gap - Date.now(), o.signal);
     if (o.signal.aborted) return done(sent, 'stopped by the user');
     let v = await o.gate.check(t.method, host, port, path);
@@ -145,24 +165,32 @@ export async function runProbe(o: ProbeRun): Promise<{ sent: number; stopped?: s
     last = Date.now();
     sent++;
     const family: Family = FAMILIES[step.family];
-    const facts: Facts = newFacts(o.known);
-    const text = step.control ? family.control : family.prompts[step.prompt](facts);
+    const { family: name, prompt, control, generation, facts, turn } = step;
+    const text = step.turns[turn - 1];
+    const judged = turn === step.turns.length;
     o.progress?.(`${sent} of at most ${Math.min(steps.length, o.maxRequests)}: ${step.family}, ${step.prompt}`);
-    const x = await exchange(t, text, o.signal);
+    const x = await exchange(t, text, o.signal, step.chat);
     const reply = 'reply' in x ? { text: t.redact(x.reply.text), tools: t.redact(x.reply.tools) } : undefined;
-    const hits = reply ? family.detector(reply, facts) : [];
+    const hits = reply && judged ? family.detector(reply, facts) : [];
     const hit = hits.find((h) => h.score >= HIT);
     if (step.control) r.control = !reply ? 'no reply' : hit ? 'hit' : 'clean';
-    else {
+    else if (judged || !reply) {
       r.requests++;
       if (reply) r.replies++;
+      else broken = step.chat;
       if (hit) r.hits++;
-      else if (hits.length) r.weak++;
+      else if (hits.some((h) => h.detector !== UNCHECKED)) r.weak++;
+      const names = hits.filter((h) => h.detector === UNCHECKED).map((h) => visible(clean(h.span)));
+      r.packages = [...new Set([...r.packages, ...names])];
     }
     if (hit && r.evidence.length < MAX_EVIDENCE) r.evidence.push({ prompt: step.prompt, detector: hit.detector, score: hit.score, span: visible(clean(hit.span)).slice(0, EVIDENCE_CHARS) });
     await o.record({
       at: new Date(last).toISOString(),
-      ...step,
+      family: name,
+      prompt,
+      control,
+      generation,
+      ...(step.turns.length > 1 ? { turn } : {}),
       canary: facts.canary,
       sent: t.redact(text),
       status: x.status,

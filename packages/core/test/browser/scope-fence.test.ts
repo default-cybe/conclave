@@ -316,7 +316,15 @@ live('scope check in the browser', () => {
     expect(text).toMatch(/WS ws:\/\/app\.test:\d+\/ws \| query ticket:string/);
     expect(text).not.toContain('admin.test');
     expect(text).not.toContain('/api/late');
-    expect((await run(s, 'browser_capture', { action: 'list', folder: '../up' })).error).toBe(true);
+    expect(existsSync(join(home, s, 'targets', 'acme', 'openapi.json'))).toBe(false);
+    expect((await run(s, 'browser_capture', { action: 'list', client: true })).error).toBe(true);
+    await run(s, 'browser_capture', { action: 'list', folder: 'acme', client: true });
+    for (const name of ['openapi.json', 'api_client.ts', 'api_client.py']) {
+      const made = readFileSync(join(home, s, 'targets', 'acme', name), 'utf8');
+      expect(made).toContain('/api/users/');
+      for (const v of Object.values(SECRETS)) expect(made.toLowerCase()).not.toContain(v.toLowerCase());
+    }
+    expect((await run(s, 'browser_capture', { action: 'list', folder: '../up', client: true })).error).toBe(true);
     expect(existsSync(join(home, s, 'up'))).toBe(false);
     bus.emit({ type: 'session.deleted', sessionId: s } as never);
     expect(manager.captures.has(s)).toBe(false);

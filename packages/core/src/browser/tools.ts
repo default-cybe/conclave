@@ -1,6 +1,7 @@
 import type { ImageBlock, TextBlock } from '../types';
 import type { Tool, ToolContext, ToolOutput } from '../tools/types';
 import { currentAccount, isMember } from '../people/context';
+import { apiFiles } from '../security/api-client';
 import { looksBlocked, proxiedLine, retryCountry, siteName } from '../tools/blocked';
 import { oneLine, sleep } from '../util/text';
 import { LoginRefused } from './autofill';
@@ -659,22 +660,23 @@ export function browserTools(manager: BrowserManager): Tool[] {
     }),
   };
 
-  const capture: Tool<{ action: 'start' | 'stop' | 'list'; folder?: string }> = {
+  const capture: Tool<{ action: 'start' | 'stop' | 'list'; folder?: string; client?: boolean }> = {
     name: 'browser_capture',
     description:
-      'Security sessions with a scope.yaml only. Record the endpoints the pages of this session call while you browse: start, browse, then list. It keeps in-scope and lab page loads, fetch, XHR and WebSocket requests as structure only (method, path template, field names and types, response shape, kind of auth), never a value, a token or a full address. list gives one line per endpoint; with folder it also writes targets/<folder>/endpoints.json in the hunt folder. The notes on a line are facts about what was seen, not findings.',
+      'Security sessions with a scope.yaml only. Record the endpoints the pages of this session call while you browse: start, browse, then list. It keeps in-scope and lab page loads, fetch, XHR and WebSocket requests as structure only (method, path template, field names and types, response shape, kind of auth), never a value, a token or a full address. list gives one line per endpoint; with folder it also writes targets/<folder>/endpoints.json in the hunt folder, and with client an OpenAPI document and an API client next to it. The notes on a line are facts about what was seen, not findings.',
     inputSchema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['start', 'stop', 'list'], description: 'start begins a new recording, stop ends it and keeps its list, list shows the endpoints so far.' },
         // not "target": the scope guard reads that field as a host
         folder: { type: 'string', description: 'With list: the folder under targets/ to write endpoints.json in.' },
+        client: { type: 'boolean', description: 'With folder: also write openapi.json, api_client.ts and api_client.py, over any earlier ones. The clients read credentials from environment variables.' },
       },
       required: ['action'],
     },
     readOnly: false,
     optIn: true,
-    summarize: (input) => (input.action === 'list' ? `List recorded endpoints${input.folder ? ` into targets/${input.folder}/endpoints.json` : ''}` : `${input.action === 'start' ? 'Start' : 'Stop'} recording endpoints`),
+    summarize: (input) => (input.action === 'list' ? `List recorded endpoints${input.folder ? ` into targets/${input.folder}/${input.client ? ' with an API client' : 'endpoints.json'}` : ''}` : `${input.action === 'start' ? 'Start' : 'Stop'} recording endpoints`),
     run: guard(async (input, ctx) => {
       const scope = manager.scopeFor?.(ctx.sessionId);
       if (!scope) return { content: 'browser_capture works only in a Security session.', isError: true };
@@ -695,7 +697,18 @@ export function browserTools(manager: BrowserManager): Tool[] {
       if (input.action !== 'list') return { content: 'action must be start, stop or list.', isError: true };
       await rec.settled();
       const found = rec.list();
-      const saved = input.folder ? `\nWrote ${await scope.saveEndpoints(input.folder, `${JSON.stringify(found, null, 2)}\n`)}.` : '';
+      if (input.client && !input.folder) return { content: 'client needs folder: the folder under targets/ to write in.', isError: true };
+      const written: string[] = [];
+      if (input.folder) {
+        written.push(await scope.saveCapture(input.folder, 'endpoints.json', `${JSON.stringify(found, null, 2)}\n`));
+        if (input.client) {
+          const files = apiFiles(found);
+          written.push(await scope.saveCapture(input.folder, 'openapi.json', files.openapi));
+          written.push(await scope.saveCapture(input.folder, 'api_client.ts', files.typescript));
+          written.push(await scope.saveCapture(input.folder, 'api_client.py', files.python));
+        }
+      }
+      const saved = written.length ? `\nWrote ${written.join(', ')}.` : '';
       const more = rec.dropped ? `\n[${rec.dropped} requests to further endpoints were not kept: the limit is ${found.length}.]` : '';
       return { content: `${found.length} endpoints${rec.on ? ', still recording' : ''}.${saved}${found.length ? `\n${wrapUntrusted('browser capture', endpointLines(found).join('\n'))}` : ''}${more}` };
     }),
