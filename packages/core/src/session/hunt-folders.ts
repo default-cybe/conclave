@@ -14,7 +14,7 @@ import { appendFile, lstat, mkdir, readFile, readdir, rm, rmdir } from 'node:fs/
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { conclaveHome } from '../config/paths';
-import { HUNT_RELEASE, addHuntFolder, removeHuntFolder, type HuntFolder } from '../machine/hunt-folders';
+import { HUNT_RELEASE, addHuntFolder, removeHuntFolder, repoAt, type HuntFolder } from '../machine/hunt-folders';
 import { hubHomes } from '../machine/private';
 import type { GrantKv } from '../security/grants';
 import { HuntSandbox, bwrapPath, heldIn } from '../security/sandbox';
@@ -74,10 +74,20 @@ function add(host: MarkHost, root: string): Folder {
   return folder;
 }
 
-/** Why a new hunt cannot work in this folder of the hub, or undefined: its sandbox would not start there. */
+/**
+ * Why a new hunt cannot work in this folder of the hub, or undefined. Either its
+ * sandbox would not start there, or the folder is inside another repository: git
+ * that someone runs in that one goes into the hunt's and runs what its config names.
+ */
 export function huntFolderProblem(host: Pick<Host, 'config'>, cwd: string): string | undefined {
-  if (!bwrapPath() || !heldIn(cwd, homesOf(host))) return undefined;
-  return `A hunt needs a folder of its own, such as ~/hunts/acme. ${cwd} also holds files a hunt must not reach.`;
+  if (!bwrapPath()) return undefined;
+  const own = 'A hunt needs a folder of its own, such as ~/hunts/acme.';
+  if (heldIn(cwd, homesOf(host))) return `${own} ${cwd} also holds files a hunt must not reach.`;
+  // a new folder is not there yet: start from the nearest one above it that is
+  let above = existsSync(cwd) ? dirname(realpathSync(cwd)) : dirname(cwd);
+  while (!existsSync(above)) above = dirname(above);
+  const repo = repoAt(realpathSync(above));
+  return repo && `${own} ${cwd} is inside the repository at ${repo}, and git run there could start a program the hunt left.`;
 }
 
 /** The folder a hunt works in on the hub, by real path, or undefined: on another device, or not there. */
