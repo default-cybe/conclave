@@ -7,13 +7,14 @@
  *   bun test packages/core/test/browser/scope-fence.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigStore } from '../../src/config';
 import { BrowserManager, browserTools, findBrowserExecutable } from '../../src/browser';
 import { Hooks } from '../../src/extensions/hooks';
 import { addGrant, grantsOf, type GrantKv } from '../../src/security/grants';
+import { TrafficStore } from '../../src/security/traffic/store';
 import { attachScopeGuard, scopeGuardCheck } from '../../src/session/scope-guard';
 import type { Tool, ToolContext } from '../../src/tools/types';
 import { EventBus } from '../../src/util/bus';
@@ -328,6 +329,32 @@ live('scope check in the browser', () => {
     expect(existsSync(join(home, s, 'up'))).toBe(false);
     bus.emit({ type: 'session.deleted', sessionId: s } as never);
     expect(manager.captures.has(s)).toBe(false);
+  }, 60_000);
+
+  test("the browser's requests go to the traffic store under the role that made them, without a secret", async () => {
+    const s = await hunt('traffic');
+    const cwd = join(home, s);
+    const at = join(cwd, 'findings', 'acme-traffic');
+    mkdirSync(cwd, { recursive: true });
+    const huntGate = async () => ({ traffic: async () => ({ cwd, at: () => ({ dir: at, covered: true }) }) });
+    const cap = (input: Record<string, unknown>) => tools.get('browser_capture')!.run(input, { sessionId: s, signal: new AbortController().signal, session: { id: s }, host: { huntGate } } as unknown as ToolContext);
+    expect((await cap({ action: 'start', role: 'id_x' })).isError).toBe(true);
+    expect((await cap({ action: 'start', role: 'tenantA' })).content).toContain('their traffic as tenantA');
+    const call = async () => (await manager.page(s)).evaluate(`fetch('/api/users/42', { method: 'POST', headers: { authorization: 'Bearer ${SECRETS.bearer}', 'content-type': 'application/json' }, body: JSON.stringify({ password: '${SECRETS.body}' }) }).then((r) => r.text())`);
+    await open(s, 'app.test', '/home');
+    await call();
+    expect((await cap({ action: 'start', role: 'tenantB' })).content).toContain('now as tenantB');
+    await call();
+    expect((await cap({ action: 'list' })).content).not.toContain('was not stored');
+    const kept = await new TrafficStore(cwd, at).all();
+    expect(kept.filter((x) => x.method === 'POST').map((x) => [x.source, x.who, new URL(x.url).pathname, x.status])).toEqual([
+      ['browser', 'tenantA', '/api/users/42', 200],
+      ['browser', 'tenantB', '/api/users/42', 200],
+    ]);
+    const text = readFileSync(join(at, 'exchanges.jsonl'), 'utf8');
+    for (const k of ['bearer', 'cookie', 'body'] as const) expect(text).not.toContain(SECRETS[k]);
+    expect(kept.at(-1)!.responseBody).toContain('session_token');
+    expect(kept.at(-1)!.responseBody).not.toContain(`"session_token":"${SECRETS.answer}`);
   }, 60_000);
 
   test('no scope file: the recorder does not start', async () => {

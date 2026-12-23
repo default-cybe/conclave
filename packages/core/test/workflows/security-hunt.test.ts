@@ -20,6 +20,7 @@ import { ReviewNotes } from '../../src/review/notes';
 import { SecurityProjects } from '../../src/security/projects';
 import { GRANTS_KV, type ScopeGrant } from '../../src/security/scope';
 import { SecurityTests } from '../../src/security/tests';
+import { TrafficStore } from '../../src/security/traffic/store';
 
 let t: TestEngine;
 let answers: Array<[string, (body: RequestBody) => Step | number | undefined]> = [];
@@ -94,8 +95,18 @@ function roles(dir: string, leads: Array<Record<string, unknown>>, validate: (ti
     ['Write back the hunt ledger', so({ appended: leads.length, catalogueDiff: '' })],
     ['Draft REPORT.md', done],
   ];
-  return { result: (marker: string) => writeFileSync(join(dir, 'findings', 'acme-hunt', 'RESULT.txt'), `# run 1 of 3\nGET /api/v2/invoices/inv_b HTTP/1.1\n\n200 ${marker}\n`) };
+  return {
+    result: (marker: string) => {
+      writeFileSync(join(dir, 'findings', 'acme-hunt', 'RESULT.txt'), `# run 1 of 3\nGET /api/v2/invoices/inv_b HTTP/1.1\n\n200 ${marker}\n`);
+      writeFileSync(join(dir, 'findings', 'acme-hunt', 'pairs.har'), '{"log":{"entries":[]}}');
+    },
+  };
 }
+
+/** Exchanges in the hunt's store: x1, x2 and so on, one per time given. */
+const stored = (dir: string, times: string[], status = 200) =>
+  new TrafficStore(dir, join(dir, 'findings', 'acme-traffic')).add(times.map((at) => ({ source: 'send', at, method: 'GET', url: 'https://app.acme.example/api/v2/invoices/inv_b', requestHeaders: [], status, responseHeaders: [], ms: 5 })));
+const LATER = '2099-01-01T00:00:00.000Z';
 
 async function hunt(dir: string, args: Record<string, unknown>, opts: { unattended?: boolean; security?: boolean } = {}) {
   const svc = svcOf(t.engine);
@@ -363,6 +374,7 @@ test('the web lane tests by family inside the budget, tests late routes, and rec
 test('a refused proof rules nothing out, a confirmed lead is not overwritten, and two bugs on one route are both proved', async () => {
   const dir = huntFolder(SCOPE.replace(/request_budget: \d+/, 'request_budget: 200'));
   const r = roles(dir, [], () => null);
+  await stored(dir, [LATER, LATER]);
   const route = 'PATCH /api/v2/invoices/{id}';
   const at = { file: route, line: 1, entry: route, role: 'tenantA' };
   const leads = [
@@ -392,6 +404,35 @@ test('a refused proof rules nothing out, a confirmed lead is not overwritten, an
   expect(h.result.leads[2].reason).toContain('nothing is ruled out');
   const project = new SecurityProjects(t.engine.repos.db, 'owner').ofSession(h.session.id)!;
   expect(new SecurityTests(t.engine.repos.db, 'owner', project.id).tests().map((x) => [x.entry, x.weakness, x.result])).toEqual([[route, 'sibling-gap', 'vulnerable']]);
+});
+
+test('a web proof counts only with exchanges of this run in the store, or pairs that are in the hunt folder', async () => {
+  const prove = async (pairs: string, times: string[], status?: number) => {
+    const dir = huntFolder();
+    if (times.length) await stored(dir, times, status);
+    const r = roles(dir, [LEAD1], (_title, marker) => {
+      r.result(marker);
+      return { reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs, requests: 2 };
+    });
+    const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' });
+    expect(h.run.error).toBeUndefined();
+    return { ...h.result.leads[0], dir };
+  };
+  const good = await prove('x1, x2', [LATER, LATER]);
+  expect(good.status).toBe('confirmed');
+  // the store drops its oldest, so the cited ones are kept with the finding
+  expect(readFileSync(join(good.dir, 'findings', 'acme-hunt', 'lead-1-exchanges.jsonl'), 'utf8').trim().split('\n')).toHaveLength(2);
+  for (const [pairs, times, status, why] of [
+    ['x1, x9', [LATER], 200, 'no answered exchange x9'],
+    ['x1', ['2020-01-01T00:00:00.000Z'], 200, 'no answered exchange x1'],
+    ['x1', [LATER], 0, 'no answered exchange x1'],
+    ['findings/acme-hunt/none.har', [], 200, 'the request pairs are not in'],
+    ['findings/acme-hunt/../../targets/acme/scope.yaml', [], 200, 'the request pairs are not in'],
+  ] as const) {
+    const bad = await prove(pairs, [...times], status);
+    expect([pairs, bad.status]).toEqual([pairs, 'partial']);
+    expect(bad.reason).toContain(why);
+  }
 });
 
 test('a finding dismissed on the desk is not reported again, and a fixed one that is back is', async () => {

@@ -19,7 +19,7 @@ export const MAX_STORE_BYTES = 16 * 1024 * 1024;
 /** What stays when it is full, so not every new exchange rewrites the file. */
 const KEEP = 0.8;
 
-export type Source = 'send' | 'race' | 'raw' | 'har';
+export type Source = 'send' | 'race' | 'raw' | 'har' | 'browser';
 
 /** One exchange as sent or read, secrets and all. Never kept. */
 export interface RawExchange {

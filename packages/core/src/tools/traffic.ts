@@ -41,6 +41,72 @@ export async function openStore(t: HuntTraffic, host?: string): Promise<TrafficS
   return new TrafficStore(t.cwd, found.length ? join(findings, found[0]) : t.at('').dir);
 }
 
+/** Each exchange into its target's store. Says which ids went where. */
+async function saveExchanges(traffic: HuntTraffic, list: RawExchange[]): Promise<string[]> {
+  const byDir = new Map<string, RawExchange[]>();
+  for (const x of list) {
+    const { dir } = traffic.at(new URL(x.url).hostname);
+    byDir.set(dir, [...(byDir.get(dir) ?? []), x]);
+  }
+  const into: string[] = [];
+  for (const [dir, mine] of byDir) {
+    const kept = await new TrafficStore(traffic.cwd, dir).add(mine);
+    into.push(`${kept[0].id} to ${kept.at(-1)!.id} in ${dir}`);
+  }
+  return into;
+}
+
+/** What the hunt's browser sees, into its traffic store: a page load's requests are written together. */
+export class BrowserTraffic {
+  private waiting: RawExchange[] = [];
+  private saved: Promise<void> = Promise.resolve();
+  /** Why the last write failed. */
+  error?: string;
+
+  constructor(
+    private readonly gate: HuntGate,
+    /** Whose session the browser has now. */
+    public role?: string,
+  ) {}
+
+  add(x: { method: string; url: string; headers: Record<string, string>; body?: string; status?: number; responseHeaders?: Record<string, string>; responseBody?: string; at?: string; ms?: number; hide?: string[] }): void {
+    // a WebSocket has no answer to compare
+    if (!x.status) return;
+    const pairs = (h: Record<string, string> = {}): RawExchange['requestHeaders'] =>
+      Object.entries(h).filter(([k]) => !k.startsWith(':')).flatMap(([k, v]) => (k === 'set-cookie' ? v.split('\n') : [v]).map((one): [string, string] => [k, one]));
+    this.waiting.push({
+      source: 'browser',
+      at: x.at,
+      ...(this.role ? { label: this.role } : {}),
+      method: x.method,
+      url: x.url,
+      requestHeaders: pairs(x.headers),
+      ...(x.body ? { requestBody: x.body } : {}),
+      status: x.status,
+      responseHeaders: pairs(x.responseHeaders),
+      ...(x.responseBody ? { responseBody: x.responseBody } : {}),
+      ms: x.ms ?? 0,
+      hide: x.hide,
+    });
+    if (this.waiting.length === 1) setTimeout(() => void this.flush(), 500);
+  }
+
+  flush(): Promise<void> {
+    const list = this.waiting;
+    this.waiting = [];
+    if (list.length)
+      this.saved = this.saved.then(async () => {
+        try {
+          await saveExchanges(await this.gate.traffic(), list);
+          this.error = undefined;
+        } catch (err) {
+          this.error = err instanceof Error ? err.message : String(err);
+        }
+      });
+    return this.saved;
+  }
+}
+
 const lineOf = (x: Exchange) => `${x.id} ${x.who} ${x.method} ${x.url} -> ${x.status || 'no answer'}, ${x.ms} ms, ${x.source}${x.error ? `, ${x.error}` : ''}`;
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}\n[${s.length - max} more characters: Traffic get]` : s);
 
@@ -60,7 +126,7 @@ export function show(x: Exchange, bodyChars = Infinity): string {
 
 export const TrafficTool: Tool<Input> = {
   name: 'Traffic',
-  description: `The recorded HTTP traffic of a hunt: what HttpSend, HttpRace and HttpRaw sent, and imported HAR files. Sends nothing. Security sessions only. Secrets are kept as secret_<hash>: the same hash is the same value.
+  description: `The recorded HTTP traffic of a hunt: what HttpSend, HttpRace and HttpRaw sent, what the browser did under browser_capture, and imported HAR files. Sends nothing. Security sessions only. Secrets are kept as secret_<hash>: the same hash is the same value.
 Actions: list (newest ${LISTED}, match filters), get (one exchange by id), import (a HAR in the hunt folder, role names whose session it was; hosts out of scope are dropped), export (the store as a HAR without secrets), check (ranked leads: access gaps, object flow between roles, same answer for two roles, passive signals).
 A lead is a guess with the one request that would test it, never a finding.`,
   inputSchema: {
@@ -89,7 +155,7 @@ A lead is a guess with the one request that would test it, never a finding.`,
     const store = await openStore(traffic, input.host);
     if ('error' in store) return fail(`${store.error}.`);
     const all = await store.all();
-    if (!all.length) return { content: 'No traffic is recorded for this target yet. HttpSend records what it sends, and import reads a HAR file.' };
+    if (!all.length) return { content: 'No traffic is recorded for this target yet. HttpSend records what it sends, browser_capture what the browser does, and import reads a HAR file.' };
 
     if (input.action === 'get') {
       const x = all.find((e) => e.id === input.id);
@@ -134,16 +200,7 @@ async function importHar(input: Input, traffic: HuntTraffic) {
   });
   if ('error' in har) return fail(`Not imported: ${har.error}.`);
 
-  const byDir = new Map<string, RawExchange[]>();
-  for (const x of har.exchanges) {
-    const { dir } = traffic.at(new URL(x.url).hostname);
-    byDir.set(dir, [...(byDir.get(dir) ?? []), x]);
-  }
-  const into: string[] = [];
-  for (const [dir, list] of byDir) {
-    const kept = await new TrafficStore(traffic.cwd, dir).add(list);
-    into.push(`${kept[0].id} to ${kept.at(-1)!.id} in ${dir}`);
-  }
+  const into = await saveExchanges(traffic, har.exchanges);
   return {
     content: [
       `Imported ${har.exchanges.length} exchanges${into.length ? ` (${into.join('; ')})` : ''}, secrets hashed.`,

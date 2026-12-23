@@ -12,7 +12,7 @@
  * worktree call runs live, later ones run live too, and a kept branch is
  * checked before its answer is replayed.
  */
-import { win32 } from 'node:path';
+import { join, win32 } from 'node:path';
 import { pathFor } from '../github/git';
 import type { Engine } from '../engine/engine';
 import type { Session } from '../types';
@@ -37,10 +37,12 @@ import type { WorkflowService } from './service';
 import { loadMeta } from './registry';
 import { captureUrl, hubCapture, type CaptureOptions } from '../browser/capture';
 import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
-import { classifyAll, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
+import { classifyAll, normHost, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
+import { writeHuntFile } from '../security/hunt-files';
+import { openStore } from '../tools/traffic';
 import { grantsOf } from '../security/grants';
 import { RecordError, sessionProject } from '../security/project-desk';
-import { huntShell } from '../session/egress';
+import { huntGate, huntShell } from '../session/egress';
 import { mintJobKey, revokeJobKeys } from '../gateway/jobKeys';
 import { OWNER_ID } from '../people/context';
 import { requestGrant } from '../session/grants';
@@ -1522,6 +1524,23 @@ export class LiveRun {
           const session = this.sessionOf();
           const g = session && grantsOf(this.engine.repos.kv, (guardAnchor(this.engine, session) ?? session).id).find((x) => x.id === id);
           return g && !g.revokedAt && Date.now() < g.expiresAt ? Math.max(0, g.requestBudget - (g.used ?? 0)) : 0;
+        });
+      },
+      // the stored exchanges a proof cites, read by the hub and copied to `keep`, since the store drops its oldest
+      exchanges: (p: unknown) => {
+        const o = (p ?? {}) as { ids?: unknown; host?: unknown; keep?: unknown };
+        const ids = Array.isArray(o.ids) ? [...new Set(o.ids.map(String))].slice(0, 100) : [];
+        return this.hostCall('check', `exchanges: ${ids.length} cited`, { exchanges: ids, host: String(o.host), keep: String(o.keep), seq: this.seq }, parentSeq, async () => {
+          const session = this.sessionOf();
+          const gate = session && (await huntGate(this.engine, session));
+          if (!gate || 'refused' in gate) return [];
+          const traffic = await gate.traffic();
+          const store = await openStore(traffic, normHost(String(o.host)));
+          if ('error' in store) return [];
+          // an imported HAR is a file's word, not what the hub sent or saw
+          const found = (await store.all()).filter((x) => x.source !== 'har' && ids.includes(x.id));
+          if (found.length && o.keep) await writeHuntFile(traffic.cwd, join(traffic.cwd, String(o.keep)), found.map((x) => `${JSON.stringify(x)}\n`).join(''), { mode: 0o600 });
+          return found.map((x) => ({ id: x.id, who: x.who, method: x.method, url: x.url, status: x.status, thisRun: Date.parse(x.at) >= (this.row.startedAt ?? this.row.createdAt) }));
         });
       },
       // findings of the project the owner fixed or dismissed, for a hunt not to report again

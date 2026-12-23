@@ -426,7 +426,21 @@ const oracleCheck = async (l, v, proofLane, marker) => {
   if (v.reproduced !== true) return { state: 'partial', why: 'the validator did not report it reproduced' }
   if (runs.length < 3 || !runs.every((r) => r.pass === true)) return { state: 'partial', why: runs.filter((r) => r.pass === true).length + ' of ' + Math.max(3, runs.length) + ' runs passed' }
   if (controls.length < need || !controls.every((c) => c.pass === true)) return { state: 'partial', why: 'negative control ' + controls.filter((c) => c.pass === true).length + ' of ' + need + ' held' }
-  if (proofLane === 'web' && !(typeof v.pairs === 'string' && v.pairs.trim())) return { state: 'partial', why: 'the request pairs were not exported' }
+  if (proofLane === 'web') {
+    const pairs = typeof v.pairs === 'string' ? v.pairs.trim() : ''
+    if (!pairs) return { state: 'partial', why: 'the request pairs were not exported' }
+    const ids = pairs.match(/\bx\d+\b/g) || []
+    if (ids.length) {
+      // looked up in the hub's own record, never taken from the agent
+      const seen = await lib.exchanges(ids, { host: LIVE[0], keep: HUNT + '/lead-' + l.n + '-exchanges.jsonl' })
+      const good = new Set(seen.filter((x) => x.thisRun && x.status > 0).map((x) => x.id))
+      const missing = [...new Set(ids)].filter((id) => !good.has(id))
+      if (missing.length) return { state: 'partial', why: 'the hub has no answered exchange ' + missing.join(', ') + ' from this run' }
+    } else {
+      const path = pairs.replace(/^\.\//, '')
+      if (!path.startsWith(HUNT + '/') || path.split('/').includes('..') || (await lib.exec('test -s ' + lib.shq(path))).exitCode !== 0) return { state: 'partial', why: 'the request pairs are not in ' + HUNT + ': ' + path }
+    }
+  }
   // the evidence file is read here, not taken from the agent: it must exist and hold this lead's marker
   const file = typeof v.result === 'string' && v.result.trim() ? v.result.trim().replace(/^\.\//, '') : RESULT
   // only a file in this hunt's findings folder: a transcript or database elsewhere holds the marker from the prompt

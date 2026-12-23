@@ -430,6 +430,8 @@ export function preludeSource(opts: { argsJson: string; nested: boolean }): stri
     ask: (question, options) => call('ask', { question, options: options || [], at: here() }),
     // lib.approve({ grant }) or lib.approve(text, { grant }) asks for a Security mode approval grant; resolves to the grant or false, never ends the run
     approve: (p, o) => call('approve', p && typeof p === 'object' ? { grant: p.grant, at: here() } : { text: p, grant: o && o.grant ? o.grant : undefined, at: here() }),
+    // the hunt's stored exchanges with these ids, as the hub recorded them; o.keep saves a copy in the hunt folder
+    exchanges: (ids, o) => call('exchanges', { ids: ids || [], host: (o && o.host) || '', keep: (o && o.keep) || '' }),
     // the security project's findings the owner fixed or dismissed
     closedFindings: () => call('closedFindings', {}),
     // requests left on a grant, by the gateway's own count; 0 when it ended
