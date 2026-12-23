@@ -8,6 +8,8 @@ import { projectsOf } from '../projects/attached';
 import { RefusedMachine } from '../people/guard';
 import { harnessOffWords } from '../acp/harness-off';
 import { claudeDeviceCwd } from '../importers/claude-code';
+import { bwrapPath } from '../security/sandbox';
+import { guardAnchor } from './scope-guard';
 import type { Machine } from '../machine/types';
 
 const log = logger('harness');
@@ -68,6 +70,11 @@ export async function runHarnessTurn(engine: Engine, runner: SessionRunner, sess
   // harness process already running there for someone else is never handed over (docs/design/ACCOUNTS.md 5)
   if (machine instanceof RefusedMachine) {
     engine.notice(session.id, machine.reason, 'error');
+    return false;
+  }
+  // it runs its own shell, and git at its start, outside the hunt's sandbox
+  if (bwrapPath() && (session.device || 'local') === 'local' && guardAnchor(engine, session)) {
+    engine.notice(session.id, `${harness} runs its own shell, which cannot be kept in this hunt's sandbox. Pick a model that runs in Conclave.`, 'error');
     return false;
   }
   const there = await deviceFolder(engine, session, machine);

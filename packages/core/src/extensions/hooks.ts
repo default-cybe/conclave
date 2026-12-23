@@ -6,6 +6,7 @@ import type { HookFn, HookInput, HookOutcome, HookRunner, HookTrace, RuntimeHook
 import { globToRegExp, parseRule, splitBashCommand } from '../session/permissions';
 import { logger } from '../util/log';
 import { isHubSecretEnv } from '../machine/local';
+import { huntFolderOf } from '../machine/hunt-folders';
 import { HOOK_RECIPES } from './hook-recipes';
 
 const log = logger('hooks');
@@ -727,6 +728,8 @@ export class Hooks implements HookRunner {
       CONCLAVE_PROJECT_DIR: input.cwd,
       CONCLAVE_SESSION_ID: input.session_id,
       CONCLAVE: '1',
+      // git in a hunt folder runs what the hunt put in its config, and a hook runs outside the sandbox: its git finds no repository
+      ...(huntFolderOf(input.cwd) ? { GIT_DIR: '/dev/null' } : {}),
     };
     if (this.shim) env.PATH = [env.PATH, this.shim].filter(Boolean).join(delimiter);
     delete env.PLUGIN_ROOT;

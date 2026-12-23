@@ -8,6 +8,7 @@
  * stays about sessions.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { huntFolderOf } from '../machine/hunt-folders';
 import { isAbsolute, join } from 'node:path';
 import type { Session } from '../types';
 import type {
@@ -488,6 +489,7 @@ export function fixHooks(engine: Engine, input: HookFixRequest): { path: string 
     engine.config.replace(Object.keys(hooks).length ? { ...rest, hooks } : rest);
     return { path: input.path };
   }
+  if (huntFolderOf(input.path)) throw new EngineError(409, HUNT_HOOKS);
   let data: Record<string, unknown>;
   try {
     data = parseJsonc<Record<string, unknown>>(readFileSync(input.path, 'utf8')) ?? {};
@@ -667,6 +669,8 @@ export function readScopeHooks(engine: Engine, scope: 'user' | 'project', cwd?: 
   }
 }
 
+const HUNT_HOOKS = 'A Security hunt can change this folder, so project hooks do not run in it and are not saved there. Save the hook for every project instead.';
+
 /** Save one scope's hooks. Flat entries are wrapped first; the rest of the lint comes back as warnings. */
 export function saveHooks(engine: Engine, input: { scope: 'user' | 'project'; cwd?: string; hooks: HooksConfig }): HookLintIssue[] {
   if (input?.scope !== 'user' && input?.scope !== 'project') throw new EngineError(400, 'scope must be user or project');
@@ -682,6 +686,7 @@ export function saveHooks(engine: Engine, input: { scope: 'user' | 'project'; cw
   if (!input.cwd) throw new EngineError(400, 'cwd is required for project hooks');
   // a relative folder would be written next to wherever the hub was started
   if (!isAbsolute(input.cwd)) throw new EngineError(400, `cwd must be a full path, like /home/you/code/app. Got ${input.cwd}.`);
+  if (huntFolderOf(input.cwd)) throw new EngineError(409, HUNT_HOOKS);
   const dir = join(input.cwd, '.conclave');
   const file = join(dir, 'settings.json');
   let data: Record<string, unknown> = {};

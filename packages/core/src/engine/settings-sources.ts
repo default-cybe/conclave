@@ -18,6 +18,7 @@ import { dirname, join, resolve } from 'node:path';
 import { claudeHome, parseJsonc } from '../config';
 import type { ConclaveConfig, HookEvent, HooksConfig } from '../config/schema';
 import type { RuntimeHookCommand } from '../extensions/types';
+import { huntFolderOf } from '../machine/hunt-folders';
 import type { KvRepo } from '../storage/repos';
 import { cleanHooks, hookGroupsOf } from '../extensions/hook-shape';
 
@@ -134,7 +135,8 @@ export class ProjectTrust {
   }
 
   isTrusted(cwd: string | undefined): boolean {
-    if (!cwd) return false;
+    // what a hunt folder's settings start was written by the hunt, whoever trusted the folder before
+    if (!cwd || huntFolderOf(cwd)) return false;
     const map = this.kv.get<Record<string, number>>(ProjectTrust.KEY, {});
     let dir = resolve(cwd);
     for (;;) {

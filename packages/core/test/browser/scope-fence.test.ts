@@ -91,7 +91,7 @@ live('scope check in the browser', () => {
   const hub = {
     browser: manager,
     bus,
-    getSession: (id: string) => ({ id, agent: 'x', cwd: join(home, id), chat: { security: guarded.has(id) } }) as never,
+    getSession: (id: string) => ({ id, agent: 'x', cwd: join(home, id), device: 'laptop', chat: { security: guarded.has(id) } }) as never,
     agentFor: () => ({ name: 'x', description: '', prompt: '' }) as never,
     machineFor: () => machine,
     isMemberSession: () => false,

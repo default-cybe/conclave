@@ -12,6 +12,8 @@ import { isCmd } from '../machine/local';
 import { TransferParser } from './transfer';
 import type { MachineInfo } from '../types';
 import type { HuntShell } from '../session/egress';
+import { huntFolderOf } from '../machine/hunt-folders';
+import type { ExecOptions } from '../machine/types';
 
 export interface BashInput {
   command: string;
@@ -107,9 +109,10 @@ export function followCwd(reported: string | undefined, current: string): string
 /** The proxy variables and sandbox of a Security mode call (session/egress.ts), set by run() for the helpers below. */
 const huntOf = new WeakMap<ToolContext, HuntShell>();
 
-function sandboxed(ctx: ToolContext): Pick<HuntShell, 'wrap'> {
+function sandboxed(ctx: ToolContext): Pick<ExecOptions, 'wrap'> {
   const wrap = huntOf.get(ctx)?.wrap;
-  return wrap ? { wrap } : {};
+  // another session's own command in a hunt folder runs as it does anywhere else
+  return wrap ? { wrap } : huntFolderOf(ctx.cwd) ? { wrap: null } : {};
 }
 
 function bashEnv(ctx: ToolContext, extra?: Record<string, string>): Record<string, string> {

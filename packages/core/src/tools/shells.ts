@@ -132,7 +132,7 @@ export class ShellRegistry {
     onEnd?: (shell: BackgroundShell) => void;
   }): BackgroundShell {
     const id = `bash_${++this.counter}`;
-    const spawnOpts: SpawnOptions = { cwd: opts.cwd, env: opts.env, ...(opts.wrap ? { wrap: opts.wrap } : {}) };
+    const spawnOpts: SpawnOptions = { cwd: opts.cwd, env: opts.env, ...(opts.wrap !== undefined ? { wrap: opts.wrap } : {}) };
     let proc: MachineProcess;
     try {
       proc = opts.machine.spawn(opts.shell ?? 'bash', ['-c', opts.command], spawnOpts);

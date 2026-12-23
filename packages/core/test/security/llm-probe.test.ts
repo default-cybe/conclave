@@ -69,6 +69,7 @@ beforeEach(() => {
     machineFor: () => machine,
     isMemberSession: () => member,
     repos: { kv: { get: <T>(k: string, f: T) => (kv.has(k) ? (structuredClone(kv.get(k)) as T) : f), set: (k: string, v: unknown) => void kv.set(k, structuredClone(v)) } },
+    config: { paths: { home: join(dir.dir, 'hub') } },
   };
 });
 afterEach(async () => {

@@ -3,10 +3,11 @@
  * nothing. Security sessions of the owner only (session/egress.ts huntGate);
  * untrusted agents never get it (UNTRUSTED_DENY).
  */
-import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { insideFolder } from '../files/share';
 import { servedPath } from '../security/gateway';
+import { readHuntFile, writeHuntFile } from '../security/hunt-files';
 import { check } from '../security/traffic/checks';
 import { LABEL, readHar, writeHar } from '../security/traffic/har';
 import { originOf, pathOf } from '../security/traffic/routes';
@@ -96,7 +97,7 @@ A lead is a guess with the one request that would test it, never a finding.`,
     }
     if (input.action === 'export') {
       const file = join(store.dir, `export-${new Date().toISOString().replace(/[:.]/g, '-')}.har`);
-      await writeFile(file, writeHar(all), { mode: 0o600 });
+      await writeHuntFile(traffic.cwd, file, writeHar(all), { mode: 0o600 });
       return { content: `Wrote ${all.length} exchanges, secrets as hashes: ${file}` };
     }
     if (input.action === 'list') {
@@ -128,7 +129,7 @@ async function importHar(input: Input, traffic: HuntTraffic) {
   const info = await stat(path).catch(() => undefined);
   if (!info?.isFile()) return fail('There is no such file in the hunt folder.');
   if (info.size > MAX_HAR_BYTES) return fail(`The file is over ${MAX_HAR_BYTES / 1024 / 1024} MB. Export a shorter recording.`);
-  const har = readHar(await readFile(path, 'utf8'), input.role, (host, p) => {
+  const har = readHar((await readHuntFile(traffic.cwd, path, MAX_HAR_BYTES)).toString('utf8'), input.role, (host, p) => {
     const served = servedPath(p);
     return served !== undefined && traffic.at(host, served).covered;
   });

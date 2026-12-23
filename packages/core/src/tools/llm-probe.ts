@@ -4,12 +4,12 @@
  * first (session/egress.ts huntGate). Untrusted agents never get it
  * (UNTRUSTED_DENY).
  */
-import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DEFAULT_FAMILIES, FAMILIES, FAMILY_NAMES, type FamilyName } from '../security/llm-probe/probes';
 import { runProbe, type FamilyResult } from '../security/llm-probe/runner';
 import { parseTarget, type TargetInput } from '../security/llm-probe/target';
 import { servedPath } from '../security/gateway';
+import { appendHuntFile, mkdirHunt } from '../security/hunt-files';
 import type { Tool } from './types';
 import { clampInt, fail, wrapUntrusted } from './util';
 
@@ -107,7 +107,7 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
 
     const generations = clampInt(input.generations, 3, 1, 10);
     const maxRequests = Math.min(clampInt(input.maxRequests, DEFAULT_REQUESTS, 1, pass.left), pass.left);
-    await mkdir(pass.dir, { recursive: true });
+    await mkdirHunt(pass.cwd, pass.dir);
     const file = join(pass.dir, `probe-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
     const run = await runProbe({
       target,
@@ -118,7 +118,7 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
       rateRps: pass.rateRps,
       gate,
       signal: ctx.signal,
-      record: (r) => appendFile(file, `${JSON.stringify({ target: target.label, ...r })}\n`, { mode: 0o600 }),
+      record: (r) => appendHuntFile(pass.cwd, file, `${JSON.stringify({ target: target.label, ...r })}\n`, 0o600),
       progress: (text) => ctx.progress(text),
     });
 

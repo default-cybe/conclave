@@ -16,6 +16,8 @@ import type {
 } from './types';
 import { syncthingFolders, syncthingStatus, type SyncthingFolder, type SyncthingStatus } from './syncthing';
 import { loopbackProcess } from './connect';
+import { huntFolderOf } from './hunt-folders';
+import { mkdirHunt, readHuntDir, readHuntFile, removeHuntFile, renameHuntFile, writeHuntFile } from '../security/hunt-files';
 import { PRIVATE_REFUSAL, assertNotHubPrivate, commandTouchesHubPrivate, hubPrivateDirs, privateRefusal, startsWithPrivate } from './private';
 
 const INFO_TTL_MS = 5 * 60_000;
@@ -364,6 +366,8 @@ export class LocalMachine implements Machine {
 
   async readRange(path: string, offset: number, length: number): Promise<Uint8Array> {
     assertNotHubPrivate(path);
+    const hunt = huntFolderOf(path);
+    if (hunt) return new Uint8Array((await readHuntFile(hunt.dir, path)).subarray(Math.max(0, offset), Math.max(0, offset) + Math.max(0, length)));
     const fh = await fs.open(path, 'r');
     try {
       const size = (await fh.stat()).size;
@@ -434,7 +438,8 @@ export class LocalMachine implements Machine {
 
   async readFile(path: string): Promise<Uint8Array> {
     assertNotHubPrivate(path);
-    const buf = await fs.readFile(path);
+    const hunt = huntFolderOf(path);
+    const buf = hunt ? await readHuntFile(hunt.dir, path) : await fs.readFile(path);
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
   }
 
@@ -444,18 +449,22 @@ export class LocalMachine implements Machine {
     } catch (err) {
       return Promise.reject(err);
     }
-    return fs.readFile(path, 'utf8');
+    const hunt = huntFolderOf(path);
+    return hunt ? readHuntFile(hunt.dir, path).then((b) => b.toString('utf8')) : fs.readFile(path, 'utf8');
   }
 
   async writeFile(path: string, data: string | Uint8Array): Promise<void> {
     assertNotHubPrivate(path);
+    const hunt = huntFolderOf(path);
+    if (hunt) return writeHuntFile(hunt.dir, path, data);
     await fs.mkdir(nodePath.dirname(path), { recursive: true });
     await fs.writeFile(path, data);
   }
 
   async readdir(path: string): Promise<DirEntry[]> {
     assertNotHubPrivate(path);
-    const entries = await fs.readdir(path, { withFileTypes: true });
+    const hunt = huntFolderOf(path);
+    const entries = hunt ? await readHuntDir(hunt.dir, path) : await fs.readdir(path, { withFileTypes: true });
     const out: DirEntry[] = entries.map((e) => ({
       name: e.name,
       type: e.isDirectory() ? 'dir' : e.isFile() ? 'file' : e.isSymbolicLink() ? 'symlink' : 'other',
@@ -478,6 +487,8 @@ export class LocalMachine implements Machine {
 
   async mkdir(path: string): Promise<void> {
     assertNotHubPrivate(path);
+    const hunt = huntFolderOf(path);
+    if (hunt) return mkdirHunt(hunt.dir, path);
     await fs.mkdir(path, { recursive: true });
   }
 
@@ -486,12 +497,16 @@ export class LocalMachine implements Machine {
     // removing a folder that holds a private one would take it along
     const above = nodePath.resolve(path) + nodePath.sep;
     if (opts.recursive && hubPrivateDirs().some((d) => d.startsWith(above))) throw Object.assign(new Error(PRIVATE_REFUSAL), { code: 'EACCES' });
+    const hunt = huntFolderOf(path);
+    if (hunt && hunt.dir !== nodePath.resolve(path)) return removeHuntFile(hunt.dir, path, opts);
     await fs.rm(path, { recursive: !!opts.recursive, force: false });
   }
 
   async rename(from: string, to: string): Promise<void> {
     assertNotHubPrivate(from);
     assertNotHubPrivate(to);
+    const hunt = huntFolderOf(from) ?? huntFolderOf(to);
+    if (hunt) return renameHuntFile(hunt.dir, from, to);
     await fs.mkdir(nodePath.dirname(to), { recursive: true });
     await fs.rename(from, to);
   }
@@ -615,7 +630,9 @@ export class LocalMachine implements Machine {
   }
 
   private async runSearch(cmd: string[], cwd: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
-    const proc = Bun.spawn(cmd, { cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: process.env as Record<string, string> });
+    // in a hunt folder the search follows its links inside the sandbox, where they lead nowhere
+    const wrap = await huntFolderOf(cwd)?.wrap();
+    const proc = Bun.spawn(wrap ? wrap(cmd, cwd) : cmd, { cwd: wrap ? '/' : cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: process.env as Record<string, string> });
     const timer = setTimeout(() => proc.kill('SIGKILL'), SEARCH_TIMEOUT_MS);
     try {
       const [stdout, stderr] = await Promise.all([readAllText(proc.stdout), readAllText(proc.stderr, 256 * 1024)]);
@@ -659,9 +676,11 @@ export class LocalMachine implements Machine {
       aborted: false,
       durationMs: Date.now() - started,
     });
+    // rejects when the folder's sandbox cannot start: the command must not run outside it
+    const wrap = opts.wrap === undefined ? await (huntFolderOf(cwd) ?? (opts.touches ? huntFolderOf(opts.touches) : undefined))?.wrap() : opts.wrap;
     // a sandbox has its own /tmp, so it looks the folder up itself
-    const st = opts.wrap ? undefined : await this.stat(cwd).catch(() => null);
-    if (!opts.wrap && (!st || st.type !== 'dir')) return fail(`Working directory does not exist: ${cwd}`);
+    const st = wrap ? undefined : await this.stat(cwd).catch(() => null);
+    if (!wrap && (!st || st.type !== 'dir')) return fail(`Working directory does not exist: ${cwd}`);
     // the Bash tool hands its command over in __CONCLAVE_CMD (tools/bash.ts): that text counts as the command
     const named = `${command}\n${opts.env?.__CONCLAVE_CMD ?? ''}`;
     if (commandTouchesHubPrivate(named, cwd) || hubPrivateDirs().some((d) => cwd === d || cwd.startsWith(d + nodePath.sep))) return fail(privateRefusal(named));
@@ -672,8 +691,8 @@ export class LocalMachine implements Machine {
     const verbatim = isCmd(shell);
     let proc: ReturnType<typeof Bun.spawn<'pipe' | 'ignore', 'pipe', 'pipe'>>;
     try {
-      proc = Bun.spawn(opts.wrap ? opts.wrap(argv, cwd) : argv, {
-        cwd: opts.wrap ? '/' : cwd,
+      proc = Bun.spawn(wrap ? wrap(argv, cwd) : argv, {
+        cwd: wrap ? '/' : cwd,
         env: verbatim ? { ...this.env(opts.env), ...CMD_ENV } : this.env(opts.env),
         stdin: opts.stdin !== undefined ? 'pipe' : 'ignore',
         stdout: 'pipe',
@@ -774,6 +793,8 @@ export class LocalMachine implements Machine {
     // a background shell (tools/shells.ts) names its command in the arguments
     const named = [command, ...args].join(' ');
     if (commandTouchesHubPrivate(named, cwd) || hubPrivateDirs().some((d) => cwd === d || cwd.startsWith(d + nodePath.sep))) throw Object.assign(new Error(privateRefusal(named)), { code: 'EACCES' });
+    // starting a sandbox takes a promise, and what starts here (a Preview server) could not be reached inside one
+    if (opts.wrap === undefined && huntFolderOf(cwd)) throw Object.assign(new Error(`Conclave does not start ${command} in a hunt folder outside the hunt's sandbox. Start it with Bash in the hunt.`), { code: 'EACCES', status: 409 });
     // a background shell asks for bash -c (tools/shells.ts): on Windows that is this machine's shell, which may be off PATH or cmd.exe
     const shell = this.shell();
     const viaShell = (command === 'bash' || command === 'sh') && args.length === 2 && args[0] === '-c' && (process.platform === 'win32' || isCmd(shell));

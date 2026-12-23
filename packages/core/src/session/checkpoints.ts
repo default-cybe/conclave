@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Checkpoint, Session } from '../types';
 import type { Machine } from '../machine/types';
 import type { Engine } from '../engine/engine';
 import { EngineError } from '../engine/errors';
 import { newId } from '../util/ids';
 import { conclaveHome } from '../config/paths';
+import { huntFolderOf } from '../machine/hunt-folders';
 import { logger } from '../util/log';
 
 const log = logger('checkpoints');
@@ -46,6 +47,9 @@ function onHub(engine: Engine, session: Session, machine: Machine): boolean {
 }
 
 export function shadowDir(engine: Engine, session: Session, machine: Machine, ckpt?: Checkpoint): string {
+  // a hunt's git runs in its folder's sandbox, which sees no other checkpoints
+  const hunt = onHub(engine, session, machine) ? huntFolderOf(session.cwd) : undefined;
+  if (hunt) return join(hunt.checkpoints, shadowKey('local', session.cwd));
   // an old checkpoint (no device recorded) lives where it always did
   if (ckpt && !ckpt.device) return legacyShadowDir(engine, session.cwd);
   const key = shadowKey(session.device || 'local', session.cwd);
@@ -68,8 +72,8 @@ async function git(machine: Machine, gitDir: string, workTree: string, args: str
 }
 
 async function ensureRepo(machine: Machine, gitDir: string, workTree: string): Promise<boolean> {
-  const stat = await machine.stat(gitDir);
-  if (stat?.type === 'dir') return true;
+  // HEAD, not the folder: an init that failed is done again
+  if (await machine.stat(`${gitDir}/HEAD`)) return true;
   await machine.mkdir(gitDir);
   const init = await git(machine, gitDir, workTree, ['init', '-q']);
   if (init.code !== 0) return false;
@@ -251,7 +255,8 @@ export async function treeAt(engine: Engine, session: Session, machine: Machine,
   });
   const script = [
     'set -e',
-    `d=$(mktemp -d "\${TMPDIR:-/tmp}/${TREE_PREFIX}XXXXXX")`,
+    // for a hunt, next to its shadow repository: the test command that uses the tree runs in the same sandbox
+    `d=$(mktemp -d ${huntFolderOf(gitDir) ? shq(dirname(gitDir)) : '"${TMPDIR:-/tmp}"'}/${TREE_PREFIX}XXXXXX)`,
     `trap 'rm -rf "$d" "$d.tar"' EXIT`,
     `git archive --format=tar -o "$d.tar" ${shq(ckpt.commit)}`,
     'tar -xf "$d.tar" -C "$d"',

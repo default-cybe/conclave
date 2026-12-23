@@ -99,8 +99,8 @@ describe('gatewayDecide', () => {
     expect(withHeaders({ 'x-bug-bounty': 'spoofed', accept: '*/*' }, { 'X-Bug-Bounty': 'kai' })).toEqual({ accept: '*/*', 'X-Bug-Bounty': 'kai' });
     for (const bad of ['Authorization: x', 'Cookie: a=b', 'Host: evil.com', 'X-A: "a\\r\\nX-B: 1"', '"X A": 1']) expect(() => parseScope(`program: x\nin_scope: [a.com]\nheaders: { ${bad} }`), bad).toThrow(/headers/);
   });
-  test('egress.log lands in findings/<t>-hunt', () => {
-    expect(egressLogPath('/hunt', ok, 'app.acme.com')).toBe('/hunt/findings/acme-hunt/egress.log');
+  test("the egress log lands in the hub's home, never in the hunt folder", () => {
+    expect(egressLogPath('/home/hub', 'ses_1', ok, 'app.acme.com')).toBe('/home/hub/egress/ses_1/acme-hunt.log');
   });
 });
 
@@ -319,6 +319,7 @@ describe('around the gateway', () => {
       machineFor: () => m,
       isMemberSession: () => true,
       repos: { kv },
+      config: { paths: { home: join(d, 'hub') } },
     };
     try {
       const env = await egressEnv(host, session);

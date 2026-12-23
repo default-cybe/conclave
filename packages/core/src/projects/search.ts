@@ -6,6 +6,7 @@
  * the same history are identified in full.
  */
 import type { Machine } from '../machine/types';
+import { huntFolderOf } from '../machine/hunt-folders';
 import { shellQuote } from '../tools/util';
 import { baseName } from './identity';
 
@@ -50,12 +51,19 @@ export async function searchFolders(machine: Machine, roots: string[], name: str
 export async function rootsOf(machine: Machine, folders: string[], timeoutMs = 8_000): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   if (!folders.length) return out;
+  // each hunt folder has its own sandbox, so it gets its own call
+  const hunts = machine.id === 'local' ? folders.filter((d) => huntFolderOf(d)) : [];
+  if (hunts.length && folders.length > 1) {
+    const rest = folders.filter((d) => !hunts.includes(d));
+    for (const part of [rest, ...hunts.map((d) => [d])]) for (const [d, roots] of await rootsOf(machine, part, timeoutMs)) out.set(d, roots);
+    return out;
+  }
   const script = folders
     .slice(0, 300)
     .map((d) => `echo ${shellQuote(`==${d}`)}; git -C ${shellQuote(d)} rev-list --max-parents=0 HEAD 2>/dev/null`)
     .join('; ');
   try {
-    const res = await machine.exec(script, { cwd: '/', timeoutMs });
+    const res = await machine.exec(script, { cwd: '/', timeoutMs, ...(hunts.length ? { touches: hunts[0] } : {}) });
     let cur: string | undefined;
     for (const line of res.stdout.split('\n')) {
       if (line.startsWith('==')) {

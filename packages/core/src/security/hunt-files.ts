@@ -14,7 +14,8 @@
  * shortcut: handles by path need /proc, so macOS and Windows check the real path first and open after; there is no sandbox there, so the shell could write the target itself.
  */
 import { constants as C } from 'node:fs';
-import { mkdir, open, readlink, realpath, rename, type FileHandle } from 'node:fs/promises';
+import type { Dirent } from 'node:fs';
+import { mkdir, open, readdir, readlink, realpath, rename, rm, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 const PROC = process.platform === 'linux';
@@ -129,6 +130,15 @@ export async function readHuntFile(root: string, path: string, max = Infinity): 
 
 export async function mkdirHunt(root: string, path: string): Promise<void> {
   await withDir(root, path, true, async () => {});
+}
+
+export async function readHuntDir(root: string, path: string): Promise<Dirent[]> {
+  return withDir(root, path, false, (dir) => readdir(dir.at('.'), { withFileTypes: true }));
+}
+
+/** Remove a file or folder. A link is removed itself, never followed. */
+export async function removeHuntFile(root: string, path: string, opts: { recursive?: boolean } = {}): Promise<void> {
+  await withDir(root, dirname(resolve(path)), false, (dir) => rm(dir.at(basename(path)), { recursive: !!opts.recursive, force: false }));
 }
 
 /** Rename inside the hunt folder. A link at either name is moved or replaced itself, never followed. */

@@ -12,6 +12,7 @@
  */
 import * as acp from '@agentclientprotocol/sdk';
 import type { Machine, MachineProcess } from '../machine/types';
+import { huntFolderOf } from '../machine/hunt-folders';
 import { logger } from '../util/log';
 import { sleep } from '../util/text';
 
@@ -123,7 +124,9 @@ export class HarnessConnection {
   constructor(spec: ConnectionSpec) {
     this.spec = spec;
     this.terminals = new TerminalManager(spec.machine);
-    this.proc = spec.machine.spawn(spec.command, spec.args, { cwd: spec.cwd, env: spec.env });
+    // a hunt never gets here (session/harness.ts); another session may work in a hunt's folder
+    const outside = huntFolderOf(spec.cwd) ? { wrap: null } : {};
+    this.proc = spec.machine.spawn(spec.command, spec.args, { cwd: spec.cwd, env: spec.env, ...outside });
     this.exited = this.proc.exited.then(
       (code) => {
         this.markDead(`harness exited with code ${code}`);
@@ -418,7 +421,8 @@ class TerminalManager {
   create(command: string, args: string[], cwd: string, env: Record<string, string>, limit = DEFAULT_TERMINAL_LIMIT): string {
     // A bare command line with no args is run through the shell, like editors do.
     const viaShell = args.length === 0 && SHELL_CHARS.test(command.trim());
-    const proc = viaShell ? this.machine.spawn('sh', ['-c', command], { cwd, env }) : this.machine.spawn(command, args, { cwd, env });
+    const opts = { cwd, env, ...(huntFolderOf(cwd) ? { wrap: null } : {}) };
+    const proc = viaShell ? this.machine.spawn('sh', ['-c', command], opts) : this.machine.spawn(command, args, opts);
     const id = `term_${++this.seq}`;
     const term: Term = {
       proc,

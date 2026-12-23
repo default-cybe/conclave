@@ -130,6 +130,18 @@ function homeArgs(home: string): string[] {
   return ['--tmpfs', home, ...scratch, ...[...names, ...HOME_TOOLS].flatMap((n) => show(join(home, n)))];
 }
 
+/** What a hunt must never see: the hub's homes and logins, and marked files outside them. */
+function hidden(homes: string[]): { hide: string[]; marked: string[] } {
+  const hide = [...new Set([...homes, claudeHome(), codexHome(), '/etc/conclave'].filter((p) => existsSync(p)).map(real))];
+  return { hide, marked: hubPrivateDirs().filter((p) => existsSync(p)).map(real).filter((p) => !hide.some((d) => under(d, p))) };
+}
+
+/** Something a hunt must not reach that lies in this folder, so no sandbox starts there. */
+export function heldIn(cwd: string, homes: string[], home = homedir()): string | undefined {
+  const { hide, marked } = hidden(homes);
+  return [real(home), ...hide, ...marked, '/tmp', '/var/tmp', '/run', '/dev', '/proc'].find((p) => under(real(cwd), p));
+}
+
 export interface SandboxOptions {
   bwrap: string;
   /** The sandbox's own folder on the hub: its /tmp, and gw/ with the gateway's socket. */
@@ -164,9 +176,8 @@ export class HuntSandbox {
     if (!nsenter || !env) throw new Error('nsenter (util-linux) and env (coreutils) are needed next to bwrap');
     const cwd = real(o.cwd);
     const home = real(o.home ?? homedir());
-    const hide = [...new Set([...o.hide, claudeHome(), codexHome(), '/etc/conclave'].filter((p) => existsSync(p)).map(real))];
-    const marked = hubPrivateDirs().filter((p) => existsSync(p)).map(real).filter((p) => !hide.some((d) => under(d, p)));
-    const held = [home, ...hide, ...marked, '/tmp', '/var/tmp', '/run', '/dev', '/proc'].find((p) => under(cwd, p));
+    const { hide, marked } = hidden(o.hide);
+    const held = heldIn(cwd, o.hide, home);
     if (held) throw new Error(`the hunt folder ${cwd} holds ${held}, which a hunt must not reach. Start the hunt in a folder of its own`);
 
     const gw = join(o.dir, 'gw');

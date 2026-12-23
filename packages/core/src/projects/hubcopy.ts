@@ -16,6 +16,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import type { Machine, MachineProcess } from '../machine/types';
+import { huntFolderOf } from '../machine/hunt-folders';
 import type { Session } from '../types';
 import type { HubBackFile, HubBackInput, HubBackPreview, HubChange, HubCopyPreview, HubCopyRecord, ManifestEntry, MoveInput, MoveResult } from '../client/projects';
 import { EngineError } from '../engine/errors';
@@ -127,7 +128,8 @@ export interface PipeOptions {
  */
 export async function pipeTar(from: Machine, fromDir: string, to: Machine | null, toDir: string, opts: PipeOptions): Promise<{ bytes: number; files: number; warning?: string }> {
   if (opts.signal.aborted) throw abortError();
-  const src = from.spawn('tar', ['-cf', '-', '-C', fromDir, ...(opts.files ? ['--null', '-T', '-'] : ['.'])], { cwd: fromDir, env: { COPYFILE_DISABLE: '1' } });
+  // a hunt folder is packed outside its sandbox: tar stores links as links and runs nothing of the folder
+  const src = from.spawn('tar', ['-cf', '-', '-C', fromDir, ...(opts.files ? ['--null', '-T', '-'] : ['.'])], { cwd: fromDir, env: { COPYFILE_DISABLE: '1' }, ...(huntFolderOf(fromDir) ? { wrap: null } : {}) });
   // "./" first: a name that starts with "-" is never read as an option
   if (opts.files) src.write(opts.files.map((f) => `./${f}\0`).join(''));
   src.closeStdin();

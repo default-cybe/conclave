@@ -14,6 +14,7 @@ import { posix, win32 } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Engine } from '../engine/engine';
 import type { Machine } from '../machine/types';
+import { huntFolderOf } from '../machine/hunt-folders';
 import type { Tool } from '../tools/types';
 import type { EngineEventEnvelope, Session } from '../types';
 import type {
@@ -583,7 +584,10 @@ export class GithubService {
   private async objectsDir(machine: Machine, root: string): Promise<string> {
     const r = await git(machine, root, 'rev-parse --path-format=absolute --git-common-dir', 20_000);
     if (!r.ok || !isAbsoluteFolder(r.out)) throw new EngineError(502, `Could not read the git folder of ${root}: ${gitError(r)}`);
-    return (await this.paths(machine)).join(trimSlash(r.out), 'objects');
+    const objects = (await this.paths(machine)).join(trimSlash(r.out), 'objects');
+    // fetch and push run outside the sandbox with the token: a hunt's .git may not send them to another repository
+    if (machine.id === 'local' && huntFolderOf(root) && !huntFolderOf(objects)) throw new EngineError(409, `The git folder of ${root} is outside the hunt folder, so Conclave does not fetch or push there.`);
+    return objects;
   }
 
   /** Commits the clone has, so a fetch brings only what is new. */

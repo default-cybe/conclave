@@ -10,18 +10,16 @@
  * only way out. Without bwrap (macOS, Windows), a program that ignores the
  * proxy variables is stopped only by the scope guard's command check.
  */
+import { realpathSync } from 'node:fs';
 import { appendFile, mkdir, rm } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { conclaveHome } from '../config/paths';
-import { hubHomes } from '../machine/private';
 import type { ExecOptions } from '../machine/types';
 import { HuntSandbox, bwrapPath } from '../security/sandbox';
-import { repoInfo, worktreePath } from '../workflows/worktrees';
 import type { Session } from '../types';
 import { EgressGateway, gatewayDecide, type GatewayVerdict } from '../security/gateway';
 import { countUse, grantsOf, type GrantKv } from '../security/grants';
 import { GRANT_MAX_REQUESTS, classify, classifyAll, type ScopeState } from '../security/scope';
+import { homesOf, hubHomeOf, markHunt, sandboxDir, stopHuntFolders, stopIdleFolders, treesOf } from './hunt-folders';
 import { SCOPE_TTL_MS, guardAnchor, loadScope, type ScopeGuardHost } from './scope-guard';
 
 export interface EgressHost extends ScopeGuardHost {
@@ -45,9 +43,9 @@ function huntTarget(st: ScopeState, host: string): string {
   return t.replace(/[^\w.-]+/g, '-');
 }
 
-/** The folder egress.log goes to: findings/<t>-hunt. */
-export function egressLogPath(cwd: string, st: ScopeState, host: string): string {
-  return join(cwd, 'findings', `${huntTarget(st, host)}-hunt`, 'egress.log');
+/** The hunt's egress log: in the hub's home, where the hunt's shell can neither change it nor point it elsewhere. */
+export function egressLogPath(home: string, hunt: string, st: ScopeState, host: string): string {
+  return join(home, 'egress', hunt.replace(/[^\w.-]/g, '-'), `${huntTarget(st, host)}-hunt.log`);
 }
 
 function startFor(host: EgressHost, anchor: Session, member: boolean): Promise<EgressGateway> {
@@ -67,9 +65,9 @@ function startFor(host: EgressHost, anchor: Session, member: boolean): Promise<E
       // in order, one after another; a failed write never stops the hunt
       chain = chain
         .then(async () => {
-          const path = egressLogPath(anchor.cwd, await scope(), h);
-          await mkdir(dirname(path), { recursive: true });
-          await appendFile(path, `${line}\n`);
+          const path = egressLogPath(hubHomeOf(host), anchor.id, await scope(), h);
+          await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+          await appendFile(path, `${line}\n`, { mode: 0o600 });
         })
         .catch(() => {});
     },
@@ -108,8 +106,8 @@ function gatewayFor(host: EgressHost, anchor: Session, member: boolean): Promise
 /** The hunt's gateway as a hub tool that sends its own requests asks it (tools/llm-probe.ts). */
 export interface HuntGate {
   /** The gateway's answer now, with nothing counted: the rate, the requests left, and the folder findings go to. */
-  peek(host: string, path: string): Promise<GatewayVerdict & { rateRps: number; left: number; dir: string }>;
-  /** One request: decided, rated, counted on its grant and written to egress.log. */
+  peek(host: string, path: string): Promise<GatewayVerdict & { rateRps: number; left: number; cwd: string; dir: string }>;
+  /** One request: decided, rated, counted on its grant and written to the egress log. */
   check(method: string, host: string, port: number, path: string): Promise<GatewayVerdict>;
   /** The hunt folder, and per host its recorded traffic's folder and whether the scope covers the host and path. Asks for no grant: nothing is sent. */
   traffic(): Promise<{ cwd: string; at(host: string, path?: string): { dir: string; covered: boolean } }>;
@@ -130,7 +128,7 @@ export async function huntGate(host: EgressHost, session: Session): Promise<Hunt
       const v = gatewayDecide(st, grantsOf(host.repos.kv, anchor.id), h, path, Date.now());
       const rateRps = v.grant?.rateRps ?? (st.kind === 'ok' ? st.scopes[scopeIndex(st, h)].rateLimitRps : 1);
       const left = v.grant ? v.grant.requestBudget - (v.grant.used ?? 0) : GRANT_MAX_REQUESTS;
-      return { ...v, rateRps, left, dir: join(anchor.cwd, 'findings', `${huntTarget(st, h)}-llm`) };
+      return { ...v, rateRps, left, cwd: anchor.cwd, dir: join(anchor.cwd, 'findings', `${huntTarget(st, h)}-llm`) };
     },
     traffic: async () => {
       const st = await loadScope(host.machineFor(anchor), anchor.cwd);
@@ -152,8 +150,6 @@ export interface HuntShell {
 const sandboxes = new WeakMap<object, Map<string, Promise<HuntSandbox>>>();
 const noted = new WeakMap<object, Set<string>>();
 
-const sandboxDir = (host: EgressHost, key: string) => join(host.config?.paths.home ?? conclaveHome(), 'sandbox', key.replace(/[^\w.-]/g, '-'));
-
 /**
  * The shell of a call of this session on this device, or undefined when the
  * session is not in a hunt. Throws when the gateway or the sandbox cannot
@@ -162,6 +158,7 @@ const sandboxDir = (host: EgressHost, key: string) => join(host.config?.paths.ho
 export async function huntShell(host: EgressHost, session: Session, device = session.device): Promise<HuntShell | undefined> {
   const anchor = guardAnchor(host, session);
   if (!anchor) return undefined;
+  markHunt(host, anchor);
   const env = await egressEnv(host, session, device);
   const bwrap = bwrapPath();
   if (!env || !bwrap) {
@@ -194,11 +191,10 @@ async function sandboxFor(host: EgressHost, anchor: Session, member: boolean, bw
   const next = (async () => {
     await cur?.stop();
     const gw = await gatewayFor(host, anchor, member);
-    // workflow worktrees of the hunt's repository sit outside its folder
-    const repo = await repoInfo(machine, cwd).catch(() => undefined);
-    const trees = repo && dirname(worktreePath(homedir(), repo.root, 'run', 0));
-    if (trees) await mkdir(trees, { recursive: true });
-    return HuntSandbox.start({ bwrap, dir: sandboxDir(host, key), cwd, writable: trees ? [trees] : [], hide: [...hubHomes(), ...(host.config ? [host.config.paths.home] : [])], listen: (socket) => gw.listen(socket) });
+    // shortcut: a hunt in a folder below a repository's root gets no writable worktrees: git there is the owner's, and the hunt must not reach it
+    const trees = treesOf(realpathSync(cwd));
+    await mkdir(trees, { recursive: true });
+    return HuntSandbox.start({ bwrap, dir: sandboxDir(host, key), cwd, writable: [trees], hide: homesOf(host), listen: (socket) => gw.listen(socket) });
   })();
   byHunt.set(key, next);
   next.catch(() => byHunt.get(key) === next && byHunt.delete(key));
@@ -219,13 +215,15 @@ export async function endHunt(host: EgressHost, sessionId: string): Promise<void
     (await gw?.catch(() => undefined))?.stop();
     await rm(sandboxDir(host, key), { recursive: true, force: true }).catch(() => {});
   }
+  await stopIdleFolders(host);
 }
 
 /** Stop every sandbox and gateway of a hub (shutdown, tests). */
-export async function stopEgress(host: object): Promise<void> {
+export async function stopEgress(host: EgressHost): Promise<void> {
   const boxes = sandboxes.get(host);
   sandboxes.delete(host);
   for (const box of boxes?.values() ?? []) await (await box.catch(() => undefined))?.stop();
+  await stopHuntFolders(host);
   const byHunt = gateways.get(host);
   gateways.delete(host);
   for (const gw of byHunt?.values() ?? []) (await gw.catch(() => undefined))?.stop();

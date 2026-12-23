@@ -54,6 +54,8 @@ PQcZnorY74LJRKCssbevsrmHIdc=
 -----END CERTIFICATE-----`;
 
 let dir: { dir: string; cleanup: () => void };
+/** The hub's home, outside the hunt folder. */
+let hub: { dir: string; cleanup: () => void };
 let host: EgressHost;
 let session: Session;
 let member: boolean;
@@ -78,6 +80,7 @@ beforeEach(async () => {
   closers = [];
   coupons = 1;
   dir = tempDir();
+  hub = tempDir();
   mkdirSync(join(dir.dir, 'targets', 'acme'), { recursive: true });
   writeFileSync(join(dir.dir, 'targets', 'acme', 'scope.yaml'), SCOPE);
   const kv = new Map<string, unknown>();
@@ -89,6 +92,7 @@ beforeEach(async () => {
     machineFor: () => machine,
     isMemberSession: () => member,
     repos: { kv: { get: <T>(k: string, f: T) => (kv.has(k) ? (structuredClone(kv.get(k)) as T) : f), set: (k: string, v: unknown) => void kv.set(k, structuredClone(v)) } },
+    config: { paths: { home: hub.dir } },
   };
   app = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -130,6 +134,7 @@ afterEach(async () => {
   app.closeAllConnections();
   for (const c of closers) c();
   dir.cleanup();
+  hub.cleanup();
 });
 
 const roles: RoleSource = async (label) => (label === undefined ? undefined : TOKENS[label] ? { label, headers: { Authorization: `Bearer ${TOKENS[label]}`, 'X-Tenant-Pass': `${label}-pass-4410` } } : { error: `role ${label} is not logged in` });
@@ -149,10 +154,11 @@ const grant = (requestBudget: number, over: Record<string, unknown> = {}) => {
 const used = () => grantsOf(host.repos.kv, 'hunt')[0].used ?? 0;
 const folder = () => join(dir.dir, 'findings', 'acme-traffic');
 const stored = () => new TrafficStore(folder()).all();
-/** Every file of the hunt: the store, exports and egress.log. */
+/** Every file of the hunt: the store, exports and the egress log. */
 const everything = () =>
-  (readdirSync(join(dir.dir, 'findings'), { recursive: true }) as string[])
-    .map((f) => join(dir.dir, 'findings', f))
+  [join(dir.dir, 'findings'), join(hub.dir, 'egress')]
+    .filter((d) => existsSync(d))
+    .flatMap((d) => (readdirSync(d, { recursive: true }) as string[]).map((f) => join(d, f)))
     .filter((f) => statSync(f).isFile())
     .map((f) => readFileSync(f, 'utf8'))
     .join('\n');

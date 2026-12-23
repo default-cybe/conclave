@@ -122,8 +122,14 @@ export interface ExecOptions {
   onOutput?: (chunk: string, stream: 'stdout' | 'stderr') => void;
   /** Max bytes kept per stream. Older output is dropped from the middle. */
   maxOutputBytes?: number;
-  /** The hub's own machine only: the argv that runs one in a hunt's sandbox, in this folder (security/sandbox.ts). */
-  wrap?: (argv: string[], cwd: string) => string[];
+  /**
+   * The hub's own machine only: the argv that runs one in a hunt's sandbox, in this folder (security/sandbox.ts).
+   * Left out, a command in a hunt folder runs in that folder's sandbox (machine/hunt-folders.ts). null: outside, for
+   * a command the session itself asked for, never for one the hub runs on its own.
+   */
+  wrap?: ((argv: string[], cwd: string) => string[]) | null;
+  /** A folder the command works in when that is not cwd (git -C). */
+  touches?: string;
 }
 
 export interface ExecResult {

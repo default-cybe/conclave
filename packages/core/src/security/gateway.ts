@@ -10,7 +10,7 @@
  * - Each granted request takes a token at the grant's rate (429 when over)
  *   and counts once toward its budget (`used`); a spent, expired or revoked
  *   grant is refused.
- * - Every request line, passed or refused, goes to the log (egress.log).
+ * - Every request line, passed or refused, goes to the log (egress/<hunt>/ in the hub's home).
  * - The proxy listens on 127.0.0.1 and wants its own credentials, so another
  *   local process cannot spend this hunt's grant. For the hunt's sandbox
  *   (security/sandbox.ts) it also listens on a unix socket: there it is the
@@ -92,7 +92,7 @@ export interface GatewayOptions {
   grants(): ScopeGrant[];
   /** Count one request on a grant. */
   count(grantId: string): void;
-  /** One line per request, for egress.log. */
+  /** One line per request, for the egress log. */
   log(line: string, host: string): void;
   now?(): number;
   /** Tests: where a host:port really connects. */

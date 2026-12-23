@@ -41,6 +41,7 @@ import { classifyAll, parseScope, scopeExpired, ScopeError, type ScopeGrant } fr
 import { grantsOf } from '../security/grants';
 import { RecordError, sessionProject } from '../security/project-desk';
 import { huntShell } from '../session/egress';
+import { huntFolderOf } from '../machine/hunt-folders';
 import { mintJobKey, revokeJobKeys } from '../gateway/jobKeys';
 import { OWNER_ID } from '../people/context';
 import { requestGrant } from '../session/grants';
@@ -1116,7 +1117,7 @@ export class LiveRun {
       // a job key only for a script that asks for one: lib.exec(cmd, { modelKey: true })
       const keyEnv = opts.modelKey ? this.jobKeyEnv(machine.id) : undefined;
       const env = hunt || keyEnv ? { ...keyEnv, ...hunt?.env } : undefined;
-      const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}), ...(hunt?.wrap ? { wrap: hunt.wrap } : {}) });
+      const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}), ...(hunt?.wrap ? { wrap: hunt.wrap } : !hunt && huntFolderOf(cwd) ? { wrap: null } : {}) });
       // an echoed key never reaches the script, the journal or the transcript
       const secret = keyEnv?.OPENAI_API_KEY;
       const hide = (s: string) => (secret ? s.split(secret).join('cgw_[redacted]') : s);
