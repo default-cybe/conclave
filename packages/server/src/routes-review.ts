@@ -8,6 +8,7 @@
 import type { Context, Hono } from 'hono';
 import { ReviewConflictError, ReviewInputError, ReviewNotes } from '@conclave/core/review/notes.ts';
 import { BugStore } from '@conclave/core/review/bugs.ts';
+import { callbacksOf } from '@conclave/core/security/callback-desk.ts';
 import { createSecurityProject, securityProjectDetail } from '@conclave/core/security/project-desk.ts';
 import { SecurityProjects } from '@conclave/core/security/projects.ts';
 import type { HonoEnv, ServerContext } from './context';
@@ -44,6 +45,7 @@ export function registerReviewRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
   const projects = (c: Context<HonoEnv>) => new SecurityProjects(ctx.engine.repos.db, accountOf(c));
   app.get('/api/security/projects', (c) => c.json({ items: projects(c).list() }));
   app.get('/api/security/projects/:id', async (c) => c.json(await securityProjectDetail(ctx.engine, accountOf(c), c.req.param('id'))));
+  app.get('/api/security/projects/:id/callbacks', (c) => c.json(callbacksOf(ctx.engine)?.project(accountOf(c), c.req.param('id')) ?? { tokens: [], hits: [] }));
   app.post('/api/security/projects', async (c) => c.json(await createSecurityProject(ctx.engine, accountOf(c), await readJson<Record<string, unknown>>(c, PROJECT_BODY_MAX))));
   app.patch('/api/security/projects/:id', async (c) => c.json(projects(c).update(c.req.param('id'), await readJson<Record<string, unknown>>(c, PROJECT_BODY_MAX))));
 

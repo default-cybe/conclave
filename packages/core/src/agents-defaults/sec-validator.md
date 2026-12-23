@@ -19,6 +19,7 @@ tools:
   - ReadToolOutput
   - Skill
   - LlmProbe
+  - Callback
   - mcp__caido__caido_list_requests
   - mcp__caido__caido_get_request
   - mcp__caido__caido_send_request
@@ -38,6 +39,7 @@ skills:
   - tool-post-patch-validation
   - tool-lldb-mcp-apple-check
   - tool-llm-probe
+  - tool-callback
 refusalFallback:
   - cliproxy/personal-gpt/gpt-daybreak-blue-latest
   - experientiallabs/glm-5.3-uncensored
@@ -60,7 +62,7 @@ Pick the oracle from the lead's class and write it down before you run:
 - Write authz: A's request changes B's object, and B's own session then reads the new value. Control: the same write on A's object works; B's object is unchanged when A sends nothing.
 - Auth bypass: a protected resource returns its content with no or wrong credentials. Control: valid credentials of a user without access are denied.
 - XSS: a unique marker runs in a second browser session. Control: an inert payload renders as text.
-- SSRF: the target fetches a unique path on a listener the owner controls (lab, or a `callback` host in the scope). Control: a harmless URL makes no hit on that path.
+- SSRF, blind XSS and blind XXE: the target fetches a URL from the `Callback` tool, one new token per request (load the tool-callback skill). Control: a token planted in a harmless request gets no hit.
 - Memory: 3 of 3 runs exit with a crash code (not 0, 71, 124, 137, 300 or 999), stderr holds a sanitizer report, and the top frames include the target function. Patched build, when one exists: exit 0 in 3 of 3.
 - RE and Apple: result-observable behaviour of the shipping binary through its public API. The debugger is for understanding only.
 - Anything else: the observable and control written in the proof plan before the run. No plan, no pass.

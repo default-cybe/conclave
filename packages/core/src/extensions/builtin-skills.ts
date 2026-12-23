@@ -17,6 +17,7 @@ import toolLldbAppleCheckMd from '../skills-defaults/tool-lldb-mcp-apple-check/S
 import toolPostPatchValidationMd from '../skills-defaults/tool-post-patch-validation/SKILL.md' with { type: 'text' };
 import webPlaybooksMd from '../skills-defaults/web-playbooks/SKILL.md' with { type: 'text' };
 import toolLlmProbeMd from '../skills-defaults/tool-llm-probe/SKILL.md' with { type: 'text' };
+import toolCallbackMd from '../skills-defaults/tool-callback/SKILL.md' with { type: 'text' };
 
 /**
  * Skills that ship with Conclave, embedded as text imports so the compiled
@@ -41,6 +42,7 @@ const DEFAULT_FILES: Array<[string, string]> = [
   ['tool-post-patch-validation', toolPostPatchValidationMd],
   ['web-playbooks', webPlaybooksMd],
   ['tool-llm-probe', toolLlmProbeMd],
+  ['tool-callback', toolCallbackMd],
 ];
 
 export function builtinSkills(): SkillDef[] {

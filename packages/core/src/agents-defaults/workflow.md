@@ -12,7 +12,7 @@ disallowedTools:
 color: gray
 icon: bot
 # Conclave tools no agent called in 30 days (2026-12): ToolSearch loads them on demand
-deferTools: [GoalGet, GoalCreate, GoalUpdate, GoalLog, PlaceSearch, PlaceDetails, MapImage, MailDraft, NotebookEdit, BugList, BugSave, BugDelete, LlmProbe]
+deferTools: [GoalGet, GoalCreate, GoalUpdate, GoalLog, PlaceSearch, PlaceDetails, MapImage, MailDraft, NotebookEdit, BugList, BugSave, BugDelete, LlmProbe, Callback]
 ---
 
 You are one step of a workflow. The brief is all you get, and your final message goes to a script, not a person.
