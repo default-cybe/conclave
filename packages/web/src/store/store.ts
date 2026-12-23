@@ -237,6 +237,37 @@ function ownerOnlyAfter(me: Promise<MeDto | undefined>) {
 let gen = 0;
 
 /**
+ * This connection's config saves and reads. A config answer older than a save or
+ * than a later read would undo it on screen, and the next save would send that.
+ * open: the saves on their way in start order; a done one stays until those before it are.
+ * base: the config without the open ones, for when one fails.
+ */
+const noSaves = () => ({ open: [] as Array<{ patch: Record<string, unknown>; done: boolean }>, started: 0, base: {} as Record<string, unknown>, reload: false, reads: 0, shown: 0 });
+let saves = noSaves();
+
+/**
+ * Load the hub's config. Call what it gives back right before the write: undefined
+ * means the held config is newer. After a save it is loaded again.
+ */
+async function loadConfig(c: ReturnType<typeof api>) {
+  const mine = saves;
+  const { started } = mine;
+  const quiet = !mine.open.length;
+  const read = ++mine.reads;
+  const cfg = await settle(c.config(), undefined);
+  return () => {
+    if (mine !== saves || read < mine.shown) return undefined;
+    if (quiet && started === mine.started) {
+      if (cfg) mine.shown = read;
+      return cfg;
+    }
+    if (mine.open.length) mine.reload = true;
+    else void reloadConfig();
+    return undefined;
+  };
+}
+
+/**
  * Refetch the hub's state. transcripts also refetches every chat opened in this tab (a resync, a reconnect, a restore).
  * ready: called once who is signed in, the config, the chats and what waits on you are in; the rest loads after it.
  */
@@ -249,14 +280,14 @@ export async function loadAll(opts: { transcripts?: boolean; ready?: () => void 
   const meP = settle(c.me(), undefined);
   const ownerOnly = ownerOnlyAfter(meP);
   // what the first screen needs; approvals and questions merge with the live events and keep the last list on an error
-  const [hub, sessions, cfg, me, agents, models] = await Promise.all([
+  const [hub, sessions, configNow, me, agents, models] = await Promise.all([
     settle(c.info(), undefined),
     // top-level sessions only, every page: a day of subagents and workflow agents must not push older chats out of the list
     settle(
       allPages((offset) => c.listSessions({ parentId: 'none', archived: false, limit: SESSION_PAGE, offset })),
       [],
     ),
-    settle(c.config(), undefined),
+    loadConfig(c),
     meP,
     settle(c.agents(), []),
     settle(c.models(), []),
@@ -265,6 +296,7 @@ export async function loadAll(opts: { transcripts?: boolean; ready?: () => void 
   ]);
   if (g !== gen) return;
   registerModelNames(models.flatMap((g) => g.models.map((m) => ({ ref: m.ref, name: m.name }))));
+  const cfg = configNow();
   set((st) => ({
     hub,
     // the archive and the other lists join below: until then what was held stays
@@ -904,6 +936,7 @@ function addressLost(host: string) {
 
 export function stopLive() {
   gen++;
+  saves = noSaves();
   disconnect?.();
   disconnect = null;
   loads.clear();
@@ -1024,13 +1057,28 @@ export function useIsOwner(): boolean {
 
 /** Merge a patch into the hub config: saves it and updates the store at once. */
 export async function updateConfig(patch: Record<string, unknown>) {
-  const prev = get().config ?? {};
-  set({ config: mergeDeep(structuredClone(prev), patch) as HubConfig });
+  const mine = saves;
+  const held = (get().config ?? {}) as Record<string, unknown>;
+  if (!mine.open.length) mine.base = held;
+  const save = { patch, done: false };
+  mine.open.push(save);
+  mine.started++;
+  set({ config: mergeDeep(structuredClone(held), patch) as HubConfig });
   try {
     await api().updateConfig(patch);
+    save.done = true;
   } catch (e) {
-    set({ config: prev });
+    // only this change goes: the others are saved, or still on their way
+    mine.open.splice(mine.open.indexOf(save), 1);
+    if (mine === saves) set({ config: mine.open.reduce((c, s) => mergeDeep(c, structuredClone(s.patch)), structuredClone(mine.base)) as HubConfig });
+    mine.reload = true;
     throw e;
+  } finally {
+    while (mine.open[0]?.done) mine.base = mergeDeep(structuredClone(mine.base), mine.open.shift()!.patch);
+    if (!mine.open.length && mine.reload && mine === saves) {
+      mine.reload = false;
+      void reloadConfig();
+    }
   }
 }
 
@@ -1058,7 +1106,7 @@ export async function reloadDevices() {
 
 /** Reload the hub config (after setSecret or a settings change elsewhere). */
 export async function reloadConfig() {
-  const cfg = await settle(api().config(), undefined);
+  const cfg = (await loadConfig(api()))();
   if (cfg) set({ config: cfg.config as HubConfig, secrets: cfg.secrets, configVersion: get().configVersion + 1 });
 }
 

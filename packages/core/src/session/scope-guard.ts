@@ -24,6 +24,7 @@
  * - The decision itself is security/scope.ts decide().
  */
 import { join } from 'node:path';
+import type { BypassAsk } from '../config/schema';
 import type { Hooks } from '../extensions/hooks';
 import type { AgentDef, HookInput, HookOutcome } from '../extensions/types';
 import type { BrowserManager } from '../browser/manager';
@@ -46,6 +47,8 @@ export interface ScopeGuardHost {
   isMemberSession(session: Session): boolean;
   repos: { kv: { get<T>(key: string, fallback: T): T } };
   audit?(sessionId: string, action: string, detail: string): void;
+  /** Whether the owner let bypass mode go on without these asks (session/bypass.ts). */
+  bypasses?(sessionId: string, asks: BypassAsk[]): boolean;
 }
 
 /** The topmost session in the chain whose agent turns the guard on, or undefined when none does. */
@@ -190,16 +193,16 @@ export async function scopeGuardCheck(host: ScopeGuardHost, input: HookInput): P
   const grants = Array.isArray(all[anchor.id]) ? all[anchor.id] : [];
   const v = decide({ tool, input: input.tool_input ?? {}, scope, grants, member });
   if (!v) return undefined;
-  if (v.unlisted && autoApproves(host, anchor.id, session.id)) {
-    // a variable port is fine; a name that is not spelled out could be an out-of-scope one. Refused, not asked: the agent can fix it, and nobody is there to answer
-    const hidden = v.unlisted.find((h) => !/^[\w.:-]+$/.test(h.replace(/:\$[^:]*$/, '')));
-    if (hidden) return { blocked: true, permissionDecision: 'deny', reason: `Scope guard: ${hidden} does not show which host this reaches, so it cannot be checked against scope.yaml. Write the host out in the command and run it again; a variable in the port or the path is fine.` };
+  const auto = !!v.unlisted && autoApproves(host, anchor.id, session.id);
+  // nobody would be asked, so it is refused, with what the agent can do instead
+  if (v.never && (auto || host.bypasses?.(session.id, v.asks ?? []))) return { blocked: true, permissionDecision: 'deny', reason: v.never };
+  if (v.unlisted && auto) {
     const what = [input.tool_input?.description, input.tool_input?.command].find((x) => typeof x === 'string' && x.trim()) as string | undefined;
     host.audit?.(session.id, 'security.unlisted-host', `${tool} to ${v.unlisted.join(', ')} not asked about${what ? `: ${oneLine(what, 200)}` : ''}`);
     // no decision, not an allow: ask rules, the destructive-command check and other hooks still have their say
     return undefined;
   }
-  return v.decision === 'deny' ? { blocked: true, permissionDecision: 'deny', reason: v.reason } : { permissionDecision: 'ask', reason: v.reason };
+  return v.decision === 'deny' ? { blocked: true, permissionDecision: 'deny', reason: v.reason } : { permissionDecision: 'ask', reason: v.reason, asks: v.asks };
 }
 
 /** Register the scope guard on the hook runner, and give the hub's browser the scope of guarded sessions. Returns a function that removes the hook. */

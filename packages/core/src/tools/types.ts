@@ -68,6 +68,8 @@ export interface ToolHost {
   createRoutine(input: { name: string; schedule: string; prompt: string; agent?: string; cwd?: string; device?: string }): Promise<{ id: string; nextRunAt?: number }>;
   /** Switch session into or out of plan mode. */
   setPermissionMode(sessionId: string, mode: Session['permissionMode']): void;
+  /** Whether the owner let this session's bypass mode go on without these asks (session/bypass.ts). */
+  bypasses?(sessionId: string, asks: import('../config/schema').BypassAsk[]): boolean;
   /** Tell the session a background shell Bash moved there has ended; the note joins its next step or wakes it when idle. */
   shellEnded?(sessionId: string, text: string): void;
   /** Record an audit entry. */

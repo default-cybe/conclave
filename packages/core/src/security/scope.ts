@@ -16,6 +16,7 @@
  */
 import { domainToASCII } from 'node:url';
 import YAML from 'yaml';
+import type { BypassAsk } from '../config/schema';
 
 export const VENUES = ['hackerone', 'bugcrowd', 'apple', 'ghsa', 'vendor', 'own', 'ctf'] as const;
 export type Venue = (typeof VENUES)[number];
@@ -360,7 +361,8 @@ function addUrl(out: Target[], authority: string, path: string): void {
 /** URLs and raw HTTP requests (Host header plus request line) in a string. */
 export function targetsInText(text: string): Target[] {
   const out: Target[] = [];
-  for (const m of text.matchAll(URL_RE)) addUrl(out, m[1], m[2]);
+  // B=http://lab:8080; the end of a command is not part of the host
+  for (const m of text.replace(/[;&|]+(?=\s|$)/g, ' ').matchAll(URL_RE)) addUrl(out, m[1], m[2]);
   const reqPath = REQ_LINE.exec(text)?.[1];
   for (const m of text.matchAll(HOST_HDR)) addUrl(out, m[1], reqPath ?? '');
   return out;
@@ -402,6 +404,49 @@ export function targetsInCommand(cmd: string): Target[] {
     }
   }
   return out;
+}
+
+/** The shell command of a Bash call, with its continued lines joined as the shell does. */
+const commandOf = (input: Record<string, unknown>) => (typeof input.command === 'string' ? input.command.replace(/\\\r?\n/g, '') : '');
+
+/** One shell word, quoted parts included. */
+const WORD = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|"'])+`;
+/** The places in a command where a variable cannot name the host. */
+const NO_HOST = [
+  // X=...: where $X is used it is looked at again
+  new RegExp(String.raw`(?<![\w-])(?!\w*_proxy=)[a-z_]\w*=${WORD}`, 'gi'),
+  /\bfor\s+\w+\s+in\s[^;\n]*/g,
+  // the port, path and query after a host that is written out (nc before localhost is taken out)
+  /\b(?:nc|ncat|netcat|telnet)(?:\s+-[nvzuk]+)*\s+[\w.-]+\s+\$\w+/g,
+  /(?<![\w./$-])(?:[a-z][a-z0-9+.-]*:\/\/[\w.-]+|localhost|[\w-]+(?:\.[\w-]+)+)(?::(?:\d+|\$\w+|\$\{\w+\}))?(?=[/?#\s"';&|)]|$)(?:[/?#][^\s"';|]*(?:"[^"\s]*"|'[^'\s]*')*)?/gi,
+  // headers, bodies, methods, times and output files
+  new RegExp(String.raw`(?<!\S)--(?:header|request|data[\w-]*|json|form|output|output-document|user-agent|user|cookie|cookie-jar|max-time|connect-timeout|timeout|retry|write-out)(?:=|\s+)${WORD}`, 'g'),
+  new RegExp(String.raw`(?<=\bcurl\s(?:"[^"]*"|'[^']*'|[^;&|\n"'])*\s)-[fgiIjkLnNOqsSv0-46]*[HXdFAbcemowu]\s*${WORD}`, 'g'),
+  new RegExp(String.raw`(?<=\bwget\s(?:"[^"]*"|'[^']*'|[^;&|\n"'])*\s)-[qcS]*O\s*${WORD}`, 'g'),
+  new RegExp(String.raw`>>?(?!\s*["']?\/dev\/|>)\s*${WORD}`, 'g'),
+];
+/** Commands that only handle text or files. */
+const TEXT_CMD = /(?<=^|[;&|\n({]|\b(?:do|then|else|if|while)\s)\s*(?:echo|printf|test|\[\[?|sleep|exit|awk|grep|jq|sed|cut|head|tail|cat|tee|wc|sort|mkdir|rm|cd)\s(?:"(?:[^"\\$]|\\.|\$(?!\())*"|'[^']*'|[^;&|\n<>`$"']|\$(?!\())*/g;
+/** Arguments, options or whole commands that come from a file or a pipe. */
+const FROM_INPUT = /\b(?:xargs|parallel|eval)\b|\|\s*(?:ba|z|da)?sh\b|\s-(?:K|iL)|--(?:config|input-file)\b/;
+
+/**
+ * Whether a variable, a substitution or a piped list in this command may name a
+ * host: whatever is left once the places that cannot are taken out. A spelling
+ * not known here counts as hidden.
+ */
+function hidesTarget(command: string): boolean {
+  let cmd = command.replace(/`([^`]*)`/g, (_, inner) => `$(${inner})`);
+  // B=http://lab:8080; curl $B/x: set once and written out, so it is no secret
+  for (const [, name, value] of cmd.matchAll(new RegExp(String.raw`(?:^|[;&\n])\s*(?:export\s+)?([A-Za-z_]\w*)=(${WORD})(?=\s*(?:;|&&|\n))`, 'g'))) {
+    if (/[$`]/.test(value) || [...cmd.matchAll(new RegExp(String.raw`(?<![\w$]|\$\{)${name}\b`, 'g'))].length > 1) continue;
+    cmd = cmd.replace(new RegExp(String.raw`\$(?:${name}\b|\{${name}\})`, 'g'), () => value.replace(/["']/g, ''));
+  }
+  if (FROM_INPUT.test(cmd)) return true;
+  cmd = cmd.replace(TEXT_CMD, (m) => (m.split(/\W+/).some((w) => NET_CMDS.test(w)) ? m : ' '));
+  // a substitution in one of these places runs a command of its own: that stays
+  for (const re of NO_HOST) cmd = cmd.replace(re, (m) => (m.includes('$(') ? ` ${m.slice(m.indexOf('$(') + 2)}` : ' '));
+  return cmd.replace(/\$[?#!$]/g, '').includes('$');
 }
 
 const SOCKET_RE = /\/dev\/(?:tcp|udp)\/([^/\s'"]+)|\b(?:tcp|udp|ssl|openssl|tcp-connect)[46]?:(\[[0-9a-f:]+\]|[a-z0-9][a-z0-9.-]*)/gi;
@@ -470,6 +515,10 @@ export interface GuardVerdict {
   reason: string;
   /** Set on an ask whose only cause is that these hosts are in no scope file (or are spelled with a shell variable): what chat.autoApproveUnlisted lets pass. */
   unlisted?: string[];
+  /** On an ask: every check it is for, by its name in permissions.bypass (session/bypass.ts). */
+  asks?: BypassAsk[];
+  /** On an ask: why only the owner's own yes may let it pass, never a switch: it reaches, or could reach, an out-of-scope host. */
+  never?: string;
 }
 
 /** Caido MCP tools that send traffic (send, replay, batch, race, automate, fuzz). Reads (list, get, search) are left alone. */
@@ -507,7 +556,7 @@ function editsScopeFile(tool: string, input: Record<string, unknown>): boolean {
 function targetsOf(call: GuardCall, scopes: Scope[]): Target[] {
   const { tool, input } = call;
   if (tool === 'Bash') {
-    const cmd = typeof input.command === 'string' ? input.command : '';
+    const cmd = commandOf(input);
     return [...targetsInCommand(cmd), ...listedHostsInText(cmd, scopes)];
   }
   if (tool === 'Delegate' || LATER.has(tool)) {
@@ -537,27 +586,37 @@ function targetsOf(call: GuardCall, scopes: Scope[]): Target[] {
 export function decide(call: GuardCall): GuardVerdict | undefined {
   const { tool } = call;
   if (!guardedTool(tool)) return undefined;
-  if (editsScopeFile(tool, call.input)) return { decision: 'ask', reason: 'Scope guard: this call changes a scope.yaml. The owner sets the scope; approve only if you asked for this change.' };
-  if (EDIT_TOOLS.has(tool)) return undefined;
+  const hosts = EDIT_TOOLS.has(tool) ? undefined : decideHosts(call);
+  if (!editsScopeFile(tool, call.input)) return hosts;
+  // the same command may also reach a host; one that only writes its name into the file looks the same here, so the owner may still say yes
+  const never = hosts?.decision === 'deny' ? `${hosts.reason} To change scope.yaml, use Edit or Write.` : hosts?.never;
+  return { decision: 'ask', asks: ['scope-file', ...(hosts?.asks ?? [])], ...(never ? { never } : {}), reason: 'Scope guard: this call changes a scope.yaml. The owner sets the scope; approve only if you asked for this change.' };
+}
+
+function decideHosts(call: GuardCall): GuardVerdict | undefined {
+  const { tool } = call;
   const now = call.now ?? Date.now();
   const scopes = call.scope.kind === 'ok' ? call.scope.scopes : [];
   const seen = new Map<string, Target>();
   for (const t of targetsOf(call, scopes)) if (t.host) seen.set(`${t.host}\u0000${t.path ?? ''}`, t);
   const targets = [...seen.values()];
   const race = RACE.test(tool);
-  const proxyOff = tool === 'Bash' && typeof call.input.command === 'string' && PROXY_OFF.test(call.input.command);
-  const offAsk = (where: string): GuardVerdict => ({ decision: 'ask', reason: `Scope guard: this command turns off the hunt's egress gateway (proxy variables), so ${where} would not be checked or counted on a grant. Approve only if it reaches lab hosts.` });
+  const proxyOff = tool === 'Bash' && PROXY_OFF.test(commandOf(call.input));
+  const blind = proxyOff && hidesTarget(commandOf(call.input));
+  const offAsk = (where: string): GuardVerdict => ({ decision: 'ask', asks: ['security-other'], reason: `Scope guard: this command turns off the hunt's egress gateway (proxy variables), so ${where} would not be checked or counted on a grant. Approve only if it reaches lab hosts.` });
+
+  const unseen = { never: "Scope guard: this command goes around the hunt's egress gateway and does not show every host it reaches. Leave the proxy settings alone, or write each lab host out in the command; a variable in the port, the path, a header, the body or an output file is fine." };
 
   if (!targets.length) {
-    if (proxyOff) return offAsk('its requests');
+    if (proxyOff) return { ...offAsk('its requests'), ...unseen };
     if (race) return { decision: 'deny', reason: 'Scope guard: Caido race_window_send sends from raw sockets around the proxy, and no lab host was named. Run races only against the lab stack.' };
-    if (CAIDO_SEND.test(tool)) return { decision: 'ask', reason: `Scope guard: ${tool} sends traffic and the target host is not in the call. Check it is a lab host or covered by an approval grant.` };
+    if (CAIDO_SEND.test(tool)) return { decision: 'ask', asks: ['security-other'], reason: `Scope guard: ${tool} sends traffic and the target host is not in the call. Check it is a lab host or covered by an approval grant.` };
     return undefined;
   }
   if (call.scope.kind !== 'ok') {
     const why = call.scope.kind === 'bad' ? `the scope file is not usable (${call.scope.why})` : 'no scope.yaml was found for this hunt';
     if (race) return { decision: 'deny', reason: `Scope guard: Caido race_window_send is only for lab hosts, and ${why}.` };
-    return { decision: 'ask', reason: `Scope guard: ${why}. ${tool} would reach ${targets.map((t) => t.host).join(', ')}.` };
+    return { decision: 'ask', asks: ['security-other'], ...(blind ? unseen : {}), reason: `Scope guard: ${why}. ${tool} would reach ${targets.map((t) => t.host).join(', ')}.` };
   }
 
   const live = call.member ? [] : call.grants.filter((g) => grantLive(g, now));
@@ -587,7 +646,14 @@ export function decide(call: GuardCall): GuardVerdict | undefined {
     }
   }
   if (deny) return { decision: 'deny', reason: `Scope guard: ${deny}` };
-  if (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab')) return offAsk(targets.map((t) => t.host).join(', '));
-  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
+  const asks: BypassAsk[] = [...(needsGrant ? (['live-hosts'] as const) : []), ...(unlisted.length ? (['unlisted-hosts'] as const) : [])];
+  // a variable port is fine; a variable or a pattern in the name is not
+  const hidden = unlisted.find((h) => !/^[\w.:-]+$/.test(h.replace(/:\$[^:]*$/, '')));
+  const never = hidden && { never: `Scope guard: ${hidden} does not show which host this reaches, so it cannot be checked against scope.yaml. Write the host out in the command and run it again; a variable in the port or the path is fine.` };
+  if (blind || (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab'))) {
+    const off = offAsk(blind ? 'its requests' : targets.map((t) => t.host).join(', '));
+    return { ...off, asks: [...off.asks!, ...asks], ...(blind ? unseen : never) };
+  }
+  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, asks, ...never, ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
   return undefined;
 }

@@ -5,12 +5,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { Link } from 'wouter';
+import type { BypassAsk } from '@conclave/core/config/schema';
 import type { PermissionMode } from '@conclave/core/types';
 import { toast, useHub } from '@/store/store';
 import { useIsMobile } from '@/lib/hooks';
 import { cn } from '@/lib/text';
 import { Button } from '@/components/ui/Button';
-import { Help, Input, Radio, Segmented } from '@/components/ui/Field';
+import { Checkbox, Help, Input, Radio, Segmented } from '@/components/ui/Field';
+import { ConfirmDialog } from '@/components/ui/Overlay';
 import { SelectMenu } from '@/components/ui/Select';
 import { TextAction } from '@/components/ui/Section';
 import { errText, Group, save, SettingRow } from './parts';
@@ -38,9 +40,62 @@ const MODES: Array<{ value: PermissionMode; label: string; help: string }> = [
   {
     value: 'bypass',
     label: 'Bypass',
-    help: 'Nothing asks. Only for throwaway containers you can rebuild.',
+    help: 'Runs without asking, except for the checks under Bypass mode that you leave on.',
   },
 ];
+
+/** What still asks in bypass mode, by its name in permissions.bypass (core session/bypass.ts), with what can go wrong when it no longer does. */
+const CHECKS: Record<BypassAsk, { label: string; help: string }> = {
+  destructive: { label: 'Destructive commands', help: 'rm -rf /, formatting a disk, a force push to main. A wrong one can delete data for good.' },
+  'ask-rules': { label: 'Your ask rules', help: 'The rules below that say ask. Deny rules still refuse.' },
+  'hook-asks': { label: 'Hooks that ask', help: 'A plugin or a hook of yours wants a yes first.' },
+  'hook-blocks': { label: 'Hooks that block', help: 'A plugin or a hook of yours refuses a call, such as GateGuard. The call runs anyway.' },
+  agents: { label: 'Agents in a stricter mode', help: 'Subagents and workflows whose own mode asks. Read-only agents stay read-only, and a Claude Code or Codex agent without file tools still asks before an edit.' },
+  plans: { label: 'Plans', help: 'Agents start without waiting for you to approve a plan.' },
+  github: { label: 'Pushes and pull requests', help: 'Code can reach GitHub before you have seen it.' },
+  files: { label: 'Shared and moved folders', help: 'A write to a file another chat just changed, and the first write after a session moved to another folder.' },
+  limits: { label: 'Spending limits', help: 'The question at 80% of a limit, and the one about a model with no price. The limit itself still stops the session.' },
+  untrusted: { label: 'Sessions that read mail and other untrusted text', help: 'Text in a mail or on a page can make the agent act, and nobody checks first. The riskiest one here.' },
+  'unlisted-hosts': { label: 'Security: hosts not in scope.yaml', help: 'A hunt can reach hosts nobody listed.' },
+  'live-hosts': { label: 'Security: live targets', help: 'A hunt sends requests to in-scope hosts, and gives itself the grant for them.' },
+  'scope-file': { label: 'Security: changes to scope.yaml', help: 'An agent can widen the scope of its own hunt.' },
+  'security-other': { label: 'Security: other checks', help: 'No usable scope.yaml, a command around the gateway, a Caido request that names no host, callback servers and a project brief.' },
+};
+const ALL_CHECKS = Object.keys(CHECKS) as BypassAsk[];
+
+/** The checks that ask in every mode, each with a box that lets bypass mode go on without asking. */
+function BypassChecks({ picked }: { picked: BypassAsk[] }) {
+  const [confirm, setConfirm] = useState(false);
+  const write = (bypass: BypassAsk[]) => save({ permissions: { bypass } });
+  const all = ALL_CHECKS.every((c) => picked.includes(c));
+  return (
+    <Group
+      title="Bypass mode"
+      count={picked.length ? `${picked.length} of ${ALL_CHECKS.length}` : undefined}
+      help="These still ask when a session is in bypass mode. Tick the ones that should run without asking. It counts for every session in bypass mode and the agents it started, from their next call on, and each one is in the audit log."
+      right={<TextAction label={all ? 'Ask about all again' : 'Bypass everything'} onClick={() => (all ? void write([]) : setConfirm(true))} />}
+      rows={false}
+    >
+      <div className="mt-1">
+        {ALL_CHECKS.map((c) => (
+          <Checkbox key={c} checked={picked.includes(c)} onChange={(on) => void write(on ? [...picked, c] : picked.filter((x) => x !== c))} label={CHECKS[c].label} description={CHECKS[c].help} className="py-2 phone:py-3" />
+        ))}
+      </div>
+      <Help className="mt-2">Always refused, in every mode: deny rules, hosts a scope.yaml puts out of scope, and changes in plan mode.</Help>
+      <ConfirmDialog
+        open={confirm}
+        onClose={() => setConfirm(false)}
+        onConfirm={async () => {
+          if (await write(ALL_CHECKS)) setConfirm(false);
+        }}
+        busy="Saving"
+        title="Bypass everything?"
+        body="Sessions in bypass mode then go on without any of these questions: commands that delete data, pushes, live targets of a hunt, and what text in a mail tells an agent to do. Nothing brings back what a wrong command deletes. You can turn it off here at any time."
+        confirm="Bypass everything"
+      />
+    </Group>
+  );
+}
 
 type Decision = 'deny' | 'ask' | 'allow';
 const DECISIONS: Decision[] = ['deny', 'ask', 'allow'];
@@ -51,6 +106,7 @@ interface Perms {
   deny?: string[];
   ask?: string[];
   additionalDirectories?: string[];
+  bypass?: BypassAsk[];
 }
 
 const RULE = /^(?:[A-Z][A-Za-z]*(?:\(.+\))?|mcp__[\w-]+(?:__[\w*-]+)?\*?)$/;
@@ -211,6 +267,8 @@ export function PermissionsSection() {
           />
         </SettingRow>
       </Group>
+
+      <BypassChecks picked={p.bypass ?? []} />
 
       <Group title="Rules" count={rules.length} help={
           <>

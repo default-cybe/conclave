@@ -55,6 +55,8 @@ export interface ToolCallContext {
   toolUseId: string;
   depth: number;
   readOnly: boolean;
+  /** For afterTool: bypass mode said yes to this call, not the owner (session/bypass.ts). */
+  bypassed?: boolean;
   signal: AbortSignal;
 }
 

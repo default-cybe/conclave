@@ -35,6 +35,8 @@ interface ApprovedServer {
   at: number;
   /** Addresses on the hub's own network the owner approved it at. */
   private: string[];
+  /** Bypass mode said yes, not the owner (session/bypass.ts): the next token asks again. */
+  bypassed?: true;
 }
 
 export interface PlantedCallback {
@@ -212,13 +214,17 @@ export class CallbackDesk {
         session.id,
         { toolUseId: `callback_${Date.now().toString(36)}`, tool: CALLBACK_SERVER_TOOL, input: { server }, summary: `Let the hub register with ${server} for DNS callbacks and keep reading hits from it. This hunt's scope.yaml names it.${more}`, noAlways: true },
         signal,
+        ['security-other'],
       );
       if (res.decision !== 'allow' && !signal.aborted) this.denied.set(key, Date.now() + DENIED_MS);
+      if (res.decision === 'allow' && res.bypassed) bypassed = true;
       return res.decision === 'allow';
     };
-    const save = (at: string[]) => this.engine.repos.kv.set(accountKey(OWNER_ID, SERVERS_KV), { ...this.approved(), [server]: { at: Date.now(), private: at } satisfies ApprovedServer });
+    let bypassed = false;
+    const save = (at: string[]) => this.engine.repos.kv.set(accountKey(OWNER_ID, SERVERS_KV), { ...this.approved(), [server]: { at: Date.now(), private: at, ...(bypassed ? { bypassed } : {}) } satisfies ApprovedServer });
 
-    const had = this.approved()[server];
+    const kept = this.approved()[server];
+    const had = kept?.bypassed ? undefined : kept;
     if (!had) {
       if (!(await ask(ownNetwork ? " It is on the hub's own network." : ''))) return false;
       save(isIP(host) && ownNetwork ? [host] : []);

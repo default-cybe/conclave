@@ -8,6 +8,7 @@ import type {
   Session,
   Todo,
 } from '../types';
+import type { BypassAsk } from '../config/schema';
 import type { ToolHost } from '../tools/types';
 import type { Engine } from './engine';
 import type { SessionRunner } from '../session/runner';
@@ -193,6 +194,10 @@ export class EngineToolHost implements ToolHost {
 
   setPermissionMode(sessionId: string, mode: Session['permissionMode']) {
     this.engine.setPermissionMode(sessionId, mode);
+  }
+
+  bypasses(sessionId: string, asks: BypassAsk[]) {
+    return this.engine.bypasses(sessionId, asks);
   }
 
   shellEnded(sessionId: string, text: string) {

@@ -326,6 +326,33 @@ describe('file conflicts', () => {
     }
   }, 60_000);
 
+  test('ask mode: a yes from bypass mode raises the item, and the next write still asks', async () => {
+    let file = '';
+    const t = await startTestEngine({
+      script: [done],
+      approve: 'allow',
+      overrides: { permissions: { mode: 'default', allow: [], deny: [], ask: [], additionalDirectories: [], onFileConflict: 'ask', bypass: ['files'] } },
+      route: byPrompt(() => ({ 'TASK-A': [write(file, 'mine\n'), done], 'TASK-B': [read(file), write(file, 'theirs\n'), done] })),
+    });
+    try {
+      file = join(t.cwd, 'config.ts');
+      const w = watch(t);
+      const a = await t.engine.createSession({ title: 'Fix login', cwd: t.cwd, permissionMode: 'bypass' });
+      const b = await t.engine.createSession({ title: 'Refactor auth', cwd: t.cwd, permissionMode: 'bypass' });
+      await t.run(a.id, 'TASK-A');
+      await t.run(b.id, 'TASK-B');
+      expect(t.approvals).toHaveLength(0);
+      expect(readFileSync(file, 'utf8')).toBe('theirs\n');
+      expect(w.ids()).toHaveLength(1);
+      // what the check says about the next write, before bypass mode may answer it
+      const svc = alertsOf(t.engine) as unknown as { beforeWrite: (ctx: unknown) => unknown };
+      const next = { session: t.engine.getSession(b.id)!, tool: { editsFiles: true }, input: { file_path: file }, toolUseId: 'tu_next' };
+      expect(svc.beforeWrite(next)).toMatchObject({ decision: 'ask' });
+    } finally {
+      await t.close();
+    }
+  }, 60_000);
+
   test('ask mode: an allowed write lands with its line and raises no second item', async () => {
     let file = '';
     const t = await startTestEngine({

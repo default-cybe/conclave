@@ -985,9 +985,10 @@ export class WorkflowService {
           suggestedRule: 'Workflow',
         },
         ctx.signal,
+        [this.engine.isUntrusted(session) ? 'untrusted' : 'agents'],
       );
       if (res.decision !== 'allow') return { text: `The owner did not approve the workflow ${resolved.name}${res.decision === 'deny' && res.message && res.message !== 'aborted' ? `: ${res.message}` : ''}.`, isError: true };
-      if (session.ultra) this.engine.patchMeta(session.id, { ultraApproved: true });
+      if (session.ultra && !res.bypassed) this.engine.patchMeta(session.id, { ultraApproved: true });
     }
     const run = await this.startRun({ ...input, script: resolved.script, name: undefined, scriptPath: undefined }, { toolUseId: ctx.toolUseId, source: resolved.source, ...(ownerText ? { ownerText } : {}) });
     if (bypass && !ruleAllows && !ultraOk) this.live.get(run.id)?.log('Started without an approval card: the session is in bypass mode.');

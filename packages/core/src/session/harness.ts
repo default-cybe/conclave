@@ -1,4 +1,6 @@
 import type { ContentBlock, Session, ToolResultBlock, ToolUseBlock } from '../types';
+import type { BypassAsk } from '../config/schema';
+import { judgeShell } from '../engine/commands';
 import type { Engine } from '../engine/engine';
 import type { SessionRunner } from './runner';
 import { renderTranscript } from './transcript';
@@ -139,8 +141,16 @@ export async function runHarnessTurn(engine: Engine, runner: SessionRunner, sess
         // bypass asked only for the gate: once the owner said yes, the rest of the turn runs as before
         if (gated && !gate && mode === 'bypass') return { decision: 'allow', scope: 'once' };
         const why = gate ? await projects!.gateText(now, gate).catch(() => undefined) : undefined;
-        const r = await engine.requestApproval(session.id, { ...req, ...(why ? { summary: `${req.summary}. ${why}` } : {}), harness }, signal);
-        if (gate && r.decision === 'allow') projects!.passGate(gate);
+        // This card is the only check a harness's call gets: no rule, hook or scope guard of the hub's sees it. Bypass mode
+        // answers it only for a shell command the hub can judge itself. A file edit, any other tool and a hunt keep the card.
+        let asks: BypassAsk[] = gate ? ['files'] : [];
+        if (mode !== 'bypass') {
+          const command = req.tool === 'Bash' && !guardAnchor(engine, now) ? req.input.command : undefined;
+          const v = typeof command === 'string' ? await judgeShell(engine, now, command) : undefined;
+          asks = v && v.decision !== 'deny' ? [...asks, untrusted ? 'untrusted' : 'agents', ...v.asks] : [];
+        }
+        const r = await engine.requestApproval(session.id, { ...req, ...(why ? { summary: `${req.summary}. ${why}` } : {}), harness }, signal, asks);
+        if (gate && r.decision === 'allow' && !r.bypassed) projects!.passGate(gate);
         return r;
       },
     })) {

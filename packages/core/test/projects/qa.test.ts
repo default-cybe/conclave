@@ -196,6 +196,23 @@ describe('the write gate', () => {
     expect(text(-1)).toContain('outcome:yes');
   });
 
+  test('a yes from bypass mode does not clear the folder: it asks once the box is unticked', async () => {
+    const { t, d, svc } = await setup({ approve: 'allow' });
+    const pcRepo = join(d.pc.home, 'code', 'blog');
+    const macRepo = join(d.mac.home, 'code', 'blog');
+    makeRepo(pcRepo, 'git@github.com:kai/blog.git');
+    cloneRepo(pcRepo, macRepo, { shallow: true, remote: 'git@github.com:kai/blog.git' });
+    const s = await pcSession(t, svc, pcRepo, { permissionMode: 'bypass' });
+    expect(await svc.move(s.id, { device: 'mac' })).toMatchObject({ resolved: true, level: 'strong' });
+    t.engine.config.update({ permissions: { bypass: ['files'] } } as never);
+    await runWrites(t, s.id, join(macRepo, 'notes.md'));
+    expect(t.approvals).toHaveLength(0);
+    t.engine.config.update({ permissions: { bypass: [] } } as never);
+    await runWrites(t, s.id, join(macRepo, 'notes.md'));
+    // the owner's own yes covers the folder
+    expect(gateAsks(t)).toHaveLength(1);
+  });
+
   test('after the working folder changes, the gate of the last move does not ask for another folder', async () => {
     const { t, d, svc } = await setup({ approve: 'allow' });
     const pcRepo = join(d.pc.home, 'code', 'blog');

@@ -10,7 +10,7 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import type { ApprovalRequest, Message, Session } from '@conclave/core/types';
 import { connectClient } from '../src/lib/api';
-import { applyEvent, fillTrimmed, loadAll, loadMessages, startLive, stopLive, useHub } from '../src/store/store';
+import { applyEvent, fillTrimmed, loadAll, loadMessages, startLive, stopLive, updateConfig, useHub } from '../src/store/store';
 import { retryFrom } from '../src/features/conversation/actions';
 import { buildUnits } from '../src/features/chat/MessageList';
 import { resultMessages, shownIds } from '../src/features/chat/window';
@@ -119,6 +119,97 @@ test('a chat changed or deleted by the socket after ready stays as the socket le
   await done;
   expect(useHub.getState().sessions.ses_x.status).toBe('running');
   expect(useHub.getState().sessions.ses_y).toBeUndefined();
+});
+
+const configOf = () => useHub.getState().config as unknown;
+
+test('a config save made while the chat list still loads is not undone by that load', async () => {
+  let hub = { x: 1 };
+  let list!: (r: Response) => void;
+  answers['/api/config'] = () => json({ config: hub, secrets: {} });
+  answers['/api/sessions'] = () => new Promise((r) => (list = r));
+  const load = loadAll();
+  await until(() => !!list && paths.includes('/api/config'));
+  await Bun.sleep(10);
+  hub = { x: 2 };
+  await updateConfig({ x: 2 });
+  delete answers['/api/sessions'];
+  list(json([]));
+  await load;
+  expect(configOf()).toEqual({ x: 2 });
+  // the load's read, the save, and the read that makes up for the dropped one
+  await until(() => paths.filter((p) => p === '/api/config').length === 3);
+  expect(paths.filter((p) => p === '/api/config')).toHaveLength(3);
+});
+
+test('a failed save takes back only its own change, not another one still on its way', async () => {
+  answers['/api/config'] = () => json({ config: { deny: ['a'] }, secrets: {} });
+  await loadAll();
+  const pending: Array<(r: Response) => void> = [];
+  answers['/api/config'] = () => new Promise((r) => pending.push(r));
+  const first = updateConfig({ x: 1 }).catch(() => 'failed');
+  const second = updateConfig({ deny: ['a', 'b'] });
+  await until(() => pending.length === 2);
+  pending[0](json({ error: 'no' }, 400));
+  expect(await first).toBe('failed');
+  expect(configOf()).toEqual({ deny: ['a', 'b'] });
+  answers['/api/config'] = () => json({ config: { deny: ['a', 'b'] }, secrets: {} });
+  pending[1](json({ ok: true }));
+  await second;
+  expect(configOf()).toEqual({ deny: ['a', 'b'] });
+});
+
+test('a failed save keeps the order of the others, also when a later one finished first', async () => {
+  answers['/api/config'] = () => json({ config: {}, secrets: {} });
+  await loadAll();
+  const pending: Array<(r: Response) => void> = [];
+  answers['/api/config'] = () => new Promise((r) => pending.push(r));
+  const a = updateConfig({ x: 1 });
+  const b = updateConfig({ x: 2 });
+  const c = updateConfig({ y: 1 }).catch(() => 'failed');
+  await until(() => pending.length === 3);
+  pending[1](json({ ok: true }));
+  await b;
+  pending[2](json({ error: 'no' }, 400));
+  expect(await c).toBe('failed');
+  expect(configOf()).toEqual({ x: 2 });
+  answers['/api/config'] = () => json({ config: { x: 2 }, secrets: {} });
+  pending[0](json({ ok: true }));
+  await a;
+  expect(configOf()).toEqual({ x: 2 });
+});
+
+test('of two loads the later one wins, also when the earlier one is slower', async () => {
+  let hub = { x: 1 };
+  const lists: Array<(r: Response) => void> = [];
+  answers['/api/config'] = () => json({ config: hub, secrets: {} });
+  answers['/api/sessions'] = () => new Promise((r) => lists.push(r));
+  const slow = loadAll();
+  await until(() => lists.length === 1 && paths.includes('/api/config'));
+  await Bun.sleep(10);
+  // another device saved, and the event for it loads again
+  hub = { x: 2 };
+  delete answers['/api/sessions'];
+  await loadAll();
+  expect(configOf()).toEqual({ x: 2 });
+  lists[0](json([]));
+  await slow;
+  expect(configOf()).toEqual({ x: 2 });
+});
+
+test('a save that hangs on one hub does not hold back the config of the next, nor put its own back', async () => {
+  let hung!: (r: Response) => void;
+  answers['/api/config'] = () => new Promise((r) => (hung = r));
+  const save = updateConfig({ x: 1 }).catch(() => 'failed');
+  await until(() => !!hung);
+  stopLive();
+  await connectClient({ baseUrl: 'http://other.test', token: 't' });
+  answers['/api/config'] = () => json({ config: { x: 9 }, secrets: {} });
+  await loadAll();
+  expect(configOf()).toEqual({ x: 9 });
+  hung(json({ error: 'gone' }, 500));
+  expect(await save).toBe('failed');
+  expect(configOf()).toEqual({ x: 9 });
 });
 
 test('answers read before stopLive (another account) land nowhere', async () => {
