@@ -24,6 +24,7 @@ skills:
   - tool-post-patch-validation
   - tool-llm-probe
   - tool-callback
+  - tool-http
 mcpServers:
   - caido
   - semgrep

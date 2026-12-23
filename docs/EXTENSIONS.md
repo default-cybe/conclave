@@ -232,6 +232,7 @@ not synced to other CLIs.
 | `web-playbooks` | Black-box web and API testing in scope only: per bug class, the traffic to look for, the smallest request, the control and the proof. |
 | `tool-llm-probe` | Testing an LLM app in scope only with the `LlmProbe` tool: 9 probe families by default and 8 more by name, with a control each, sent through the hunt's scope, grant and rate checks. |
 | `tool-callback` | Proving a blind bug (SSRF, XSS, XXE) in scope only with the `Callback` tool: one unique URL or DNS name per request, a control token, and when a hit counts as proof. |
+| `tool-http` | Sending, replaying and racing HTTP requests in scope only with `HttpSend`, `HttpRace`, `HttpRaw` and `Traffic`: which tool to use, two test accounts with a control, and when to stop. |
 | Other `tool-*` security recipes | Read-only advisory search, semgrep rules, proxy replay, Playwright two-tenant checks, REA/Ghidra diff, LLDB Apple check and post-patch validation, all for authorised testing in scope only. |
 
 ### Skills agents write

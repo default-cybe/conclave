@@ -74,7 +74,7 @@ const REPLY_CHARS = 4_000;
 /** Failures in a row that end the run. */
 const MAX_FAILURES = 3;
 
-const wait = (ms: number, signal: AbortSignal) =>
+export const wait = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
     if (signal.aborted || ms <= 0) return resolve();
     const done = () => {

@@ -18,6 +18,7 @@ import toolPostPatchValidationMd from '../skills-defaults/tool-post-patch-valida
 import webPlaybooksMd from '../skills-defaults/web-playbooks/SKILL.md' with { type: 'text' };
 import toolLlmProbeMd from '../skills-defaults/tool-llm-probe/SKILL.md' with { type: 'text' };
 import toolCallbackMd from '../skills-defaults/tool-callback/SKILL.md' with { type: 'text' };
+import toolHttpMd from '../skills-defaults/tool-http/SKILL.md' with { type: 'text' };
 
 /**
  * Skills that ship with Conclave, embedded as text imports so the compiled
@@ -43,6 +44,7 @@ const DEFAULT_FILES: Array<[string, string]> = [
   ['web-playbooks', webPlaybooksMd],
   ['tool-llm-probe', toolLlmProbeMd],
   ['tool-callback', toolCallbackMd],
+  ['tool-http', toolHttpMd],
 ];
 
 export function builtinSkills(): SkillDef[] {

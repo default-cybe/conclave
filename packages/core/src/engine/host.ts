@@ -24,6 +24,7 @@ import { watchesOf } from '../watches';
 import { readFileSync } from 'node:fs';
 import { runDelegate } from './delegate';
 import { egressEnv, huntGate } from '../session/egress';
+import { noRoles } from '../security/traffic/roles';
 import { isHubSecretEnv } from '../machine/local';
 import { managedBy } from '../config/secret-names';
 import { incognitoNotice } from '../session/incognito';
@@ -308,7 +309,7 @@ export class EngineToolHost implements ToolHost {
     return egressEnv(this.engine, this.session);
   }
 
-  /** LlmProbe: the same gateway, asked before each request the hub sends itself (session/egress.ts). */
+  /** LlmProbe and the Http tools: the same gateway, asked before each request the hub sends itself (session/egress.ts). */
   huntGate() {
     return huntGate(this.engine, this.session);
   }
@@ -323,6 +324,11 @@ export class EngineToolHost implements ToolHost {
     if (this.engine.isMemberSession(this.session)) return undefined;
     if (kind === 'env') return isHubSecretEnv(name) ? undefined : process.env[name] || undefined;
     return managedBy(name) ? undefined : this.engine.config.secretValue(name);
+  }
+
+  /** The Http tools: a role's headers for a host. Role logins connect here (security/traffic/roles.ts). */
+  targetRole(label: string | undefined, host: string) {
+    return noRoles(label, host);
   }
 
   outputsDir() {
