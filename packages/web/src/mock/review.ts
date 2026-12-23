@@ -10,7 +10,7 @@
  */
 import type { Message, Session } from '@conclave/core/types';
 import type { ReviewRow } from '@conclave/core/client';
-import { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE } from '@conclave/core/client/review';
+import { REVIEW_NOTE_MAX, REVIEW_PAGE_SIZE, type ReviewNoteInput } from '@conclave/core/client/review';
 import type { MockCtx } from './index';
 
 const MIN = 60_000;
@@ -24,7 +24,10 @@ const SURFACE = [
 
 export function registerReview(ctx: MockCtx) {
   const { on, db, fail, FRESH } = ctx;
-  const notes = new Map<string, { note: string; fix: string; revision: number }>();
+  const notes = new Map<string, Pick<ReviewRow, 'note' | 'fix' | 'revision' | 'status' | 'statusReason'>>([
+    ['m_s_hunt_prev_2', { note: '', fix: 'Signed links now expire after 15 minutes.', revision: 2, status: 'fixed' }],
+    ['m_s_hunt_prev_3', { note: '', fix: '', revision: 1, status: 'dismissed', statusReason: 'The same finding was recorded twice after a retry.' }],
+  ]);
 
   if (!FRESH && db.sessions.has('s_hunt_cards')) {
     const base = db.sessions.get('s_hunt_cards')!;
@@ -89,10 +92,12 @@ export function registerReview(ctx: MockCtx) {
   on('PATCH', '/api/review/findings/:id', ({ params, body }) => {
     const id = decodeURIComponent(params[0]);
     const row = rows().find((r) => r.id === id) ?? fail(404, 'unknown finding');
-    const b = (body ?? {}) as { note?: unknown; fix?: unknown; revision?: unknown };
+    const b = (body ?? {}) as Partial<ReviewNoteInput>;
     if (typeof b.note !== 'string' || typeof b.fix !== 'string' || b.note.length > REVIEW_NOTE_MAX || b.fix.length > REVIEW_NOTE_MAX) fail(400, 'note and fix are text of at most 4000 characters');
     if (b.revision !== row.revision) fail(409, 'the note changed since it was read');
-    notes.set(id, { note: b.note as string, fix: b.fix as string, revision: row.revision + 1 });
+    if (b.status === 'dismissed' && !b.statusReason?.trim()) fail(400, 'Say why the finding is dismissed, so no chat reports it again.');
+    const closed = b.status === undefined ? { status: row.status, statusReason: row.statusReason } : b.status === 'open' ? {} : { status: b.status, statusReason: b.statusReason?.trim() };
+    notes.set(id, { note: b.note as string, fix: b.fix as string, revision: row.revision + 1, ...closed });
     return rows().find((r) => r.id === id);
   });
 }

@@ -12,7 +12,7 @@
  */
 import { create } from 'zustand';
 import { ApiError, type ReviewRow } from '@conclave/core/client';
-import { REVIEW_NOTE_MAX, type ReviewSurface } from '@conclave/core/client/review';
+import { REVIEW_NOTE_MAX, REVIEW_REASON_MAX, type ReviewNoteInput, type ReviewSurface } from '@conclave/core/client/review';
 import type { Session } from '@conclave/core/types';
 import { api } from '@/lib/api';
 import { folderName } from '@/lib/format';
@@ -94,6 +94,7 @@ export function cleanRow(v: unknown): ReviewRow | undefined {
     note: str(r.note, NOTE_MAX),
     fix: str(r.fix, NOTE_MAX),
     revision: Number.isSafeInteger(r.revision) ? Number(r.revision) : 0,
+    ...(r.status === 'fixed' || r.status === 'dismissed' ? { status: r.status, ...(str(r.statusReason) ? { statusReason: str(r.statusReason, REVIEW_REASON_MAX) } : {}) } : {}),
     ...(str(r.entry) ? { entry: str(r.entry, 500) } : {}),
     ...(/^CWE-\d{1,5}$/.test(str(r.cwe)) ? { cwe: str(r.cwe) } : {}),
     ...(str(r.huntClass) ? { huntClass: str(r.huntClass, 60) } : {}),
@@ -225,13 +226,15 @@ export const hasDraft = (id: string) => drafts.has(id);
 export type SaveResult = { ok: true; row: ReviewRow } | { ok: false; conflict: true } | { ok: false; error: string; unavailable?: boolean };
 
 /** Saves over the revision the draft was typed on. 409: someone saved first; the latest is read so both can be shown. */
-export async function saveHubNote(row: ReviewRow, d: Draft): Promise<SaveResult> {
+export async function saveHubNote(row: ReviewRow, d: Draft, close: Pick<ReviewNoteInput, 'status' | 'statusReason'> = {}): Promise<SaveResult> {
   if (d.note.length > NOTE_MAX || d.fix.length > NOTE_MAX) return { ok: false, error: `Each field holds at most ${NOTE_MAX} characters.` };
   if (typeof api().saveReviewNote !== 'function') return { ok: false, error: 'This hub cannot keep notes yet.', unavailable: true };
   try {
-    const saved = cleanRow(await api().saveReviewNote(row.id, { note: d.note, fix: d.fix, revision: d.rev }));
+    const saved = cleanRow(await api().saveReviewNote(row.id, { note: d.note, fix: d.fix, revision: d.rev, ...close }));
     if (!saved || saved.id !== row.id) return { ok: false, error: 'The hub sent back something else. Nothing was changed here.' };
     putRows([saved]);
+    // an older hub saves the notes and leaves the status out
+    if (close.status && close.status !== (saved.status ?? 'open')) return { ok: false, error: 'This hub cannot close findings yet. Update the hub first.', unavailable: true };
     return { ok: true, row: saved };
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {
@@ -335,7 +338,7 @@ export function pickRows(rows: ReviewRow[], f: RowFilter): ReviewRow[] {
     if (f.session !== 'all' && r.sessionId !== f.session) return false;
     if (f.state !== 'all' && r.state !== f.state) return false;
     if (!q.length) return true;
-    const text = [r.title, r.location, r.summary, r.note, r.fix, r.sessionTitle].join('\n').toLowerCase();
+    const text = [r.title, r.location, r.summary, r.note, r.fix, r.statusReason, r.sessionTitle].join('\n').toLowerCase();
     return q.every((w) => text.includes(w));
   });
 }
