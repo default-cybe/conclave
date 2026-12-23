@@ -1,11 +1,15 @@
 /**
  * The recorded exchanges of a hunt, in findings/<target>-traffic/ on the hub:
- * exchanges.jsonl, one exchange per line with its secrets marked (redact.ts),
- * and .key, which the marks are made with. The oldest go when it is full.
+ * exchanges.jsonl, one exchange per line with its secrets marked (redact.ts).
+ * The oldest go when it is full. The key the marks are made with is in the
+ * hub's home: with it the hunt's shell could test guesses against them.
  */
-import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { conclaveHome } from '../../config/paths';
+import { TRAFFIC_KEYS } from '../../machine/private';
+import { appendHuntFile, readHuntFile, renameHuntFile, writeHuntFile } from '../hunt-files';
 import { BODY_CHARS, Redactor, identityHeader, secretHeader, type Pairs } from './redact';
 import { recordNotes } from './signals';
 import type { TargetRole } from './roles';
@@ -118,28 +122,40 @@ function rawText(r: Redactor, raw: string): string {
 const queues = new Map<string, Promise<unknown>>();
 
 export class TrafficStore {
-  constructor(readonly dir: string) {}
+  constructor(
+    /** The hunt folder, which `dir` is in. */
+    private readonly root: string,
+    readonly dir: string,
+  ) {}
 
   private get file(): string {
     return join(this.dir, 'exchanges.jsonl');
   }
 
   private async key(): Promise<string> {
-    await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    const path = join(this.dir, '.key');
+    const keys = join(conclaveHome(), TRAFFIC_KEYS);
+    await mkdir(keys, { recursive: true, mode: 0o700 });
+    const path = join(keys, createHash('sha256').update(resolve(this.dir)).digest('hex'));
     // wx: the first writer wins, everyone reads the same key
     await writeFile(path, randomBytes(24).toString('hex'), { flag: 'wx', mode: 0o600 }).catch(() => {});
     const key = (await readFile(path, 'utf8')).trim();
-    if (key.length < 32) throw new Error('the traffic store has a broken .key file');
+    if (key.length < 32) throw new Error(`the traffic store's key is broken: ${path}`);
+    // an older store has its key next to it: empty that one. Its exchanges stay readable, new marks use the new key
+    const old = join(this.dir, '.key');
+    if ((await readHuntFile(this.root, old).catch(() => undefined))?.length) await writeHuntFile(this.root, old, '');
     return key;
   }
 
   /** Every exchange, oldest first. A line that does not parse is left out. */
   async all(): Promise<Exchange[]> {
-    const text = await readFile(this.file, 'utf8').catch((err) => {
-      if (err.code === 'ENOENT') return '';
-      throw err;
-    });
+    // twice the cap: the hunt's shell can grow the file too
+    const text = await readHuntFile(this.root, this.file, 2 * MAX_STORE_BYTES).then(
+      (b) => b.toString('utf8'),
+      (err) => {
+        if (err.code === 'ENOENT') return '';
+        throw err;
+      },
+    );
     return text.split('\n').flatMap((line) => {
       try {
         const x = JSON.parse(line) as Exchange;
@@ -161,14 +177,14 @@ export class TrafficStore {
       const lines = [...had, ...mine].map(line);
       const size = (l: string[]) => l.reduce((n, s) => n + Buffer.byteLength(s), 0);
       let bytes = size(lines);
-      if (lines.length <= MAX_EXCHANGES && bytes <= MAX_STORE_BYTES) await appendFile(this.file, mine.map(line).join(''), { mode: 0o600 });
+      if (lines.length <= MAX_EXCHANGES && bytes <= MAX_STORE_BYTES) await appendHuntFile(this.root, this.file, mine.map(line).join(''), 0o600);
       else {
         let from = Math.max(0, lines.length - MAX_EXCHANGES * KEEP);
         bytes -= size(lines.slice(0, from));
         while (bytes > MAX_STORE_BYTES * KEEP && from < lines.length - 1) bytes -= Buffer.byteLength(lines[from++]);
         const tmp = `${this.file}.${process.pid}.tmp`;
-        await writeFile(tmp, lines.slice(from).join(''), { mode: 0o600 });
-        await rename(tmp, this.file);
+        await writeHuntFile(this.root, tmp, lines.slice(from).join(''), { mode: 0o600 });
+        await renameHuntFile(this.root, tmp, this.file);
       }
       return mine;
     };

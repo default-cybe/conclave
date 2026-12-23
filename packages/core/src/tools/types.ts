@@ -124,7 +124,7 @@ export interface ToolHost {
   huntGate?(): Promise<import('../session/egress').HuntGate | { refused: string }>;
   /** This hunt's callback tokens and hits (security/callback-desk.ts), or why the session has none, for Callback. */
   callbacks?(): import('../security/callback-desk').SessionCallbacks | { refused: string } | undefined;
-  /** The value of ${env:NAME} or ${secret:name} in a target's header, or undefined when it is not set or is the hub's own credential. */
+  /** The value of ${env:NAME} or ${secret:name} in a target's header, or undefined when it is not set or its name does not say it is for a target (config/secret-names.ts forTarget). */
   targetSecret?(kind: 'env' | 'secret', name: string): string | undefined;
   /** The headers of a role of the hunt's target, for the Http tools (security/traffic/roles.ts). */
   targetRole?: import('../security/traffic/roles').RoleSource;

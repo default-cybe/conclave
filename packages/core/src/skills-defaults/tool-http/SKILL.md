@@ -15,7 +15,7 @@ For authorised testing of in-scope assets only. A lab host needs only scope.yaml
 - HttpRaw: exact bytes, for differences between HTTP parsers. Unclear framing goes to a lab only.
 - A page that needs JavaScript, or a login: the browser tools.
 
-Name a secret, never paste it: `Bearer ${secret:app-key}`. Stored exchanges hold `secret_<hash>` in place of each secret, so a replay needs a `role` or the header given again.
+Name a secret, never paste it: `Bearer ${secret:target.app-key}`. Only secrets whose names start with `target.` are sent: ask the owner to save the key under one, or to add a role login on the project's Setup tab. Stored exchanges hold `secret_<hash>` in place of each secret, so a replay needs a `role` or the header given again.
 
 ## Two roles
 

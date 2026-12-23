@@ -27,7 +27,7 @@ const REQUEST_FIELDS = {
   url: { type: 'string', description: 'Full URL, or a path when exchange is given' },
   exchange: { type: 'string', description: 'Start from this stored exchange, like x12. Its secrets were not kept: name a role' },
   method: { type: 'string', enum: METHODS },
-  headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Name a secret, never paste it: "Bearer ${secret:app-key}". "" drops a stored header' },
+  headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Name a secret, never paste it: "Bearer ${secret:target.app-key}". Only names that start with target. are sent. "" drops a stored header' },
   body: { type: 'string' },
   role: { type: 'string', description: "Send as this role of the target. Left out: without a role's credentials" },
 };

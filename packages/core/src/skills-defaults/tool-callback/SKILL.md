@@ -13,7 +13,7 @@ Use it when the target shows nothing in its response, and the only sign is that 
 
 1. Make one token for one request: `Callback` with `action: "new"`, a short `label`, and `for` with the method, URL and parameter it goes in. Never use a token twice.
 2. Make a control token the same way, labelled "control".
-3. Read the notes in the reply. Without a public address, the URL works for lab targets only. A lab container reaches the hub at its docker network's gateway address, not at 127.0.0.1.
+3. Read the notes in the reply. Without a public address, the URL works for lab targets only. A lab container reaches the hub at its docker network's gateway address, not at 127.0.0.1. A DNS server in scope.yaml that is new to the hub is asked for on a card. After a no, use the URL: do not name another server.
 4. If you have WebFetch, make one more token and fetch its URL with WebFetch, then read its hit. No hit means something in front of the hub blocks `/cb`: stop and tell the owner. Its source is how the hub itself looks from outside.
 5. Send the test request with the token in it, through the normal scope and grant checks. Send the control: the same request with the control token somewhere harmless, such as a plain text field the target only stores.
 6. `action: "wait"` for the token, up to 60 seconds. Then `action: "hits"` for the control.

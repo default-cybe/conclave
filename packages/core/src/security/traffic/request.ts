@@ -3,6 +3,7 @@
  * exchange with changes, sent as a role. Errors never quote a header value,
  * and nothing here sends.
  */
+import { TARGET_REF_HELP } from '../../config/secret-names';
 import type { HuntGate } from '../../session/egress';
 import type { GatewayVerdict } from '../gateway';
 import { wait } from '../llm-probe/runner';
@@ -47,7 +48,7 @@ export function fillRefs(text: string, secret: SecretSource, hide: string[]): { 
     else hide.push(v);
     return v ?? '';
   });
-  return missing ? { error: `${missing} is not set, is shorter than 4 characters, or is one of the hub's own keys` } : { text: out };
+  return missing ? { error: `${missing} is ${TARGET_REF_HELP}` } : { text: out };
 }
 
 /** Where it goes, for the gateway: known before a role or a secret is read. */
