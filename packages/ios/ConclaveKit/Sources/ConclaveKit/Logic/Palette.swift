@@ -144,9 +144,9 @@ public enum Palette {
     /// The hub owner's pages (web nav.ts OWNER_PAGES): a member's Search leaves them out, Recent too.
     public static let ownerPages: Set<String> = ["friends", "shares", "remote"]
 
-    /// The pages this person may open; Meetings only while it is on.
-    public static func pages(member: Bool, meetings: Bool) -> [(page: String, label: String, words: String)] {
-        pages.filter { (!member || !ownerPages.contains($0.page)) && (meetings || $0.page != "meetings") }
+    /// The pages this person may open; Meetings, and Security's Bug dashboard, only while they are on.
+    public static func pages(member: Bool, meetings: Bool, security: Bool = true) -> [(page: String, label: String, words: String)] {
+        pages.filter { (!member || !ownerPages.contains($0.page)) && (meetings || $0.page != "meetings") && (security || $0.page != "bugs") }
     }
 
     /// The rows that open a sub list instead of running (web CommandPalette `keep`), and the list each opens.
@@ -179,5 +179,6 @@ public enum Palette {
         ("gateway", "Gateway keys", "claude code codex"), ("audit", "Audit log", "history blocked"),
         ("assistant", "Assistant", "proactive heartbeat quiet hours"), ("updates", "Updates", "version"),
         ("backup", "Backup", "restore"), ("calmail", "Calendar and mail", "events email"),
+        ("bugs", "Bug dashboard", "security reports status severity cwe"),
     ]
 }

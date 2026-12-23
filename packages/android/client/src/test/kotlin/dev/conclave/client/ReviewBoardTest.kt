@@ -131,7 +131,7 @@ class ReviewBoardTest {
     }
 
     @Test fun reviewPageIsSecurityOnlyAndLinked() {
-        assertEquals(listOf(Drawer.Page.REVIEW), Drawer.pages(StartMode.SECURITY, meetings = false))
+        assertEquals(listOf(Drawer.Page.REVIEW, Drawer.Page.BUGS), Drawer.pages(StartMode.SECURITY, meetings = false))
         assertFalse(Drawer.Page.REVIEW in Drawer.pages(StartMode.CODE, meetings = true))
         // Search offers the desk only while Security is on
         assertTrue("review" in Palette.pages(owner = true, meetings = false, security = true).map { it.first })

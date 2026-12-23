@@ -341,8 +341,15 @@ struct ProjectWeaknesses: View {
 // MARK: - Bugs
 
 extension SecurityBug {
-    /// "To report", as the web's bug dashboard says it.
-    var statusWord: String { status == "to-report" ? "To report" : status.capitalized }
+    var statusWord: String { BugBoard.word(status) }
+    var severityTone: Color {
+        switch severity {
+        case "critical": Tone.fault
+        case "high": Tone.warn
+        case "medium": Tone.fg2
+        default: Tone.fg3
+        }
+    }
     var statusTone: Color {
         switch status {
         case "to-report": Tone.warn
@@ -360,7 +367,7 @@ struct ProjectBugs: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(verbatim: "Bugs whose target is named \(d.project.name) on the web's Bug dashboard. Upper and lower case do not matter.")
+            Text(verbatim: "Bugs whose target is named \(d.project.name) on the Bug dashboard. Upper and lower case do not matter.")
                 .font(.sans(13)).foregroundStyle(Tone.fg3)
             if d.bugs.isEmpty { EmptyLine(text: "No bug has this target. Ask a chat to add one with \(d.project.name) as its target.") }
             LazyVStack(spacing: 0) { ForEach(d.bugs) { b in RuledRow { row(b) } } }
@@ -401,22 +408,49 @@ struct BugDetail: View {
                 StateWord(text: bug.statusWord, color: bug.statusTone)
             }
             VStack(alignment: .leading, spacing: 0) {
-                fact("Severity", bug.severity.capitalized + (bug.cvss.map { String(format: ", CVSS %.1f", $0) } ?? ""))
-                fact("Weakness", bug.cwe + (WeaknessCatalogue.name(bug.cwe).map { " " + $0 } ?? ""))
-                fact("Vendor", bug.vendor)
-                fact("Reference", bug.ref)
-                fact("Reward", bug.reward)
+                BugFact(label: "Severity", value: bug.severity.capitalized + (BugBoard.cvss(bug).map { ", CVSS " + $0 } ?? ""))
+                BugFact(label: "Vendor", value: bug.vendor)
+                if BugBoard.link(bug) == nil { BugFact(label: "Reference", value: bug.ref) }
+                BugFacts(bug: bug)
             }
-            if !bug.note.isEmpty { Text(verbatim: bug.note).font(.sans(14)).foregroundStyle(Tone.fg2).textSelection(.enabled) }
             if !retests.isEmpty { RetestList(list: retests) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    @ViewBuilder private func fact(_ label: String, _ value: String) -> some View {
+/// What a bug's row leaves out, here and under an open row of the Bug dashboard. A bug's text can quote
+/// a hostile target: always plain text.
+struct BugFacts: View {
+    let bug: SecurityBug
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            BugFact(label: "Weakness", value: [bug.cwe, WeaknessCatalogue.name(bug.cwe) ?? ""].filter { !$0.isEmpty }.joined(separator: " "))
+            BugFact(label: "Reported", value: bug.reportedAt)
+            BugFact(label: "Reward", value: bug.reward)
+            if let url = BugBoard.link(bug) {
+                Link(destination: url) {
+                    Label { Text(verbatim: "Open " + BugBoard.reference(bug)).multilineTextAlignment(.leading) } icon: { Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold)) }
+                        .font(.sans(14, .medium)).foregroundStyle(Tone.fg).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("bug-link")
+            }
+            if !bug.note.isEmpty { Text(verbatim: bug.note).font(.sans(14)).foregroundStyle(Tone.fg2).textSelection(.enabled).padding(.vertical, 6) }
+        }
+    }
+}
+
+struct BugFact: View {
+    let label: String
+    let value: String
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
         if !value.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(label).foregroundStyle(Tone.fg3).frame(width: 88, alignment: .leading)
+            let line = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
+            line {
+                Text(label).foregroundStyle(Tone.fg3).frame(minWidth: 88, alignment: .leading)
                 Text(verbatim: value).foregroundStyle(Tone.fg).textSelection(.enabled)
             }
             .font(.sans(14)).padding(.vertical, 6)

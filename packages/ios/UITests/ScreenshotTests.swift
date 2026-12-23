@@ -212,6 +212,27 @@ final class ScreenshotTests: XCTestCase {
     /// Edit a role login: the saved values are named, never shown.
     @MainActor func testProjectLoginLight() throws { try projectLogin("light") }
     @MainActor func testProjectLoginDark() throws { try projectLogin("dark") }
+    /// The Bug dashboard: the list, a bug open, one status, and the states around the list.
+    @MainActor func testBugsLight() throws { try bugs("bugs", "light") { $0.buttons["bug-d1"] } }
+    @MainActor func testBugsDark() throws { try bugs("bugs", "dark") { $0.buttons["bug-d1"] } }
+    @MainActor func testBugOpenLight() throws { try bugOpen("light") }
+    @MainActor func testBugOpenDark() throws { try bugOpen("dark") }
+    @MainActor func testBugsReportedLight() throws {
+        try bugs("bugsreported", "light") { app in
+            Self.tap(app.buttons["bugs-Reported"])
+            return app.buttons["bug-d4"]
+        }
+    }
+    @MainActor func testBugsBigTextLight() throws {
+        try bugs("bugsbigtext", "light", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]) { app in
+            Self.tap(app.buttons["bug-d1"])
+            return Self.text(app, "Two tenants, one viewer role")
+        }
+    }
+    @MainActor func testBugsEmptyLight() throws { try bugs("bugsempty", "light", ["-noBugs"]) { Self.text($0, "No bugs yet.") } }
+    @MainActor func testBugsErrorLight() throws { try bugs("bugserror", "light", ["-bugsFail"]) { $0.buttons["Try again"] } }
+    @MainActor func testBugsOldHubLight() throws { try bugs("bugsoldhub", "light", ["-oldHub"]) { Self.text($0, "Update the hub") } }
+
     /// The Security desk page: every finding across projects, one picked with its notes.
     @MainActor func testSecurityDeskLight() throws { try securityDesk("securitydesk", "light", nil) { $0.buttons["review-open-session"] } }
     @MainActor func testSecurityDeskDark() throws { try securityDesk("securitydesk", "dark", nil) { $0.buttons["review-open-session"] } }
@@ -1561,6 +1582,19 @@ final class ScreenshotTests: XCTestCase {
         try project("projecttests", appearance, "Endpoints") { app in
             Self.tap(app.buttons["endpoint-GET /api/invoices/{id}"])
             return app.staticTexts["as tenant-b, 3h"]
+        }
+    }
+
+    @MainActor
+    private func bugs(_ name: String, _ appearance: String, _ args: [String] = [], ready: (XCUIApplication) -> XCUIElement) throws {
+        try page(name, appearance, ["-openPage", "bugs"] + args, ready: ready)
+    }
+
+    @MainActor
+    private func bugOpen(_ appearance: String) throws {
+        try bugs("bugopen", appearance) { app in
+            Self.tap(app.buttons["bug-d3"])
+            return app.descendants(matching: .any)["bug-link"].firstMatch
         }
     }
 

@@ -317,7 +317,14 @@ public struct SecurityRetest: Sendable, Hashable, Decodable, Identifiable {
     }
 }
 
-/// A bug dashboard row (core client/bugs.ts) whose target is the project's name.
+/// GET /api/bugs: the caller's own.
+struct SecurityBugList: Decodable {
+    let items: [SecurityBug]
+    private enum K: String, CodingKey { case items }
+    init(from decoder: Decoder) throws { items = try decoder.container(keyedBy: K.self).list(.items) }
+}
+
+/// A bug dashboard row (core client/bugs.ts).
 public struct SecurityBug: Sendable, Hashable, Decodable, Identifiable {
     public var id: String
     public var title = ""
@@ -330,10 +337,14 @@ public struct SecurityBug: Sendable, Hashable, Decodable, Identifiable {
     public var cvss: Double?
     public var cwe = ""
     public var ref = ""
+    /// https only, or "".
+    public var url = ""
+    /// YYYY-MM-DD, or "".
+    public var reportedAt = ""
     public var reward = ""
     public var note = ""
 
-    private enum K: String, CodingKey { case id, title, target, vendor, status, severity, cvss, cwe, ref, reward, note }
+    private enum K: String, CodingKey { case id, title, target, vendor, status, severity, cvss, cwe, ref, url, reportedAt, reward, note }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         id = try c.decode(String.self, forKey: .id)
@@ -345,6 +356,8 @@ public struct SecurityBug: Sendable, Hashable, Decodable, Identifiable {
         cvss = try? c.opt(.cvss)
         cwe = c.text(.cwe)
         ref = c.text(.ref)
+        url = c.text(.url)
+        reportedAt = c.text(.reportedAt)
         reward = c.text(.reward)
         note = c.text(.note)
     }

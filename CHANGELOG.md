@@ -7,6 +7,12 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [Unreleased]
+
+### Added
+- The Bug dashboard is on Android, iPhone and iPad: every bug you found and where its report stands, with the same counts, status filters and search as the web page. It is in the side panel in Security mode, and Search finds it.
+- Tap a bug there to see its note, weakness, report date and reward, and to open its report link. A project's Bugs tab shows the report date and the link too.
+
 ## [0.4.160] - 2026-12-23
 
 ### Added

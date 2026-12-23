@@ -234,6 +234,7 @@ object Routes {
     const val TODAY = "today"
     const val REVIEW = "review"
     const val REVIEW_NEW = "review/new"
+    const val BUGS = "bugs"
     const val REVIEW_PROJECT = "review/project/{id}"
 
     /** The Map: every device, project and agent as one picture (docs/DESIGN.md 29). */
@@ -293,6 +294,7 @@ object Routes {
         "inbox" -> INBOX
         "today" -> TODAY
         "review" -> REVIEW
+        "bugs" -> BUGS
         "chats" -> chats()
         "sessions" -> code()
         "tasks" -> TASKS
@@ -525,6 +527,10 @@ private fun MainScaffold() {
                 nav.navigate(Routes.REVIEW) { launchSingleTop = true }
                 hub.pendingLink.value = null
             }
+            DeepLink.Bugs -> {
+                nav.navigate(Routes.BUGS) { launchSingleTop = true }
+                hub.pendingLink.value = null
+            }
         }
     }
 
@@ -580,6 +586,8 @@ private fun MainScaffold() {
                     onRoutines = { close { navigateTop(nav, Routes.ROUTINES) } },
                     inReview = route == Routes.REVIEW,
                     onReview = { close { navigateTop(nav, Routes.REVIEW) } },
+                    inBugs = route == Routes.BUGS,
+                    onBugs = { close { navigateTop(nav, Routes.BUGS) } },
                     inToday = route == Routes.TODAY,
                     onToday = { close { navigateTop(nav, Routes.TODAY) } },
                     inTasks = route == Routes.TASKS,
@@ -795,6 +803,7 @@ private fun AppNavHost(nav: NavHostController, modifier: Modifier) {
             composable(Routes.REVIEW) {
                 dev.conclave.app.ui.review.ReviewPage(onBack = back, onOpenRow = openRow, onOpenProject = { push(Routes.reviewProject(it)) }, onNewProject = { push(Routes.REVIEW_NEW) })
             }
+            composable(Routes.BUGS) { dev.conclave.app.ui.review.BugDashboardPage(onBack = back) }
             composable(Routes.REVIEW_NEW) {
                 // Back from the new project goes to the desk, not to an empty form
                 dev.conclave.app.ui.review.NewProjectScreen(onBack = back, onOpen = { id -> nav.navigate(Routes.reviewProject(id)) { popUpTo(Routes.REVIEW_NEW) { inclusive = true } } })

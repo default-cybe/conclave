@@ -121,6 +121,33 @@ extension MockHub {
         return (200, projectJSON(detail(project)))
     }
 
+    /// GET /api/bugs, as the web's mock/bugs.ts; `-noBugs` a new hub, `-bugsFail` a read that fails.
+    static func bugsReply(_ method: String, _ url: URL, _ body: Data?) -> (Int, String)? {
+        guard url.path == "/api/bugs" else { return nil }
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-oldHub") { return (404, #"{"error":"not found"}"#) }
+        if args.contains("-bugsFail") { return (500, #"{"error":"The database is locked"}"#) }
+        if args.contains("-noBugs") { return (200, #"{"items":[]}"#) }
+        let bugs: [[String: Any]] = [
+            ["title": "Any viewer reads another tenant invoice", "target": "Acme Invoices", "vendor": "Acme", "status": "to-report", "severity": "high", "cvss": 7.7, "cwe": "CWE-639",
+             "note": "Two tenants, one viewer role in each. The invoice id comes from the search suggestions.\nWrite the report with the two-tenant steps first."],
+            ["title": "Webhook test follows a redirect to internal addresses", "target": "Acme Invoices", "vendor": "Acme", "status": "to-report", "severity": "medium", "cwe": "CWE-918"],
+            ["title": "Template preview runs code from a shared workspace before the person opening it has agreed to trust that workspace", "target": "Globex Studio", "vendor": "Globex bug bounty",
+             "status": "reported", "severity": "critical", "cvss": 9.6, "cwe": "CWE-94", "ref": "GLX-20417", "url": "https://bugs.globex.example/GLX-20417", "reportedAt": "2026-12-15",
+             "note": "Triage asked for a second machine. Sent a video on 17 December."],
+            ["title": "Password reset link stays valid after use", "target": "Initech Portal", "vendor": "Initech", "status": "reported", "severity": "high", "cvss": 8.1, "cwe": "CWE-640",
+             "ref": "INI-882", "reportedAt": "2026-12-09"],
+            ["title": "Archive import writes outside the project folder", "target": "Umbrella Notes", "vendor": "Umbrella", "status": "accepted", "severity": "high", "cvss": 8.8, "cwe": "CWE-22",
+             "ref": "GHSA-xxxx-acme-0001", "url": "https://advisories.example/GHSA-xxxx-acme-0001", "reportedAt": "2026-11-21", "reward": "$1,500", "note": "Fix is planned for the January release."],
+            ["title": "Length field in the thumbnail parser overflows a heap buffer", "target": "Acme Viewer", "vendor": "Acme", "status": "fixed", "severity": "critical", "cvss": 9.8, "cwe": "CWE-787",
+             "ref": "CVE-2099-10001", "url": "https://advisories.example/CVE-2099-10001", "reportedAt": "2026-09-02", "reward": "$5,000"],
+            ["title": "Search filter is built into the query as text", "target": "Umbrella CRM", "vendor": "Umbrella", "status": "duplicate", "severity": "high", "cwe": "CWE-89", "ref": "UMB-3310", "reportedAt": "2026-10-03"],
+            ["title": "Version banner on the login page", "target": "Initech Portal", "vendor": "Initech", "status": "closed", "severity": "low", "cwe": "CWE-200", "ref": "INI-840", "reportedAt": "2026-09-19", "note": "Closed as informative."],
+            ["title": "Crash when two clients rename the same folder", "target": "Acme Drive", "status": "parked", "severity": "unknown"],
+        ]
+        return (200, projectJSON(["items": bugs.enumerated().map { i, b in b.merging(["id": "d\(i + 1)"]) { $1 } }]))
+    }
+
     private static func projectJSON(_ v: Any) -> String {
         String(decoding: (try? JSONSerialization.data(withJSONObject: v, options: [.sortedKeys])) ?? Data("null".utf8), as: UTF8.self)
     }

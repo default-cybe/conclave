@@ -242,10 +242,12 @@ struct SidebarView: View {
                 .accessibilityIdentifier("nav-inbox")
             // web sidePages: Meetings when it is on, with a live dot or "in 42m" (useMeetingHint)
             if meetingsOn { meetingsRow }
-            // web sidePages in Security mode: the Security desk across projects
+            // web sidePages in Security mode: the Security desk across projects, and the Bug dashboard
             if start == .security, hub.me?.modeOn("security") != false {
                 NavRow(icon: "checkmark.shield", label: "Security desk", m: m, on: page == .security) { page = .security }
                     .accessibilityIdentifier("nav-security")
+                NavRow(icon: "ladybug", label: "Bug dashboard", m: m, on: page == .bugs) { page = .bugs }
+                    .accessibilityIdentifier("nav-bugs")
             }
             // web MODE_PAGES: the Assistant's own rows, Today, Tasks, Goals and Routines
             if start == .assistant {

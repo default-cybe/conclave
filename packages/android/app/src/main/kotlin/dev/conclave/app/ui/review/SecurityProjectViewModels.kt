@@ -6,17 +6,22 @@ import dev.conclave.app.ui.common.HubViewModel
 import dev.conclave.app.ui.common.errorText
 import dev.conclave.client.ConclaveApiException
 import dev.conclave.client.SecurityProjectStore
+import dev.conclave.client.bugs
 import dev.conclave.client.createSecurityProject
 import dev.conclave.client.isMissingRoute
 import dev.conclave.client.logic.ReviewBoard
 import dev.conclave.client.logic.SecurityProjects
+import dev.conclave.client.logic.Start
 import dev.conclave.client.mailAccounts
 import dev.conclave.client.model.MailAccount
+import dev.conclave.client.model.MePatch
+import dev.conclave.client.model.SecurityBug
 import dev.conclave.client.model.SecurityLoginInput
 import dev.conclave.client.model.SecurityProjectInput
 import dev.conclave.client.model.SecurityProjectItem
 import dev.conclave.client.model.SecurityProjectPatch
 import dev.conclave.client.securityProjects
+import dev.conclave.client.updateMe
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -51,6 +56,43 @@ class SecurityProjectsViewModel(hub: HubRepository) : HubViewModel(hub) {
                         e.isMissingRoute() -> ProjectsLoad(Load.UNAVAILABLE)
                         it.load == Load.READY -> it.copy(error = errorText(e))
                         else -> ProjectsLoad(Load.ERROR, error = errorText(e))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** [error] with READY: the last read failed, so [items] may be old. */
+data class BugsLoad(val load: Load = Load.LOADING, val items: List<SecurityBug> = emptyList(), val error: String? = null)
+
+/** The Bug dashboard's list. */
+class BugsViewModel(hub: HubRepository) : HubViewModel(hub) {
+    val list = MutableStateFlow(BugsLoad())
+    private var reading: Job? = null
+
+    /** Security back on for the account, as its row in Settings does. */
+    fun turnOn() = action {
+        val me = hub.me.value ?: return@action
+        val modes = Start.modesWith(me.preferences, "security", true)
+        hub.api { it.updateMe(MePatch(modes = modes)) }
+        hub.me.value = me.copy(preferences = me.preferences.copy(modes = modes))
+    }
+
+    fun refresh() {
+        reading?.cancel()
+        list.update { if (it.load == Load.ERROR) BugsLoad() else it }
+        reading = viewModelScope.launch {
+            try {
+                list.value = BugsLoad(Load.READY, hub.api { it.bugs() })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                list.update {
+                    when {
+                        e.isMissingRoute() -> BugsLoad(Load.UNAVAILABLE)
+                        it.load == Load.READY -> it.copy(error = reason(e))
+                        else -> BugsLoad(Load.ERROR, error = reason(e))
                     }
                 }
             }

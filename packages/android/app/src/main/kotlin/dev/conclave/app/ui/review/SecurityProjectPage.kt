@@ -70,6 +70,7 @@ import dev.conclave.app.ui.motion.rememberToasts
 import dev.conclave.app.ui.theme.Conclave
 import dev.conclave.app.ui.theme.ConclaveType
 import dev.conclave.client.SecurityProjectStore.Status
+import dev.conclave.client.logic.BugBoard
 import dev.conclave.client.logic.CweNames
 import dev.conclave.client.logic.Format
 import dev.conclave.client.logic.GroupTarget
@@ -78,7 +79,6 @@ import dev.conclave.client.logic.SecurityProjects
 import dev.conclave.client.logic.Start
 import dev.conclave.client.logic.StateTone
 import dev.conclave.client.model.ReviewRow
-import dev.conclave.client.model.SecurityBug
 import dev.conclave.client.model.SecurityProject
 import dev.conclave.client.model.SecurityProjectDetail
 import dev.conclave.client.model.SecurityProjectPatch
@@ -293,7 +293,7 @@ private fun OpenProject(
                         Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                 }
-                items(SecurityProjects.bugs(d.bugs), key = { "b:" + it.id }) { BugRow(it, SecurityProjects.retestsOf(d.retests, it.id)) }
+                items(BugBoard.sorted(d.bugs), key = { "b:" + it.id }) { BugRow(it, SecurityProjects.retestsOf(d.retests, it.id)) }
             }
             ProjectTab.CHATS -> {
                 if (d.sessions.isEmpty()) item { Quiet("No chats yet. A new one starts in this folder with the project's brief, scope and findings.", Modifier.padding(16.dp)) }
@@ -389,33 +389,6 @@ internal fun Retests(list: List<SecurityRetest>) {
             }
             if (r.evidence.isNotEmpty()) Text(r.evidence, style = ConclaveType.meta, color = c.fg2)
         }
-    }
-}
-
-@Composable
-private fun BugRow(bug: SecurityBug, retests: List<SecurityRetest>) {
-    val c = Conclave.colors
-    var open by rememberSaveable(bug.id) { mutableStateOf(false) }
-    val (status, tone) = SecurityProjects.bugStatus(bug.status)
-    Column(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(bug.title, style = ConclaveType.rowTitle, color = c.fg)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StateWordText(bug.severity + (bug.cvss?.let { " $it" } ?: ""), SecurityProjects.severityTone(bug.severity))
-                StateWordText(status, tone)
-                if (bug.cwe.isNotEmpty()) Text(bug.cwe, style = ConclaveType.meta, color = c.fg2, maxLines = 1)
-            }
-            if (bug.ref.isNotEmpty()) Text(bug.ref, style = ConclaveType.code, color = c.fg3)
-            if (bug.note.isNotEmpty()) Text(bug.note, style = ConclaveType.meta, color = c.fg2)
-        }
-        if (retests.isNotEmpty()) {
-            val last = SecurityProjects.retestWord(retests[0].result).first
-            TextButton(onClick = { open = !open }, modifier = Modifier.padding(horizontal = 4.dp).semantics { stateDescription = if (open) "Expanded" else "Collapsed" }) {
-                Text("${plural(retests.size, "retest")}, last: $last", color = c.fg2)
-            }
-            if (open) Retests(retests)
-        }
-        HorizontalDivider(PAD, thickness = 1.dp, color = c.rule)
     }
 }
 

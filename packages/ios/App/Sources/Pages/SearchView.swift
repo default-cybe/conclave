@@ -280,7 +280,7 @@ struct SearchView: View {
             list.append(.init(id: "s:" + s.id, group: .sessions, label: Panel.title(s), detail: place, text: "\(Panel.title(s)) \(s.agent) \(place) \(ModelRefs.displayName(s.model))", top: n < 6))
         }
         // a member's Search has no owner pages (web nav.ts OWNER_PAGES)
-        for p in Palette.pages(member: hub.me?.isMember == true, meetings: hub.me?.modeOn("meetings") != false) where SidePage(rawValue: p.page) != nil {
+        for p in Palette.pages(member: hub.me?.isMember == true, meetings: hub.me?.modeOn("meetings") != false, security: hub.me?.modeOn("security") != false) where SidePage(rawValue: p.page) != nil {
             list.append(.init(id: "go:" + p.page, group: .pages, label: p.label, text: "\(p.label) page \(p.words)"))
         }
         for a in hub.agents where a.primary != false {

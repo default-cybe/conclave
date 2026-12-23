@@ -191,6 +191,9 @@ sealed class DeepLink {
     /** conclave://review, conclave://security, or the hub path /security (web SecurityPage) or /review: the Security desk. */
     data object Review : DeepLink()
 
+    /** conclave://bugs or the hub path /bugs: the Bug dashboard. */
+    data object Bugs : DeepLink()
+
     companion object {
         fun parse(raw: String?): DeepLink? {
             if (raw.isNullOrBlank()) return null
@@ -230,6 +233,7 @@ sealed class DeepLink {
                     "settings" -> Settings.of(path.substringBefore('/'), uri.rawFragment?.let(::decode))
                     "today" -> Today
                     "review", "security" -> Review
+                    "bugs" -> Bugs
                     "meetings", "meeting" -> Meetings(path.substringBefore('/').takeIf { it.isNotBlank() }?.let { decode(it) })
                     "memory" -> MemoryPage
                     "memory-map" -> query(uri.rawQuery).let { q -> MemoryMap(q["view"]?.firstOrNull()?.ifBlank { null }, q["item"]?.firstOrNull()?.ifBlank { null }) }
@@ -260,6 +264,7 @@ sealed class DeepLink {
             if (parts.size == 1 && parts[0] == "memory") return MemoryPage
             // the web's page is /security; this app's own links say review
             if (parts.size == 1 && (parts[0] == "review" || parts[0] == "security")) return Review
+            if (parts.size == 1 && parts[0] == "bugs") return Bugs
             return null
         }
 
