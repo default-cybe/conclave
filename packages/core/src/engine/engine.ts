@@ -128,6 +128,7 @@ import { readPastSession, searchPastSessions, type PastRead, type PastSessionHit
 import { toolSearchFor } from '../tools/tool-search';
 import { TASK_TOOLS } from '../tools/background-tasks';
 import { shellRegistry, type ShellInfo } from '../tools/shells';
+import { stopEgress } from '../session/egress';
 import { BackgroundTasks } from './background';
 import { delegateCatalog, delegateRefusal, moveToMainList } from './delegate';
 import { delegateMark, isDelegated, movedToMain } from '../session/delegated';
@@ -2178,6 +2179,7 @@ export class Engine implements EngineApi {
     // background shells are children of the hub: they end with it, not orphaned
     this.stopShellEvents?.();
     await shellRegistry.disposeAll().catch(() => {});
+    await stopEgress(this).catch(() => {});
     // Preview dev servers (browser/preview.ts) do not outlive the hub
     await (this as unknown as { preview?: { closeAll(): Promise<void> } }).preview?.closeAll().catch(() => {});
     await this.acp?.shutdown().catch(() => {});

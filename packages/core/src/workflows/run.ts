@@ -40,7 +40,7 @@ import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
 import { classifyAll, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
 import { grantsOf } from '../security/grants';
 import { RecordError, sessionProject } from '../security/project-desk';
-import { egressEnv } from '../session/egress';
+import { huntShell } from '../session/egress';
 import { mintJobKey, revokeJobKeys } from '../gateway/jobKeys';
 import { OWNER_ID } from '../people/context';
 import { requestGrant } from '../session/grants';
@@ -1109,13 +1109,14 @@ export class LiveRun {
     const timeoutMs = Math.min(Math.max(1000, opts.timeoutMs ?? 10 * 60_000), 60 * 60_000);
     const run = async (cwd: string) => {
       await this.permitExec(command, cwd, signal);
-      // a Security mode run's commands (the validator's oracle) go out through the hunt's egress gateway (session/egress.ts)
+      // a Security mode run's commands (the validator's oracle) run in the hunt's sandbox and go out through its egress gateway (session/egress.ts)
       const session = this.sessionOf();
-      const egress = session ? await egressEnv(this.engine, session, this.row.device) : undefined;
+      const hunt = session ? await huntShell(this.engine, session, this.row.device) : undefined;
+      if (hunt?.note) this.log(hunt.note);
       // a job key only for a script that asks for one: lib.exec(cmd, { modelKey: true })
       const keyEnv = opts.modelKey ? this.jobKeyEnv(machine.id) : undefined;
-      const env = egress || keyEnv ? { ...keyEnv, ...egress } : undefined;
-      const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}) });
+      const env = hunt || keyEnv ? { ...keyEnv, ...hunt?.env } : undefined;
+      const r = await machine.exec(command, { cwd, timeoutMs, signal, maxOutputBytes: 400_000, ...(env ? { env } : {}), ...(hunt?.wrap ? { wrap: hunt.wrap } : {}) });
       // an echoed key never reaches the script, the journal or the transcript
       const secret = keyEnv?.OPENAI_API_KEY;
       const hide = (s: string) => (secret ? s.split(secret).join('cgw_[redacted]') : s);

@@ -118,8 +118,8 @@ export interface ToolHost {
   delegate?(req: import('./delegate').DelegateRequest): Promise<import('./delegate').DelegateOutcome>;
   /** Check that an absolute path may be shared with the owner (files/share.ts checkShareable over engine.shareRoots), for ShareFile. */
   shareCheck?(path: string): Promise<import('../files/share').ShareCheck>;
-  /** HTTP(S)_PROXY for a Security mode session's shell: its hunt's egress gateway (session/egress.ts), or undefined. Throws when the gateway cannot start. */
-  egressEnv?(): Promise<Record<string, string> | undefined>;
+  /** A Security mode session's shell: its hunt's egress gateway as HTTP(S)_PROXY and its sandbox (session/egress.ts), or undefined. Throws when either cannot start. */
+  huntShell?(): Promise<import('../session/egress').HuntShell | undefined>;
   /** The hunt's gateway for requests the hub sends itself (session/egress.ts), or why the session has none, for LlmProbe, the Http tools and Traffic. */
   huntGate?(): Promise<import('../session/egress').HuntGate | { refused: string }>;
   /** This hunt's callback tokens and hits (security/callback-desk.ts), or why the session has none, for Callback. */

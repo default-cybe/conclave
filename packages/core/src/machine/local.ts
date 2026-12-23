@@ -659,8 +659,9 @@ export class LocalMachine implements Machine {
       aborted: false,
       durationMs: Date.now() - started,
     });
-    const st = await this.stat(cwd).catch(() => null);
-    if (!st || st.type !== 'dir') return fail(`Working directory does not exist: ${cwd}`);
+    // a sandbox has its own /tmp, so it looks the folder up itself
+    const st = opts.wrap ? undefined : await this.stat(cwd).catch(() => null);
+    if (!opts.wrap && (!st || st.type !== 'dir')) return fail(`Working directory does not exist: ${cwd}`);
     // the Bash tool hands its command over in __CONCLAVE_CMD (tools/bash.ts): that text counts as the command
     const named = `${command}\n${opts.env?.__CONCLAVE_CMD ?? ''}`;
     if (commandTouchesHubPrivate(named, cwd) || hubPrivateDirs().some((d) => cwd === d || cwd.startsWith(d + nodePath.sep))) return fail(privateRefusal(named));
@@ -671,8 +672,8 @@ export class LocalMachine implements Machine {
     const verbatim = isCmd(shell);
     let proc: ReturnType<typeof Bun.spawn<'pipe' | 'ignore', 'pipe', 'pipe'>>;
     try {
-      proc = Bun.spawn(argv, {
-        cwd,
+      proc = Bun.spawn(opts.wrap ? opts.wrap(argv, cwd) : argv, {
+        cwd: opts.wrap ? '/' : cwd,
         env: verbatim ? { ...this.env(opts.env), ...CMD_ENV } : this.env(opts.env),
         stdin: opts.stdin !== undefined ? 'pipe' : 'ignore',
         stdout: 'pipe',
@@ -777,8 +778,9 @@ export class LocalMachine implements Machine {
     const shell = this.shell();
     const viaShell = (command === 'bash' || command === 'sh') && args.length === 2 && args[0] === '-c' && (process.platform === 'win32' || isCmd(shell));
     const verbatim = viaShell && isCmd(shell);
-    const proc = Bun.spawn(viaShell ? shellArgv(shell, args[1] as string) : [command, ...args], {
-      cwd,
+    const argv = viaShell ? shellArgv(shell, args[1] as string) : [command, ...args];
+    const proc = Bun.spawn(opts.wrap ? opts.wrap(argv, cwd) : argv, {
+      cwd: opts.wrap ? '/' : cwd,
       env: verbatim ? { ...this.env(opts.env), ...CMD_ENV } : this.env(opts.env),
       stdin: 'pipe',
       stdout: 'pipe',
