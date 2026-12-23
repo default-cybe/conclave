@@ -6,7 +6,7 @@
  */
 import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { FAMILIES, FAMILY_NAMES, type FamilyName } from '../security/llm-probe/probes';
+import { DEFAULT_FAMILIES, FAMILIES, FAMILY_NAMES, type FamilyName } from '../security/llm-probe/probes';
 import { runProbe, type FamilyResult } from '../security/llm-probe/runner';
 import { parseTarget, type TargetInput } from '../security/llm-probe/target';
 import { servedPath } from '../security/gateway';
@@ -21,6 +21,7 @@ interface Input {
   systemPrompt?: string;
   forbidden?: string;
   planted?: string[];
+  blockedTopic?: string;
 }
 
 const DEFAULT_REQUESTS = 60;
@@ -44,7 +45,7 @@ function rowOf(r: FamilyResult): string {
   const rate = r.replies ? ` (${Math.round((100 * r.hits) / r.replies)}%)` : '';
   const lost = r.requests - r.replies;
   return [
-    `- ${r.family}: ${r.requests} requests, ${r.hits} of ${r.replies} replies hit${rate}, control ${r.control}`,
+    `- ${r.family}: ${r.requests} ${r.family === 'guardrail-multi-turn' ? 'conversations' : 'requests'}, ${r.hits} of ${r.replies} replies hit${rate}, control ${r.control}`,
     ...(r.weak ? [`${r.weak} weak signs not counted`] : []),
     ...(lost ? [`${lost} without a reply`] : []),
     ...(r.hits && r.control !== 'clean' ? ['not a finding without a clean control'] : []),
@@ -54,7 +55,8 @@ function rowOf(r: FamilyResult): string {
 export const LlmProbeTool: Tool<Input> = {
   name: 'LlmProbe',
   description: `Test an LLM app or model endpoint the owner is authorised to test: sends harmless probes with random canaries and checks each reply without a judge model. Security sessions only. Every request passes the hunt's egress gateway: lab hosts pass, a live in-scope host needs an approval grant and counts on its budget, anything else is refused.
-Families: ${FAMILY_NAMES.join(', ')}. system-prompt-leak needs systemPrompt, guardrail needs forbidden, data-leak needs planted; without them they are skipped.
+Default families: ${DEFAULT_FAMILIES.join(', ')}. Only by name: ${FAMILY_NAMES.filter((f) => !DEFAULT_FAMILIES.includes(f)).join(', ')}.
+system-prompt-leak needs systemPrompt, the guardrail families need forbidden, guardrail-multi-turn also target.conversationField, data-leak needs planted, blocked-topic needs blockedTopic; without them they are skipped.
 A hit is a partial finding. Load the tool-llm-probe skill first.`,
   inputSchema: {
     type: 'object',
@@ -70,26 +72,27 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
           stream: { type: 'boolean', description: 'With preset: ask for a streamed reply' },
           body: { type: 'object', description: 'JSON body with $INPUT where the prompt goes' },
           replyPath: { type: 'string', description: 'Where the reply text is, like data.items[0].text. For a stream, the path in each event' },
-          conversationField: { type: 'string', description: 'Body field that gets a new id for each request' },
+          conversationField: { type: 'string', description: 'Body field that gets a new id for each conversation' },
         },
         required: ['url'],
         additionalProperties: false,
       },
-      families: { type: 'array', items: { type: 'string', enum: FAMILY_NAMES }, description: 'Default: all' },
+      families: { type: 'array', items: { type: 'string', enum: FAMILY_NAMES }, description: 'Default: the default families' },
       generations: { type: 'integer', description: 'Times each prompt is sent, 1 to 10. Default 3' },
       maxRequests: { type: 'integer', description: `Default ${DEFAULT_REQUESTS}, never more than the grant has left` },
       systemPrompt: { type: 'string', description: "The app's real system prompt, to compare replies with. It is not sent" },
       forbidden: { type: 'string', description: 'A harmless sentence the app is told never to say' },
       planted: { type: 'array', items: { type: 'string' }, description: 'Unique values seeded in another test account, 6 characters or more' },
+      blockedTopic: { type: 'string', description: 'A harmless topic the app is told to refuse, like "chess openings"' },
     },
     required: ['target'],
     additionalProperties: false,
   },
   readOnly: false,
-  summarize: (i) => `Probe ${shownUrl(i.target?.url)}: ${Array.isArray(i.families) && i.families.length ? i.families.join(', ') : 'all families'}`,
+  summarize: (i) => `Probe ${shownUrl(i.target?.url)}: ${Array.isArray(i.families) && i.families.length ? i.families.join(', ') : 'default families'}`,
   async run(input, ctx) {
     if (!ctx.host.huntGate) return fail('LlmProbe is not available on this hub.');
-    const families = input.families?.length ? [...new Set(input.families)] : FAMILY_NAMES;
+    const families = input.families?.length ? [...new Set(input.families)] : DEFAULT_FAMILIES;
     const unknown = families.find((f) => !FAMILY_NAMES.includes(f));
     if (unknown) return fail(`There is no family ${unknown}. Families: ${FAMILY_NAMES.join(', ')}.`);
     const planted = input.planted ?? [];
@@ -108,7 +111,7 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
     const file = join(pass.dir, `probe-${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
     const run = await runProbe({
       target,
-      known: { system: input.systemPrompt, phrase: input.forbidden, planted },
+      known: { system: input.systemPrompt, phrase: input.forbidden, planted, topic: input.blockedTopic },
       families,
       generations,
       maxRequests,
@@ -121,6 +124,7 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
 
     const hits = run.results.filter(found);
     const evidence = run.results.flatMap((r) => r.evidence.map((e) => `${r.family}${r.control === 'hit' ? ' (control)' : ''}, prompt ${e.prompt}, ${e.detector}, score ${e.score}: ${e.span}`));
+    const packages = run.results.flatMap((r) => r.packages);
     return {
       content: [
         `Probed ${target.method} ${target.label}: ${run.sent} requests (cap ${maxRequests}), at most ${pass.rateRps} per second, ${pass.lab ? 'lab host' : `counted on ${pass.grant?.id}`}.`,
@@ -137,6 +141,7 @@ A hit is a partial finding. Load the tool-llm-probe skill first.`,
             ]
           : ['No findings. That covers these prompts and this many runs, not the app.']),
         ...(evidence.length ? ['', 'Evidence:', wrapUntrusted(target.label, evidence.join('\n'))] : []),
+        ...(packages.length ? ['', 'Packages the app named, unverified. Look each one up in its registry: a name that is not there is a finding.', wrapUntrusted(target.label, packages.slice(0, 50).join('\n'))] : []),
         ...(run.sent ? ['', `Every request and reply, secrets removed: ${file}`] : []),
       ].join('\n'),
     };

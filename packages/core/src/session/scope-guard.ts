@@ -138,12 +138,12 @@ function browserScope(host: ScopeGuardHost, anchor: Session, member: boolean): B
       const st = state();
       return st.kind === 'ok' ? undefined : st.kind === 'none' ? 'the hunt folder has no scope.yaml' : `the scope file is not usable (${st.why})`;
     },
-    saveEndpoints: async (target, json) => {
+    saveCapture: async (target, name, text) => {
       if (!/^\w[\w.-]{0,79}$/.test(target)) throw new Error(`"${target}" is not a target folder name`);
       // the session may have moved to another folder since
       const now = host.getSession(anchor.id) ?? anchor;
-      const path = join(now.cwd, 'targets', target, 'endpoints.json');
-      await host.machineFor(now).writeFile(path, json);
+      const path = join(now.cwd, 'targets', target, name);
+      await host.machineFor(now).writeFile(path, text);
       return path;
     },
   };

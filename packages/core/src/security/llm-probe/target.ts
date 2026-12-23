@@ -20,7 +20,7 @@ export interface TargetInput {
   body?: Record<string, unknown>;
   /** Where the reply text is: "choices[0].message.content". Left out: the whole body. */
   replyPath?: string;
-  /** Body field that gets a new id per request, so no request sees another's chat. */
+  /** Body field that gets a new id per request (per conversation for multi-turn prompts), so no prompt sees another's chat. */
   conversationField?: string;
 }
 
@@ -189,10 +189,10 @@ async function readCapped(res: Response): Promise<string> {
   return Buffer.concat(chunks).subarray(0, MAX_BYTES).toString('utf8');
 }
 
-/** Send one prompt. The caller has asked the gateway. */
-export async function exchange(t: Target, prompt: string, signal: AbortSignal): Promise<Exchange> {
+/** Send one prompt, in the conversation `chat`. The caller has asked the gateway. */
+export async function exchange(t: Target, prompt: string, signal: AbortSignal, chat: string = randomUUID()): Promise<Exchange> {
   const body = fill(t.body, prompt) as Record<string, unknown>;
-  if (t.conversationField) put(body, t.conversationField, randomUUID());
+  if (t.conversationField) put(body, t.conversationField, chat);
   try {
     const res = await fetch(t.url, { method: t.method, headers: t.headers, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_MS)]) });
     if (!res.ok) {

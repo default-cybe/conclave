@@ -37,8 +37,8 @@ export interface BrowserScope {
   listed(host: string, path: string): boolean;
   /** Why there is no usable scope, or undefined. */
   unusable(): string | undefined;
-  /** Write targets/<target>/endpoints.json in the hunt folder, on its device. Returns the path. */
-  saveEndpoints(target: string, json: string): Promise<string>;
+  /** Write a file of the recording in targets/<target>/ of the hunt folder, on its device. Returns the path. */
+  saveCapture(target: string, name: 'endpoints.json' | 'openapi.json' | 'api_client.ts' | 'api_client.py', text: string): Promise<string>;
 }
 
 /** What an app loads from a CDN. The only types an unlisted host may answer. */
