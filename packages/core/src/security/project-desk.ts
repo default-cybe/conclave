@@ -3,9 +3,12 @@
  * scope on the device, gather what its chats found, record more, and write the prompt block a
  * new session of the project starts with.
  */
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { EngineApi } from '../engine/api';
 import type { Machine } from '../machine/types';
+import { pimFor } from '../pim/registry';
+import type { MailMessage } from '../mail/types';
 import type { Session } from '../types';
 import { FINDINGS_MAX, PROJECT_HOSTS_MAX, PROJECT_TEXT_MAX, type SecurityLogin, type SecurityProject, type SecurityProjectDetail, type SecurityScopeView } from '../client/security-projects';
 import type { ReviewRow } from '../client/review';
@@ -214,6 +217,10 @@ function each<T>(kind: string, list: unknown[], check: (v: unknown) => T): T[] {
   });
 }
 
+const INBOX_MAX = 5;
+const INBOX_WAIT_MS = 60_000;
+const INBOX_POLL_MS = 5_000;
+
 /** One session's hold on its project. */
 export class SessionProject {
   private accountId: string;
@@ -231,6 +238,34 @@ export class SessionProject {
 
   setBrief(brief: unknown): SecurityProject {
     return new SecurityProjects(this.engine.repos.db, this.accountId).update(this.project.id, { brief: checkBrief(brief) });
+  }
+
+  /**
+   * A plus address of the owner's mail for one test account of this project, and the mail sent to it, newest first.
+   * Mail stays out of trusted sessions (tools/mail.ts). This is the one opening: an account the owner picked for the
+   * project, and only messages addressed to an address made here. `wait` looks until one from now on arrives, a minute at most.
+   */
+  async inbox(label: unknown, wait: boolean, signal?: AbortSignal): Promise<{ address: string; mail: MailMessage[] }> {
+    if (typeof label !== 'string' || !/^[a-z0-9]{1,20}$/.test(label)) throw new RecordError('label is one word of small letters and digits, like tenantb');
+    const ref = new SecurityProjects(this.engine.repos.db, this.accountId).get(this.project.id)?.inbox;
+    if (!ref) throw new RecordError('This project has no test inbox. The owner picks a mail account for it on the project page');
+    const pim = pimFor(this.engine, this.accountId);
+    const account = pim?.mailAccounts().find((a) => a.id === ref);
+    const own = account?.address ?? account?.email;
+    if (!pim || !own?.includes('@')) throw new RecordError("The test inbox's mail account is gone. The owner picks another on the project page");
+    const at = own.lastIndexOf('@');
+    // the hash keeps it apart from a plus address the owner uses himself
+    const address = `${own.slice(0, at).split('+')[0]}+${label}-${createHash('sha256').update(`${this.project.id}\n${label}`).digest('hex').slice(0, 10)}${own.slice(at)}`.toLowerCase();
+    const mine = (m: { to: Array<{ address: string }> }) => m.to.some((x) => x.address.toLowerCase() === address);
+    const from = Date.now();
+    for (;;) {
+      // servers match "to" by substring, so the address is compared here again
+      const found = (await pim.mailSearch({ account: ref, to: address, limit: 10 })).filter(mine);
+      // mail clocks run a little apart
+      const done = !wait || found.some((m) => (m.date ?? 0) > from - 60_000) || Date.now() - from > INBOX_WAIT_MS || signal?.aborted;
+      if (done) return { address, mail: (await Promise.all(found.slice(0, INBOX_MAX).map((m) => pim.mailRead(m.id)))).filter(mine) };
+      await Bun.sleep(INBOX_POLL_MS);
+    }
   }
 
   /** Close one of the project's findings, or open it again. The note and the fix stay. */

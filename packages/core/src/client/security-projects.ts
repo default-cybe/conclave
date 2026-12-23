@@ -13,6 +13,8 @@ export interface SecurityProject {
   cwd: string;
   /** What every chat of the project is told first: the goal, accounts to use, what to leave alone. */
   brief: string;
+  /** Id of the mail account whose plus addresses its chats sign test accounts up with; empty or absent for none. */
+  inbox?: string;
   archived: boolean;
   createdAt: number;
   updatedAt: number;
@@ -35,7 +37,7 @@ export interface SecurityProjectInput {
 }
 
 /** PATCH /api/security/projects/:id. `updatedAt` is that of the copy the change was made from: 409 when the project changed since. */
-export type SecurityProjectPatch = Partial<Pick<SecurityProject, 'name' | 'brief' | 'archived' | 'updatedAt'>>;
+export type SecurityProjectPatch = Partial<Pick<SecurityProject, 'name' | 'brief' | 'inbox' | 'archived' | 'updatedAt'>>;
 
 /** scope.yaml as the scope guard reads it. `none`: no file. `offline`: the device cannot be read now. */
 export interface SecurityScopeView {
