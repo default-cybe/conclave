@@ -2232,7 +2232,7 @@ export class SessionRunner {
         shell,
       });
     };
-    let decision: { decision: 'allow' | 'ask' | 'deny'; reason: string };
+    let decision: { decision: 'allow' | 'ask' | 'deny'; reason: string; rule?: string };
     if (!rewritten) {
       const judged = judge(input);
       // A hook "allow" skips the approval prompt, but a deny rule (or plan mode) still wins, as in Claude Code
@@ -2257,6 +2257,8 @@ export class SessionRunner {
     // every later chat of the project follows the brief as the owner's words, so a page a hunt reads must not get to write it: asked in every mode
     const writesBrief = tool.name === 'SecurityProject' && input.action === 'brief';
     if (writesBrief && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Approve the brief every chat of this project starts with' };
+    // a request under an approval grant was approved with the grant (session/grants.ts); the owner's ask rules still ask
+    if (tool.granted && decision.decision === 'ask' && !decision.rule && !untrusted && (await tool.granted(input, engine.toolHost(this)))) decision = { decision: 'allow', reason: 'Covered by the approval grant' };
     // a PreToolUse hook answering "ask" forces a prompt, unless a rule already denies the call
     if (pre.permissionDecision === 'ask' && decision.decision !== 'deny') decision = { decision: 'ask', reason: pre.reason ?? 'A hook asked for approval' };
 

@@ -202,7 +202,7 @@ export function startFakeHub(opts: { token?: string } = {}): FakeHub {
       update(sid, { status: 'waiting_approval' });
       const response = await new Promise<ApprovalResponse>((resolve) => {
         waiters.set(approvalId, resolve);
-        emit({ type: 'approval.requested', approval: { id: approvalId, sessionId: sid, toolUseId, tool: 'Bash', input, summary: 'Run: rm -rf build', createdAt: Date.now() } });
+        emit({ type: 'approval.requested', approval: { id: approvalId, sessionId: sid, toolUseId, tool: text.includes('callback server') ? 'CallbackServer' : 'Bash', input, summary: 'Run: rm -rf build', createdAt: Date.now() } });
       });
       emit({ type: 'approval.resolved', id: approvalId, sessionId: sid, response });
       const denied = response.decision === 'deny';

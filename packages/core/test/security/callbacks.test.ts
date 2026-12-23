@@ -10,6 +10,7 @@ import { constants, createCipheriv, publicEncrypt, randomBytes } from 'node:cryp
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { builtinAgents } from '../../src/extensions/builtin-agents';
+import { publicOnlyFetch } from '../../src/people/net';
 import { purgeAccount } from '../../src/people/store';
 import { callbacksOf } from '../../src/security/callback-desk';
 import { CALLBACK_LIFE_MS, CALLBACK_MAX, CallbackStore, httpHit } from '../../src/security/callbacks';
@@ -17,14 +18,14 @@ import { dnsServers } from '../../src/security/interactsh';
 import { SecurityProjects } from '../../src/security/projects';
 import { builtinTools, filterTools } from '../../src/tools';
 import { CallbackTool } from '../../src/tools/callback';
-import type { Session } from '../../src/types';
+import type { ApprovalRequest, Session } from '../../src/types';
 import { startTestEngine, type TestEngine } from '../engine/harness';
 import { fakeHost, makeCtx } from '../tools/helpers';
 
 let t: TestEngine;
 let store: CallbackStore;
 beforeEach(async () => {
-  t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+  t = await startTestEngine({ script: [[{ text: 'ok' }]], approve: 'pending' });
   store = new CallbackStore(t.engine.repos.db);
 });
 afterEach(() => t.close());
@@ -188,6 +189,19 @@ describe('the tool', () => {
 });
 
 describe('DNS callbacks', () => {
+  let cards: ApprovalRequest[];
+  let answer: 'allow' | 'deny';
+  beforeEach(() => {
+    cards = [];
+    answer = 'allow';
+    t.engine.bus.on((e) => {
+      if (e.type !== 'approval.requested') return;
+      const { approval } = e;
+      cards.push(approval);
+      queueMicrotask(() => t.engine.resolveApproval(approval.id, { decision: answer, scope: 'always' }));
+    });
+  });
+
   /** An Interactsh server as its protocol describes it, on loopback. */
   function fakeServer(auth?: string, mode = 'aes-256-ctr') {
     const clients = new Map<string, { pem: string; secret: string; waiting: object[] }>();
@@ -308,6 +322,79 @@ describe('DNS callbacks', () => {
     } finally {
       srv.stop();
     }
+  });
+
+  test('a server only scope.yaml names gets no request: not on new, not from a wait, not from the timer', async () => {
+    const srv = fakeServer();
+    try {
+      answer = 'deny';
+      const s = await scoped([srv.url]);
+      t.engine.setPermissionMode(s.id, 'bypass');
+      const { id, text } = await plant(s);
+      expect(text).toContain('the owner did not approve it');
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).toMatchObject({ tool: 'CallbackServer', input: { server: srv.url }, noAlways: true, sessionId: s.id });
+      expect(cards[0].summary).toContain("on the hub's own network");
+      // a no holds for the hunt's next tokens
+      await plant(s);
+      expect(cards).toHaveLength(1);
+      // a token that already names a server nobody approved, as before approvals existed
+      t.engine.repos.db.query('UPDATE security_callbacks SET dns_id = ?, dns_server = ? WHERE id = ?').run('x'.repeat(33), srv.url, id);
+      await desk().pollAll();
+      await use(s, { action: 'wait', token: id, seconds: 1 });
+      expect(srv.seen).toEqual([]);
+    } finally {
+      srv.stop();
+    }
+  });
+
+  test('an unattended run gets a no without a card', async () => {
+    const srv = fakeServer();
+    try {
+      const s = await scoped([srv.url]);
+      t.engine.unattended.set(s.id, { denied: [] });
+      expect((await plant(s)).text).toContain('the owner did not approve it');
+      expect([cards.length, srv.seen.length]).toEqual([0, 0]);
+    } finally {
+      srv.stop();
+    }
+  });
+
+  test('a yes is for one exact origin, holds for later hunts, and follows no redirect', async () => {
+    const srv = fakeServer();
+    const inner = fakeServer();
+    const hop = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: (req) => Response.redirect(inner.url + new URL(req.url).pathname, 307) });
+    try {
+      expect(nameIn((await plant(await scoped([srv.url]))).text)).not.toBe('');
+      expect(nameIn((await plant(await scoped([srv.url], 'two'))).text)).not.toBe('');
+      expect(cards.map((c) => c.input.server)).toEqual([srv.url]);
+      // same host, another port
+      const to = `http://127.0.0.1:${hop.port}`;
+      expect(nameIn((await plant(await scoped([to], 'three'))).text)).toBe('');
+      expect(cards.map((c) => c.input.server)).toEqual([srv.url, to]);
+      expect(inner.seen).toEqual([]);
+    } finally {
+      for (const x of [srv, inner]) x.stop();
+      hop.stop(true);
+    }
+  });
+
+  test('an approved name that now leads to the hub network is asked for again, with the address', async () => {
+    const s = await scoped(['http://localhost:9']);
+    t.engine.repos.kv.set('security.callback.servers', { 'http://localhost:9': { at: 1, private: [] } });
+    answer = 'deny';
+    expect((await plant(s)).text).toContain('the owner did not approve it');
+    expect(cards[0].summary).toContain('127.0.0.1');
+  });
+
+  test('the address is checked at each connect, and only an approved private one passes', async () => {
+    const dialled: string[] = [];
+    const base = (async (url: string) => (dialled.push(url), new Response('ok'))) as unknown as typeof fetch;
+    const at = (ip: string) => publicOnlyFetch(base, async () => [ip], ['10.0.0.5'])('http://oast.example.com/poll');
+    await at('10.0.0.5');
+    await expect(at('127.0.0.1')).rejects.toThrow('Refused');
+    await expect(at('169.254.169.254')).rejects.toThrow('Refused');
+    expect(dialled).toEqual(['http://10.0.0.5/poll']);
   });
 
   test('names in scope.yaml are read as https unless they say http', () => {

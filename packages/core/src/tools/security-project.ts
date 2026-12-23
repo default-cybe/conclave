@@ -138,6 +138,7 @@ export const SecurityProjectTool: Tool<Input> = {
   async run(input, ctx) {
     const p = ctx.host.securityProject;
     if (!p) return fail('This session does not belong to a security project.');
+    if (p.readOnly && input.action && input.action !== 'read' && input.action !== 'inbox') return fail('A role of a hunt only reads the project and its test inbox. Return what you found, and the hunt records it.');
     try {
       if (input.action === 'record') {
         const r = p.record(input);

@@ -1230,7 +1230,7 @@ export class BrowserManager implements BrowserTakeover {
     });
     page.on('response', (r) => {
       const rec = this.captures.get(s.sessionId);
-      if (rec?.on && st.scope) rec.track(this.record(rec, st.scope, r));
+      if (rec?.on && st.scope) rec.track(this.record(rec, st.scope, r, s.sessionId));
     });
     page.on('close', () => this.onPageClosed(s, st));
     // a navigation is in flight from its request until the main frame commits (or it fails)
@@ -1329,7 +1329,8 @@ export class BrowserManager implements BrowserTakeover {
   }
 
   /** Give a recording one answered request, when it is a page or an API call of an in-scope or lab host. */
-  private async record(rec: EndpointRecorder, scope: BrowserScope, res: Response): Promise<void> {
+  private async record(rec: EndpointRecorder, scope: BrowserScope, res: Response, sessionId: string): Promise<void> {
+    const at = new Date().toISOString();
     const req = res.request();
     if (!['document', 'fetch', 'xhr'].includes(req.resourceType())) return;
     const u = new URL(req.url());
@@ -1340,7 +1341,7 @@ export class BrowserManager implements BrowserTakeover {
       const size = await req.sizes().then((z) => z.responseBodySize, () => Infinity);
       if (size <= MAX_BODY_BYTES) responseBody = await res.text().catch(() => undefined);
     }
-    rec.add({ method: req.method().toUpperCase(), url: req.url(), headers, body: req.postDataBuffer()?.toString('utf8'), status: res.status(), responseHeaders, responseBody });
+    rec.add({ method: req.method().toUpperCase(), url: req.url(), headers, body: req.postDataBuffer()?.toString('utf8'), status: res.status(), responseHeaders, responseBody, at, ms: Math.max(0, req.timing().responseStart), hide: [...(this.filled.get(sessionId) ?? [])] });
   }
 
   private onPageClosed(s: SessionState, st: PageState): void {

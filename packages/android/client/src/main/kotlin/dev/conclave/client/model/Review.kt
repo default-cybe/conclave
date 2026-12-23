@@ -24,12 +24,19 @@ data class ReviewRow(
     val note: String = "",
     val fix: String = "",
     val revision: Long = 0,
+    /** Closed: fixed or dismissed; null while open, and from an older hub. Not the hunt's verdict, which is [state]. */
+    val status: String? = null,
+    val statusReason: String? = null,
+    /** What the hunt recorded: the route that reaches it, its CWE, and high, medium or low. */
+    val entry: String? = null,
+    val cwe: String? = null,
+    val severity: String? = null,
 )
 
 /** One page, latest first; [next] is the opaque cursor of the page after it, null on the last. */
 @Serializable
 data class ReviewPage(val items: List<ReviewRow> = emptyList(), val next: String? = null)
 
-/** PATCH /api/review/findings/:id body. Each text at most 4000 characters. */
+/** PATCH /api/review/findings/:id body. Each text at most 4000 characters. [status]: open, fixed or dismissed (which needs [statusReason]); null leaves it. */
 @Serializable
-data class ReviewNotePatch(val note: String, val fix: String, val revision: Long)
+data class ReviewNotePatch(val note: String, val fix: String, val revision: Long, val status: String? = null, val statusReason: String? = null)

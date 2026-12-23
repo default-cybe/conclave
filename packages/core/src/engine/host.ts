@@ -16,7 +16,7 @@ import { reminder } from '../session/transcript';
 import { assistantFor } from '../assistant/registry';
 import { BugStore } from '../review/bugs';
 import { callbacksOf } from '../security/callback-desk';
-import { sessionProject } from '../security/project-desk';
+import { huntProject, sessionProject } from '../security/project-desk';
 import { workflowsOf } from '../workflows/attached';
 import { mapsOf } from '../maps/registry';
 import { pimFor } from '../pim/registry';
@@ -27,8 +27,7 @@ import { SecurityProjects } from '../security/projects';
 import { TargetLogins } from '../security/target-logins';
 import { huntGate, huntShell } from '../session/egress';
 import { guardAnchor } from '../session/scope-guard';
-import { isHubSecretEnv } from '../machine/local';
-import { managedBy } from '../config/secret-names';
+import { forTarget } from '../config/secret-names';
 import { incognitoNotice } from '../session/incognito';
 import type { DelegateRequest } from '../tools/delegate';
 import { hubKeyStore, memberKeyStore, memberSearchKeys, storeKeys } from '../tools/search-settings';
@@ -215,7 +214,8 @@ export class EngineToolHost implements ToolHost {
   }
 
   get securityProject() {
-    return sessionProject(this.engine, this.session, this.engine.isUntrusted(this.session));
+    const untrusted = this.engine.isUntrusted(this.session);
+    return sessionProject(this.engine, this.session, untrusted) ?? huntProject(this.engine, this.session, guardAnchor(this.engine, this.session), untrusted);
   }
 
   get workflows() {
@@ -321,11 +321,10 @@ export class EngineToolHost implements ToolHost {
     return callbacksOf(this.engine)?.forSession(this.session);
   }
 
-  /** One ${env:NAME} or ${secret:name} of a target's header. The hub's own credentials are never sent to a target: they read as not set. */
+  /** One ${env:NAME} or ${secret:name} of a target's header. Any name that does not say it is for a target reads as not set. */
   targetSecret(kind: 'env' | 'secret', name: string): string | undefined {
-    if (this.engine.isMemberSession(this.session)) return undefined;
-    if (kind === 'env') return isHubSecretEnv(name) ? undefined : process.env[name] || undefined;
-    return managedBy(name) ? undefined : this.engine.config.secretValue(name);
+    if (this.engine.isMemberSession(this.session) || !forTarget(kind, name)) return undefined;
+    return kind === 'env' ? process.env[name] || undefined : this.engine.config.secretValue(name);
   }
 
   /** The Http tools: the headers of one of the project's role logins for a host (security/target-logins.ts). A subagent acts for the hunt it is in. */

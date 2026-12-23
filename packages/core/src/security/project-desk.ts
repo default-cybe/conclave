@@ -240,6 +240,8 @@ export class SessionProject {
     private engine: EngineApi,
     private session: Session,
     readonly project: SecurityProject,
+    /** A subagent of the hunt: it may read and use the test inbox, and the hunt itself records. */
+    readonly readOnly = false,
   ) {
     this.accountId = session.accountId ?? OWNER_ID;
   }
@@ -341,6 +343,13 @@ export function sessionProject(engine: EngineApi, session: Session, untrusted: b
   if (untrusted || !session.chat?.security || session.parentId || session.meta?.workflow || session.meta?.subagent) return undefined;
   const project = new SecurityProjects(engine.repos.db, session.accountId ?? OWNER_ID).ofSession(session.id);
   return project && new SessionProject(engine, session, project);
+}
+
+/** The project of the hunt a subagent works for (`anchor`, session/scope-guard.ts), to read only. */
+export function huntProject(engine: EngineApi, session: Session, anchor: Session | undefined, untrusted: boolean): SessionProject | undefined {
+  if (untrusted || !anchor || anchor.id === session.id || session.incognito) return undefined;
+  const own = sessionProject(engine, anchor, false);
+  return own && new SessionProject(engine, session, own.project, true);
 }
 
 // ----- text for models -----

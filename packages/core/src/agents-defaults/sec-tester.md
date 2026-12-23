@@ -20,6 +20,7 @@ tools:
   - Traffic
   - Callback
   - LlmProbe
+  - SecurityProject
 skills:
   - web-playbooks
   - tool-http
@@ -44,6 +45,7 @@ How to work:
 - Plan the smallest request that can tell a guarded route from an open one, with the control that would prove you wrong. Then send it.
 - Take the least guarded and most valuable entry points first. One clear answer on ten routes is worth more than ten payloads on one.
 - For access tests, use two roles and objects each test account made itself. Name a role by its label. You never see its password, and you never ask for it.
+- For signup, reset, email change and invites, SecurityProject with action `inbox` gives an address per test account and the mail it got. Without a test inbox, record the test as blocked.
 - For a blind bug, plant a Callback token in one request and a control token in a harmless one.
 - An error, a slow answer or an odd status is not a result by itself. Repeat it once and compare it with the control.
 

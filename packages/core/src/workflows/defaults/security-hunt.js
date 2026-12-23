@@ -29,7 +29,7 @@ const ORACLES = {
   'write-authz': { proof: 'A\u2019s request changes B\u2019s object, and B\u2019s own session then reads the new value.', controls: ['the same write on A\u2019s object succeeds', 'B\u2019s object is unchanged when A sends no request'] },
   'auth-bypass': { proof: 'A protected resource returns its content with no or wrong credentials.', controls: ['the same request with valid credentials of a user without access is denied'] },
   xss: { proof: 'A unique marker runs in a second Playwright browser session (a window flag or a call to a lab listener).', controls: ['the same input with an inert payload renders as text and the marker never fires'] },
-  ssrf: { proof: 'The target fetches a unique path on a listener the owner controls (lab host or a callback host in scope.yaml).', controls: ['a request with a harmless URL makes no listener hit with that path'] },
+  ssrf: { proof: 'The target fetches an address from the Callback tool, a new token for each request.', controls: ['a token planted in a harmless request gets no hit'] },
   'account-link': { proof: 'In the lab, a sign-in whose identity provider says the email is not verified lands in the seeded test account with that email.', controls: ['the same sign-in with an email no account has never reaches the seeded account'] },
   signature: { proof: 'The verifier accepts a lab message whose signed content, key or identity was changed after signing.', controls: ['the untouched message is accepted', 'a message signed by an unrelated key is refused'] },
   injection: { proof: 'The interpreter runs the input as syntax: the result holds a value computed from the marker, not the marker as text.', controls: ['the same marker in a field that is bound or escaped comes back as text'] },
@@ -212,7 +212,7 @@ const askGrant = async (why) => {
   grantDenied = !g
   if (!g) return false
   grant = g
-  grantLeft = g.requestBudget - (g.used || 0)
+  grantLeft = await lib.grantLeft(g.id)
   return true
 }
 
@@ -278,9 +278,9 @@ if (LANE === 'web') {
         return r
       }))
       const ok = got.filter(Boolean)
-      const sent = got.reduce((n, r) => n + (r ? r.requests : each), 0)
-      share -= sent
-      grantLeft -= sent
+      const had = grantLeft
+      grantLeft = await lib.grantLeft(grant.id)
+      share -= had - grantLeft
       liveLeads = liveLeads.concat(ok.flatMap((r) => r.leads.map((l) => Object.assign({}, l, { huntClass: l.weakness, entry: l.entry || l.file }))))
       // a lead is not a result yet: the proof below settles it
       liveTests.push(...ok.flatMap((r) => r.tests.map((t) => ({ entry: String(t.entry).slice(0, 300), weakness: t.weakness, role: String(t.role || '').slice(0, 60), result: t.result === 'lead' ? 'unclear' : t.result, evidence: ((t.result === 'lead' ? 'Lead, not proved yet. ' : '') + t.evidence).slice(0, 1000) }))))
@@ -350,7 +350,9 @@ const hunted = byPriority.slice(0, MAX_LEADS)
 
 // ----- 4. Filter: citations at the shipped version, dismissed before, dedupe against the memory and the ledger -----
 phase('Filter')
-let kept = lib.dedupe(hunted)
+// a web lead has no line, so two bugs on one route differ only by their weakness
+const kinds = LANE === 'web' ? [...new Set(hunted.map((l) => l.huntClass || ''))] : []
+let kept = LANE === 'web' ? kinds.flatMap((k) => lib.dedupe(hunted.filter((l) => (l.huntClass || '') === k))).sort((a, b) => String(a.priority).localeCompare(String(b.priority))) : lib.dedupe(hunted)
 const merged = hunted.filter((l) => !kept.some((k) => k.title === l.title))
 if (merged.length) log('Taken as the same bug as another lead at that place: ' + merged.map((l) => keyOf(l) + ' ' + l.title).join('; '))
 if (LANE !== 'web') kept = (await lib.checkCitations(kept)).kept
@@ -360,6 +362,15 @@ const knownIds = new Set(known.concat(parkedBefore).map((k) => lib.ledger.id(k))
 const before = kept.length
 kept = kept.filter((l) => !closed.has(lib.ledger.id(l.title)) && !knownIds.has(lib.ledger.id(l.title)))
 if (before > kept.length) log('Dropped ' + (before - kept.length) + ' leads already in the ledger, the catalogue or PARKED.md')
+// closed on the desk: a dismissed finding is not reported again, a fixed one that is back is a regression and stays
+const done = await lib.closedFindings()
+const twinOf = (l, status) => done.find((d) => d.status === status && (lib.ledger.id(d.title) === lib.ledger.id(l.title) || (d.huntClass && d.huntClass === l.huntClass && d.entry && d.entry === l.entry)))
+kept = kept.filter((l) => {
+  const d = twinOf(l, 'dismissed')
+  if (d) log('Dropped ' + l.title + ': the owner dismissed ' + d.title + ' (' + d.reason + ')')
+  else if (twinOf(l, 'fixed')) log('Back after a fix: ' + l.title)
+  return !d
+})
 const leads = kept.map((l, i) => Object.assign({}, l, { n: i + 1, id: lib.ledger.id(l.title), status: 'open' }))
 
 // ----- 5. Refute: one sec-refuter call per lead; its assumptions feed the proof plan, its votes never confirm -----
@@ -406,11 +417,30 @@ const oracleCheck = async (l, v, proofLane, marker) => {
   const runs = Array.isArray(v.runs) ? v.runs : []
   const controls = Array.isArray(v.controls) ? v.controls : []
   const need = row ? row.controls.length : 1
-  if (v.reproduced === false && runs.length && runs.every((r) => !r.pass)) return { state: 'refuted', why: 'not reproduced in ' + runs.length + ' runs' }
+  const held = controls.filter((c) => c.pass === true).length
+  if (v.reproduced === false && runs.length && runs.every((r) => !r.pass)) {
+    // a refused request, a spent grant or a dead login fails every run too: only controls that held show the guard answered
+    if (runs.length < 3 || held < need || held < controls.length) return { state: 'partial', why: 'not reproduced, but only ' + runs.length + ' of 3 runs and ' + held + ' of ' + need + ' controls count, so nothing is ruled out' }
+    return { state: 'refuted', why: 'not reproduced in ' + runs.length + ' runs, and every control held' }
+  }
   if (v.reproduced !== true) return { state: 'partial', why: 'the validator did not report it reproduced' }
   if (runs.length < 3 || !runs.every((r) => r.pass === true)) return { state: 'partial', why: runs.filter((r) => r.pass === true).length + ' of ' + Math.max(3, runs.length) + ' runs passed' }
   if (controls.length < need || !controls.every((c) => c.pass === true)) return { state: 'partial', why: 'negative control ' + controls.filter((c) => c.pass === true).length + ' of ' + need + ' held' }
-  if (proofLane === 'web' && !(typeof v.pairs === 'string' && v.pairs.trim())) return { state: 'partial', why: 'the request pairs were not exported' }
+  if (proofLane === 'web') {
+    const pairs = typeof v.pairs === 'string' ? v.pairs.trim() : ''
+    if (!pairs) return { state: 'partial', why: 'the request pairs were not exported' }
+    const ids = pairs.match(/\bx\d+\b/g) || []
+    if (ids.length) {
+      // looked up in the hub's own record, never taken from the agent
+      const seen = await lib.exchanges(ids, { host: LIVE[0], keep: HUNT + '/lead-' + l.n + '-exchanges.jsonl' })
+      const good = new Set(seen.filter((x) => x.thisRun && x.status > 0).map((x) => x.id))
+      const missing = [...new Set(ids)].filter((id) => !good.has(id))
+      if (missing.length) return { state: 'partial', why: 'the hub has no answered exchange ' + missing.join(', ') + ' from this run' }
+    } else {
+      const path = pairs.replace(/^\.\//, '')
+      if (!path.startsWith(HUNT + '/') || path.split('/').includes('..') || (await lib.exec('test -s ' + lib.shq(path))).exitCode !== 0) return { state: 'partial', why: 'the request pairs are not in ' + HUNT + ': ' + path }
+    }
+  }
   // the evidence file is read here, not taken from the agent: it must exist and hold this lead's marker
   const file = typeof v.result === 'string' && v.result.trim() ? v.result.trim().replace(/^\.\//, '') : RESULT
   // only a file in this hunt's findings folder: a transcript or database elsewhere holds the marker from the prompt
@@ -468,7 +498,7 @@ for (const l of live) {
     [
       'Run the lane oracle for lead ' + l.n + ' on target ' + T + ' and report what happened. Default verdict: not reproduced.',
       proofLane === 'web'
-        ? 'Web black-box: in-scope hosts ' + LIVE.join(', ') + ' only, with the owner\u2019s test accounts (' + (scope.accounts.join(', ') || 'none listed') + '), at most ' + grantLeft + ' requests at ' + grant.rateRps + ' per second. Replay through Caido with two tenants and export the request pairs; diff the responses.'
+        ? 'Web black-box: in-scope hosts ' + LIVE.join(', ') + ' only, with the owner\u2019s test accounts (' + (scope.accounts.join(', ') || 'none listed') + '), at most ' + grantLeft + ' requests at ' + grant.rateRps + ' per second. Send with HttpSend as the two role logins (HttpRace for a race) and compare the answers; Caido only when the traffic is already there. Give the ids of the stored exchanges, or the path of the exported pairs, as pairs. When a request is refused, say so in that run: it is no result.'
         : 'White-box source: the lab stack on ' + (scope.lab.join(', ') || 'the sec-lab-' + T + ' network') + ' at the shipped version (docker exec checks the compiled code), seeded with two tenants or roles. No live host.',
       row ? 'Oracle for ' + l.class + ': ' + row.proof + ' Negative controls: ' + row.controls.join('; ') + '.' : 'Oracle (written before the run): ' + (l.observable || 'none') + '. Negative control: ' + (l.negativeControl || 'none') + '.',
       'Seed or use the marker ' + marker + ' as the canary. Run the proof 3 times (fresh session each time), then each negative control. Write every command, request and response pair (auth headers redacted) and exit code to ' + RESULT + ', with the marker in it.',
@@ -488,7 +518,7 @@ for (const l of live) {
           controls: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, detail: { type: 'string' }, pass: { type: 'boolean' } }, required: ['label', 'detail', 'pass'] } },
           evidence: { type: 'string', description: 'The key request and response, auth redacted' },
           result: { type: 'string', description: 'Path of RESULT.txt' },
-          pairs: { type: 'string', description: 'Web lane: path of the exported request pairs' },
+          pairs: { type: 'string', description: 'Web lane: ids of the stored exchanges, like x12, x13, or the path of the exported request pairs' },
           requests: { type: 'integer', minimum: 0, description: 'Requests sent to live hosts' },
           on: { type: 'string', description: 'Where it ran: the lab network or the live host' },
         },
@@ -498,7 +528,7 @@ for (const l of live) {
     },
   )
   const v = r && r.value
-  if (proofLane === 'web' && v) grantLeft -= Math.max(1, Number(v.requests) || 0)
+  if (proofLane === 'web') grantLeft = await lib.grantLeft(grant.id)
   const verdict = fresh ? await oracleCheck(l, v, proofLane, marker) : { state: 'partial', why: 'no run nonce, so the evidence cannot be told from an earlier run' }
   // the only place a lead becomes confirmed: step 7's runtime oracle passed
   l.status = verdict.state
@@ -508,7 +538,8 @@ for (const l of live) {
 }
 
 // what the runtime oracle settled replaces what a tester only suspected; refuter votes settle nothing
-const settled = leads.filter((l) => l.oracle && l.entry && (l.status === 'confirmed' || l.status === 'refuted'))
+// the last row of one entry, weakness and role stays, so a confirmed lead goes after a refuted one
+const settled = leads.filter((l) => l.oracle && l.entry && (l.status === 'confirmed' || l.status === 'refuted')).sort((a, b) => (a.status === 'confirmed') - (b.status === 'confirmed'))
 if (settled.length) await lib.tests.write(settled.map((l) => ({ entry: String(l.entry).slice(0, 300), weakness: l.huntClass || l.cwe || l.class, role: String(l.role || '').slice(0, 60), result: l.status === 'confirmed' ? 'vulnerable' : 'clean', evidence: (l.title + ': ' + l.reason).slice(0, 1000) })))
 
 // ----- 8. Gate: the 7 questions for each confirmed lead; any no parks it, it is never deleted -----

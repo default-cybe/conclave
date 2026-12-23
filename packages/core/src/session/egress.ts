@@ -106,7 +106,7 @@ function gatewayFor(host: EgressHost, anchor: Session, member: boolean): Promise
 /** The hunt's gateway as a hub tool that sends its own requests asks it (tools/llm-probe.ts). */
 export interface HuntGate {
   /** The gateway's answer now, with nothing counted: the rate, the requests left, and the folder findings go to. */
-  peek(host: string, path: string): Promise<GatewayVerdict & { rateRps: number; left: number; cwd: string; dir: string }>;
+  peek(host: string, path: string): Promise<GatewayVerdict & { rateRps: number; left: number; dir: string }>;
   /** One request: decided, rated, counted on its grant and written to the egress log. */
   check(method: string, host: string, port: number, path: string): Promise<GatewayVerdict>;
   /** The hunt folder, and per host its recorded traffic's folder and whether the scope covers the host and path. Asks for no grant: nothing is sent. */
@@ -128,7 +128,7 @@ export async function huntGate(host: EgressHost, session: Session): Promise<Hunt
       const v = gatewayDecide(st, grantsOf(host.repos.kv, anchor.id), h, path, Date.now());
       const rateRps = v.grant?.rateRps ?? (st.kind === 'ok' ? st.scopes[scopeIndex(st, h)].rateLimitRps : 1);
       const left = v.grant ? v.grant.requestBudget - (v.grant.used ?? 0) : GRANT_MAX_REQUESTS;
-      return { ...v, rateRps, left, cwd: anchor.cwd, dir: join(anchor.cwd, 'findings', `${huntTarget(st, h)}-llm`) };
+      return { ...v, rateRps, left, dir: join(anchor.cwd, 'findings', `${huntTarget(st, h)}-llm`) };
     },
     traffic: async () => {
       const st = await loadScope(host.machineFor(anchor), anchor.cwd);

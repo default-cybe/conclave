@@ -7,7 +7,7 @@
  *   bun test packages/core/test/security/traffic.test.ts
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createSecureServer, type ServerHttp2Stream } from 'node:http2';
 import { createServer as createTcp, type AddressInfo, type Server as TcpServer } from 'node:net';
@@ -16,6 +16,7 @@ import { EngineToolHost } from '../../src/engine/host';
 import { builtinAgents } from '../../src/extensions/builtin-agents';
 import type { AgentDef } from '../../src/extensions/types';
 import { LocalMachine } from '../../src/machine/local';
+import { isHubPrivatePath } from '../../src/machine/private';
 import { addGrant, checkGrant, grantsOf } from '../../src/security/grants';
 import { SecurityProjects } from '../../src/security/projects';
 import { parseScope } from '../../src/security/scope';
@@ -54,8 +55,9 @@ PQcZnorY74LJRKCssbevsrmHIdc=
 -----END CERTIFICATE-----`;
 
 let dir: { dir: string; cleanup: () => void };
-/** The hub's home, outside the hunt folder. */
-let hub: { dir: string; cleanup: () => void };
+/** The hub's home, where the store's key and the egress log go: never the real one. */
+let home: { dir: string; cleanup: () => void };
+const realHome = process.env.CONCLAVE_HOME;
 let host: EgressHost;
 let session: Session;
 let member: boolean;
@@ -80,7 +82,8 @@ beforeEach(async () => {
   closers = [];
   coupons = 1;
   dir = tempDir();
-  hub = tempDir();
+  home = tempDir();
+  process.env.CONCLAVE_HOME = home.dir;
   mkdirSync(join(dir.dir, 'targets', 'acme'), { recursive: true });
   writeFileSync(join(dir.dir, 'targets', 'acme', 'scope.yaml'), SCOPE);
   const kv = new Map<string, unknown>();
@@ -92,7 +95,7 @@ beforeEach(async () => {
     machineFor: () => machine,
     isMemberSession: () => member,
     repos: { kv: { get: <T>(k: string, f: T) => (kv.has(k) ? (structuredClone(kv.get(k)) as T) : f), set: (k: string, v: unknown) => void kv.set(k, structuredClone(v)) } },
-    config: { paths: { home: hub.dir } },
+    config: { paths: { home: home.dir } },
   };
   app = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -134,7 +137,9 @@ afterEach(async () => {
   app.closeAllConnections();
   for (const c of closers) c();
   dir.cleanup();
-  hub.cleanup();
+  home.cleanup();
+  if (realHome === undefined) delete process.env.CONCLAVE_HOME;
+  else process.env.CONCLAVE_HOME = realHome;
 });
 
 const roles: RoleSource = async (label) => (label === undefined ? undefined : TOKENS[label] ? { label, headers: { Authorization: `Bearer ${TOKENS[label]}`, 'X-Tenant-Pass': `${label}-pass-4410` } } : { error: `role ${label} is not logged in` });
@@ -153,10 +158,10 @@ const grant = (requestBudget: number, over: Record<string, unknown> = {}) => {
 };
 const used = () => grantsOf(host.repos.kv, 'hunt')[0].used ?? 0;
 const folder = () => join(dir.dir, 'findings', 'acme-traffic');
-const stored = () => new TrafficStore(folder()).all();
+const stored = () => new TrafficStore(dir.dir, folder()).all();
 /** Every file of the hunt: the store, exports and the egress log. */
 const everything = () =>
-  [join(dir.dir, 'findings'), join(hub.dir, 'egress')]
+  [join(dir.dir, 'findings'), join(home.dir, 'egress')]
     .filter((d) => existsSync(d))
     .flatMap((d) => (readdirSync(d, { recursive: true }) as string[]).map((f) => join(d, f)))
     .filter((f) => statSync(f).isFile())
@@ -230,6 +235,20 @@ describe('the gate', () => {
     expect(await raw()).toMatchObject({ isError: true, text: expect.stringContaining('wants the header X-Bug-Bounty: kaivo') });
     expect(hits).toHaveLength(4);
     expect((await raw('x-bug-bounty: kaivo\r\n')).isError).toBe(false);
+  });
+
+  test('a grant covers its requests without another question, but never a DELETE, a lab host or a path out of scope', async () => {
+    const covered = (tool: Tool<any>, input: Record<string, unknown>) => tool.granted!(input, fakeHost({ huntGate: () => huntGate(host, session) }));
+    expect(await covered(HttpSendTool, { url: live('/about') })).toBe(false);
+    grant(5);
+    expect(await covered(HttpSendTool, { url: live('/about') })).toBe(true);
+    expect(await covered(HttpRaceTool, { url: live('/api/coupon'), method: 'POST', count: 3 })).toBe(true);
+    for (const input of [{ url: live('/api/notes/note-1001'), method: 'DELETE' }, { url: live('/billing/1') }, { url: `http://127.0.0.1:${port}/about` }, { url: 'https://example.org/' }, { exchange: 'x9' }]) {
+      expect(await covered(HttpSendTool, input), JSON.stringify(input)).toBe(false);
+    }
+    expect(await covered(HttpRaceTool, { url: live('/about'), variants: [{}, { method: 'DELETE' }] })).toBe(false);
+    // asking counts nothing, and raw bytes are always shown to the owner
+    expect([used(), hits.length, HttpRawTool.granted]).toEqual([0, 0, undefined]);
   });
 
   test('a member is refused, and so is a session outside a hunt', async () => {
@@ -438,7 +457,7 @@ describe('store and HAR', () => {
   const raw = (over: Partial<RawExchange> = {}): RawExchange => ({ source: 'har', method: 'GET', url: 'https://app.acme.com/', requestHeaders: [], status: 200, responseHeaders: [], ms: 1, ...over });
 
   test('files are private, the same secret gives the same hash, and the oldest go when it is full', async () => {
-    const store = new TrafficStore(folder());
+    const store = new TrafficStore(dir.dir, folder());
     const cookie = (v: string) => raw({ requestHeaders: [['Cookie', `sid=${v}`]] });
     const [a, b, c] = await store.add([cookie('session-aaa-1'), cookie('session-aaa-1'), cookie('session-bbb-2')]);
     expect(a.requestHeaders).toEqual(b.requestHeaders);
@@ -452,6 +471,46 @@ describe('store and HAR', () => {
     expect(all.at(-1)!.id).toBe(`x${MAX_EXCHANGES + 1}`);
     expect(new Set(all.map((x) => x.id)).size).toBe(all.length);
     expect(statSync(join(folder(), 'exchanges.jsonl')).mode & 0o777).toBe(0o600);
+  });
+
+  test('the key is in the hub home and nowhere in the hunt, and an older store loses its own', async () => {
+    const cookie = () => new TrafficStore(dir.dir, folder()).add([raw({ requestHeaders: [['Cookie', 'sid=session-aaa-1']] })]);
+    mkdirSync(folder(), { recursive: true });
+    writeFileSync(join(folder(), '.key'), 'o'.repeat(48));
+    writeFileSync(join(folder(), 'exchanges.jsonl'), `${JSON.stringify({ id: 'x7', ...redactExchange(raw(), 'o'.repeat(48)) })}\n`);
+    const [x] = await cookie();
+    expect((await stored()).map((e) => e.id)).toEqual(['x7', 'x8']);
+    const [name, ...rest] = readdirSync(join(home.dir, 'traffic-keys'));
+    expect(rest).toEqual([]);
+    const file = join(home.dir, 'traffic-keys', name);
+    const key = readFileSync(file, 'utf8');
+    expect(key).toMatch(/^[0-9a-f]{48}$/);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(everything()).not.toContain(key);
+    expect(readFileSync(join(folder(), '.key'), 'utf8')).toBe('');
+    expect((await cookie())[0].who).toBe(x.who);
+    // the agent's own file tools are not in the sandbox
+    expect(isHubPrivatePath(file)).toBe(true);
+    await expect(new LocalMachine().readFile(file)).rejects.toThrow('Refused');
+  });
+
+  test('a link the hunt plants sends no write of the store or an export out of the folder, and no read', async () => {
+    const out = join(home.dir, 'out');
+    mkdirSync(out);
+    writeFileSync(join(out, 'rc'), 'mine\n');
+    const store = new TrafficStore(dir.dir, folder());
+    mkdirSync(folder(), { recursive: true });
+    symlinkSync(join(out, 'rc'), join(folder(), 'exchanges.jsonl'));
+    await expect(store.add([raw()])).rejects.toMatchObject({ code: 'EACCES' });
+    symlinkSync(join(out, 'rc'), join(dir.dir, 'a.har'));
+    expect((await call(TrafficTool, { action: 'import', path: 'a.har' })).text).toContain('only files inside the hunt folder');
+    rmSync(folder(), { recursive: true });
+    symlinkSync(out, folder());
+    await expect(store.add([raw()])).rejects.toMatchObject({ code: 'EACCES' });
+    writeFileSync(join(out, 'exchanges.jsonl'), `${JSON.stringify({ id: 'x1', ...redactExchange(raw(), 'k'.repeat(48)) })}\n`);
+    await expect(call(TrafficTool, { action: 'export' })).rejects.toMatchObject({ code: 'EACCES' });
+    expect(readdirSync(out).sort()).toEqual(['exchanges.jsonl', 'rc']);
+    expect(readFileSync(join(out, 'rc'), 'utf8')).toBe('mine\n');
   });
 
   test('a secret is taken out in every shape a body has', () => {
@@ -583,6 +642,32 @@ describe('wiring', () => {
       expect(await has({ agent: 'coder' })).toEqual([]);
       const s = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd })).id)!;
       expect(await new EngineToolHost(t.engine, { session: s } as never).targetRole('alice', 'app.acme.com')).toBeUndefined();
+    } finally {
+      await t.close();
+    }
+  });
+
+  test.each([
+    ['the approved grant is the only question, but a DELETE asks', [], ['GET'], 1],
+    ["the owner's ask rule still asks for every request", ['HttpSend'], [], 2],
+  ] as Array<[string, string[], string[], number]>)('in a session: %s', async (_, ask, sent, asked) => {
+    const step = (input: Record<string, unknown>) => [{ tool: 'HttpSend', input }];
+    const t = await startTestEngine({
+      script: [step({ url: live('/about') }), step({ url: live('/api/notes/note-1001'), method: 'DELETE' }), [{ text: 'done' }]],
+      overrides: { permissions: { mode: 'default', allow: [], deny: [], ask, additionalDirectories: [] } } as never,
+    });
+    try {
+      mkdirSync(join(t.cwd, 'targets', 'acme'), { recursive: true });
+      writeFileSync(join(t.cwd, 'targets', 'acme', 'scope.yaml'), SCOPE);
+      const s = await t.engine.createSession({ title: 'x', cwd: t.cwd, agent: 'security', chat: { security: true } } as never);
+      const c = checkGrant({ hosts: ['0.0.0.0'], requestBudget: 5 }, [parseScope(SCOPE)]);
+      if (!c.ok) throw new Error(c.why);
+      addGrant(t.engine.repos.kv, s.id, c.grant);
+      await t.run(s.id, 'go');
+      // the harness says no to every question
+      expect(hits.map((h) => h.method)).toEqual(sent);
+      expect(t.approvals).toHaveLength(asked);
+      expect(t.approvals.at(-1)).toContain('DELETE');
     } finally {
       await t.close();
     }

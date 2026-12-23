@@ -3,10 +3,13 @@
  * on, DNS names from the owner's Interactsh server, and the notice a first hit posts.
  * The rows are in security/callbacks.ts, the public endpoint in server routes-callback.ts.
  */
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { LOGINS_KEY_FILE, open, seal, sealKey } from '../browser/logins';
 import { OWNER_ID } from '../people/context';
-import { isLocalName, isPrivateAddress } from '../people/net';
-import type { SecurityCallback, SecurityCallbackHit, SecurityCallbackList } from '../client/security-callbacks';
+import { isLocalName, isPrivateAddress, publicOnlyFetch } from '../people/net';
+import { accountKey } from '../people/store';
+import { CALLBACK_SERVER_TOOL, type SecurityCallback, type SecurityCallbackHit, type SecurityCallbackList } from '../client/security-callbacks';
 import type { Engine } from '../engine/engine';
 import type { HubAddress, Session } from '../types';
 import { folderKey } from '../review/notes';
@@ -14,15 +17,25 @@ import { guardAnchor, loadScope } from '../session/scope-guard';
 import { logger } from '../util/log';
 import { oneLine, sleep } from '../util/text';
 import { CallbackStore, dnsHit, dnsName, httpHit, type CallbackView, type NewHit } from './callbacks';
-import { NotRegistered, dnsServers, newDnsId, newRegistration, poll, register, type DnsRegistration, type Interaction } from './interactsh';
+import { NotRegistered, dnsServers, newDnsId, newRegistration, poll, register, type Access, type DnsRegistration, type Interaction } from './interactsh';
 import { SecurityProjectError, SecurityProjects } from './projects';
 
 const log = logger('callbacks');
 
 /** kv: Record<server origin, a sealed DnsRegistration>, so names keep working after a restart. Its private key reads every hit. */
 const DNS_KV = 'security.callback.dns';
+/** kv, per account: Record<server origin, ApprovedServer>. The hunt's shell can write scope.yaml, so naming a server there is not enough. */
+const SERVERS_KV = 'security.callback.servers';
 const POLL_MS = 15_000;
 const BACKOFF_MAX_MS = 10 * 60_000;
+/** A hunt plants many tokens: after a no, its next ones do not ask again for this long. */
+const DENIED_MS = 10 * 60_000;
+
+interface ApprovedServer {
+  at: number;
+  /** Addresses on the hub's own network the owner approved it at. */
+  private: string[];
+}
 
 export interface PlantedCallback {
   id: string;
@@ -36,7 +49,8 @@ export interface PlantedCallback {
 
 /** What a Security session may do with callbacks, for the Callback tool. */
 export interface SessionCallbacks {
-  plant(label: string, plantedFor: string): Promise<PlantedCallback>;
+  /** Asks the owner first when scope.yaml names a DNS server they have not approved. */
+  plant(label: string, plantedFor: string, signal: AbortSignal): Promise<PlantedCallback>;
   tokens(): SecurityCallback[];
   hits(id?: string): SecurityCallbackHit[];
   /** The token's hits as soon as it has one, or none when the time is up. */
@@ -63,6 +77,7 @@ export class CallbackDesk {
   private registering = new Map<string, Promise<DnsRegistration>>();
   private polling = new Map<string, Promise<void>>();
   private failing = new Map<string, { n: number; until: number }>();
+  private denied = new Map<string, number>();
 
   constructor(
     private engine: Engine,
@@ -109,8 +124,8 @@ export class CallbackDesk {
     const view: CallbackView = { accountId: OWNER_ID, sessionId: anchor.id, ...(project ? { project } : {}) };
     const hits = (id?: string) => this.store.hits(view, id ? { callbackId: id } : { limit: 50 });
     return {
-      plant: async (label, plantedFor) => {
-        const dns = await this.dnsFor(anchor);
+      plant: async (label, plantedFor, signal) => {
+        const dns = await this.dnsFor(anchor, session, signal);
         const where = project ?? { device: anchor.device || 'local', cwd: folderKey(anchor.cwd) };
         const id = this.store.create({ accountId: OWNER_ID, sessionId: anchor.id, device: where.device, cwd: where.cwd, label, plantedFor, ...('id' in dns ? { dns } : {}) });
         const at = this.reach();
@@ -155,7 +170,7 @@ export class CallbackDesk {
 
   // ----- DNS: the Interactsh server the hunt's scope.yaml names -----
 
-  private async dnsFor(anchor: Session): Promise<{ id: string; server: string } | { missing: string }> {
+  private async dnsFor(anchor: Session, session: Session, signal: AbortSignal): Promise<{ id: string; server: string } | { missing: string }> {
     const scope = await loadScope(this.engine.machineFor(anchor), anchor.cwd).catch(() => undefined);
     if (scope?.kind === 'bad') return { missing: `scope.yaml is not usable: ${scope.why}` };
     const servers = scope?.kind === 'ok' ? dnsServers(scope.scopes.flatMap((s) => s.callback)) : [];
@@ -163,6 +178,10 @@ export class CallbackDesk {
     const why: string[] = [];
     for (const server of servers) {
       try {
+        if (!(await this.approve(server, anchor, session, signal))) {
+          why.push(`${server}: the owner did not approve it`);
+          continue;
+        }
         const known = !!this.saved(server);
         const r = await this.registration(server);
         // a server that restarted has forgotten the client: the poll registers it again
@@ -172,7 +191,54 @@ export class CallbackDesk {
         why.push(`${server}: ${(err as Error).message}`);
       }
     }
-    return { missing: `the server in scope.yaml did not register the hub (${oneLine(why.join('; '), 300)}). A server with an auth token needs it as the secret ${secretName(servers[0])} in Settings, Secrets` };
+    return { missing: `no server in scope.yaml registered the hub (${oneLine(why.join('; '), 300)}). A server with an auth token needs it as the secret ${secretName(servers[0])} in Settings, Secrets` };
+  }
+
+  private approved(): Record<string, ApprovedServer> {
+    return this.engine.repos.kv.get<Record<string, ApprovedServer>>(accountKey(OWNER_ID, SERVERS_KV), {});
+  }
+
+  /**
+   * The owner's yes to this exact origin, asked in every permission mode and never "always"; an unattended run gets a no.
+   * Nothing goes out before it, not even a lookup: the name itself can carry data.
+   */
+  private async approve(server: string, anchor: Session, session: Session, signal: AbortSignal): Promise<boolean> {
+    const host = new URL(server).hostname.replace(/^\[|\]$/g, '');
+    const ownNetwork = isPrivateAddress(host) || isLocalName(host);
+    const key = `${anchor.id} ${server}`;
+    const ask = async (more: string): Promise<boolean> => {
+      if ((this.denied.get(key) ?? 0) > Date.now()) return false;
+      const res = await this.engine.requestApproval(
+        session.id,
+        { toolUseId: `callback_${Date.now().toString(36)}`, tool: CALLBACK_SERVER_TOOL, input: { server }, summary: `Let the hub register with ${server} for DNS callbacks and keep reading hits from it. This hunt's scope.yaml names it.${more}`, noAlways: true },
+        signal,
+      );
+      if (res.decision !== 'allow' && !signal.aborted) this.denied.set(key, Date.now() + DENIED_MS);
+      return res.decision === 'allow';
+    };
+    const save = (at: string[]) => this.engine.repos.kv.set(accountKey(OWNER_ID, SERVERS_KV), { ...this.approved(), [server]: { at: Date.now(), private: at } satisfies ApprovedServer });
+
+    const had = this.approved()[server];
+    if (!had) {
+      if (!(await ask(ownNetwork ? " It is on the hub's own network." : ''))) return false;
+      save(isIP(host) && ownNetwork ? [host] : []);
+      this.engine.audit(anchor.id, 'security.callback-server', server);
+    }
+    if (isIP(host)) return true;
+    const found = (await lookup(host, { all: true, verbatim: true })).map((a) => a.address).filter(isPrivateAddress);
+    const fresh = found.filter((a) => !had?.private.includes(a));
+    if (!fresh.length) return true;
+    // a name that looks public but leads inside is a new question; a local one was asked about above
+    if ((had || !ownNetwork) && !(await ask(` Its name leads to ${fresh.join(', ')}, on the hub's own network.`))) return false;
+    save(found);
+    return true;
+  }
+
+  /** The only way to a server: approved, connected to at the address that was checked, no redirects. */
+  private access(server: string): Access {
+    const ok = this.approved()[server];
+    if (!ok) throw new Error('the owner has not approved it');
+    return { fetch: publicOnlyFetch(fetch, undefined, ok.private), token: this.engine.config.secretValue(secretName(server)) };
   }
 
   /** Undefined too when another key sealed it (a restored backup): the hub then registers again. */
@@ -195,7 +261,7 @@ export class CallbackDesk {
     if (!made) {
       made = (async () => {
         const r = await newRegistration(server);
-        await register(r, this.auth(server));
+        await register(r, this.access(server));
         const sealed = seal(sealKey(this.keyFile(), true)!, `${DNS_KV}.${server}`, JSON.stringify(r));
         this.engine.repos.kv.set(DNS_KV, { ...this.engine.repos.kv.get<Record<string, string>>(DNS_KV, {}), [server]: sealed });
         return r;
@@ -205,14 +271,11 @@ export class CallbackDesk {
     return made;
   }
 
-  private auth(server: string): string | undefined {
-    return this.engine.config.secretValue(secretName(server));
-  }
-
-  /** Ask every server with a live token. Never throws: a server that is down is asked less and less often. */
+  /** Ask every approved server with a live token. Never throws: a server that is down is asked less and less often. */
   async pollAll(now = Date.now()): Promise<void> {
     try {
-      const due = this.store.dnsServers(now).filter((s) => (this.failing.get(s)?.until ?? 0) <= now);
+      const approved = this.approved();
+      const due = this.store.dnsServers(now).filter((s) => approved[s] && (this.failing.get(s)?.until ?? 0) <= now);
       await Promise.all(
         due.map((server) =>
           this.pollServer(server).then(
@@ -244,10 +307,10 @@ export class CallbackDesk {
     if (!r) return;
     let found: Interaction[];
     try {
-      found = await poll(r, this.auth(server));
+      found = await poll(r, this.access(server));
     } catch (err) {
       if (!(err instanceof NotRegistered)) throw err;
-      return register(r, this.auth(server));
+      return register(r, this.access(server));
     }
     for (const i of found) {
       const hit = toHit(i);

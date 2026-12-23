@@ -7,6 +7,8 @@
  *
  * shortcut: a name spelled like a word cannot be told from data, so a user name as a path segment stays until three siblings answer with the same shape.
  */
+import type { BrowserTraffic } from '../tools/traffic';
+
 const MAX_ENDPOINTS = 500;
 const MAX_FIELDS = 60;
 export const MAX_BODY_BYTES = 2_000_000;
@@ -133,7 +135,7 @@ function readBody(text: string | undefined, contentType: string): Body | undefin
   return { kind: 'json', text: false, fields: Object.entries(first), value };
 }
 
-/** One request with its answer, as the browser saw it. Header names are lowercase. Nothing here is kept. */
+/** One request with its answer, as the browser saw it. Header names are lowercase. The recorder keeps none of it. */
 export interface Exchange {
   method: string;
   url: string;
@@ -142,6 +144,10 @@ export interface Exchange {
   status?: number;
   responseHeaders?: Record<string, string>;
   responseBody?: string;
+  at?: string;
+  ms?: number;
+  /** Passwords the hub filled in this session. */
+  hide?: string[];
 }
 
 interface Entry {
@@ -188,6 +194,9 @@ export class EndpointRecorder {
   private readonly salt = crypto.getRandomValues(new BigUint64Array(1))[0];
   private pending = new Set<Promise<unknown>>();
 
+  /** `traffic` gets each exchange whole, for the hunt's traffic store, which marks its secrets. */
+  constructor(readonly traffic?: BrowserTraffic) {}
+
   /** Work that is still reading an answer: list waits for it a little. */
   track(p: Promise<unknown>): void {
     const q = p.catch(() => {}).finally(() => this.pending.delete(q));
@@ -200,6 +209,7 @@ export class EndpointRecorder {
 
   /** Reduce one exchange to its structure and merge it in. */
   add(x: Exchange): void {
+    this.traffic?.add(x);
     const u = new URL(x.url);
     const request = readBody(x.body, x.headers['content-type'] ?? '');
     const type = (x.responseHeaders?.['content-type'] ?? '').split(';')[0].trim();

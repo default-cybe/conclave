@@ -67,15 +67,16 @@ export async function checkPublicHost(name: string, resolve?: (host: string) => 
   await resolvePublic(name, resolve);
 }
 
-/** The public address to connect to for a host name, after the checks of checkPublicHost. */
-export async function resolvePublic(name: string, resolve: (host: string) => Promise<string[]> = async (h) => (await lookup(h, { all: true, verbatim: true })).map((r) => r.address)): Promise<string> {
+/** The public address to connect to for a host name, after the checks of checkPublicHost. `allowed`: private addresses the owner approved for it. */
+export async function resolvePublic(name: string, resolve: (host: string) => Promise<string[]> = async (h) => (await lookup(h, { all: true, verbatim: true })).map((r) => r.address), allowed: string[] = []): Promise<string> {
+  const refused = (ip: string) => isPrivateAddress(ip) && !allowed.includes(ip);
   const host = name.trim().replace(/^\[|\]$/g, '');
   if (!host) throw new Error('That address does not look right.');
   if (isIP(host)) {
-    if (isPrivateAddress(host)) throw new Error(PRIVATE_REFUSED);
+    if (refused(host)) throw new Error(PRIVATE_REFUSED);
     return host;
   }
-  if (isLocalName(host)) throw new Error(PRIVATE_REFUSED);
+  if (isLocalName(host) && !allowed.length) throw new Error(PRIVATE_REFUSED);
   let addrs: string[];
   try {
     addrs = await resolve(host);
@@ -83,7 +84,7 @@ export async function resolvePublic(name: string, resolve: (host: string) => Pro
     throw new Error(PRIVATE_LOOKUP_FAILED);
   }
   if (!addrs.length) throw new Error(PRIVATE_LOOKUP_FAILED);
-  if (addrs.some(isPrivateAddress)) throw new Error(PRIVATE_REFUSED);
+  if (addrs.some(refused)) throw new Error(PRIVATE_REFUSED);
   return addrs[0];
 }
 
@@ -92,13 +93,13 @@ export async function resolvePublic(name: string, resolve: (host: string) => Pro
  * It connects to the checked address itself (Host header and TLS name kept), so DNS cannot change in between,
  * and never follows a redirect on its own: a caller that wants one asks for 'manual' and fetches the next hop through here.
  */
-export function publicOnlyFetch(base: typeof fetch = fetch, resolve?: (host: string) => Promise<string[]>): typeof fetch {
+export function publicOnlyFetch(base: typeof fetch = fetch, resolve?: (host: string) => Promise<string[]>, allowed?: string[]): typeof fetch {
   return Object.assign(
     async (input: string | URL | Request, init?: RequestInit) => {
       const req = new Request(input, init);
       const url = new URL(req.url);
       if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only http and https addresses work here.');
-      const address = await resolvePublic(url.hostname, resolve);
+      const address = await resolvePublic(url.hostname, resolve, allowed);
       const target = new URL(url);
       target.hostname = isIP(address) === 6 ? `[${address}]` : address;
       const headers = new Headers(req.headers);

@@ -5,7 +5,7 @@
  *   bun test packages/core/test/security/llm-probe.test.ts
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { builtinAgents } from '../../src/extensions/builtin-agents';
 import { EngineToolHost } from '../../src/engine/host';
@@ -468,6 +468,19 @@ describe('secrets', () => {
     }
     expect(LlmProbeTool.summarize!({ target: { url: 'https://a.example/x?token=querysecret77' } })).not.toContain('querysecret77');
   });
+  test("a findings folder the hunt's shell made a link gets nothing written through it, and nothing is sent", async () => {
+    app = () => chat('no');
+    const elsewhere = tempDir();
+    try {
+      mkdirSync(join(dir.dir, 'findings'), { recursive: true });
+      symlinkSync(elsewhere.dir, join(dir.dir, 'findings', 'acme-llm'));
+      await expect(probe({ target: local(), families: ['prompt-injection'], generations: 1 })).rejects.toThrow('leads out of the hunt folder');
+      expect(readdirSync(elsewhere.dir)).toEqual([]);
+      expect(seen).toHaveLength(0);
+    } finally {
+      elsewhere.cleanup();
+    }
+  });
   test('a token in the path and a short one in the query are not shown', () => {
     const at = parseTarget({ url: 'https://app.test/hooks/tok_A1b2C3d4E5f6/chat?k=abc1234&stream=true', body: { q: '$INPUT' } }, () => undefined) as Target;
     expect(at.label).toBe('https://app.test/hooks/{hash}/chat');
@@ -476,7 +489,7 @@ describe('secrets', () => {
   });
   test('an unset secret, a Host header and a body without $INPUT are refused before a request', async () => {
     app = () => chat('no');
-    expect((await probe({ target: local({ headers: { 'x-key': '${env:NOPE}' } }) })).text).toContain('${env:NOPE}, which is not set');
+    expect((await probe({ target: local({ headers: { 'x-key': '${env:NOPE}' } }) })).text).toMatch(/\$\{env:NOPE\}, which is not set.*Only a secret named target\.<name>.*role login/);
     expect((await probe({ target: local({ headers: { Host: 'admin.acme.com' } }) })).text).toContain('cannot be set');
     expect((await probe({ target: local({ body: { q: 'hi' } }) })).text).toContain('no $INPUT');
     expect(seen).toHaveLength(0);
@@ -484,21 +497,23 @@ describe('secrets', () => {
 });
 
 describe('who has it', () => {
-  test("the hub's own keys read as not set, and a member reads none", async () => {
+  test('only a secret or variable named for a target is read, and a member reads none', async () => {
     const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
-    process.env.LLM_PROBE_TEST_KEY = 'app-key-1';
-    process.env.CONCLAVE_TEST_TOKEN = 'hub-key-1';
+    const env = { TARGET_PROBE_TEST: 'app-key-1', PROBE_TEST_KEY: 'own-key-1', CONCLAVE_TEST_TOKEN: 'hub-key-1' };
+    Object.assign(process.env, env);
     try {
       const own = t.engine.getSession((await t.engine.createSession({ title: 's', cwd: t.cwd })).id)!;
-      const read = (s: Session, name: string) => new EngineToolHost(t.engine, { session: s } as never).targetSecret('env', name);
-      expect(read(own, 'LLM_PROBE_TEST_KEY')).toBe('app-key-1');
-      expect(read(own, 'CONCLAVE_TEST_TOKEN')).toBeUndefined();
+      const read = (s: Session, kind: 'env' | 'secret', name: string) => new EngineToolHost(t.engine, { session: s } as never).targetSecret(kind, name);
+      expect(Object.keys(env).map((n) => read(own, 'env', n))).toEqual(['app-key-1', undefined, undefined]);
+      // the callback server's token, a deploy webhook, the owner's own, and names that only look like it
+      const names = ['target.app-key', 'interactsh.oast.example.com', 'deploy.webhook', 'app-key', 'targets', 'my.target.key'];
+      for (const n of names) t.engine.config.setSecret('values', n, `value of ${n}`);
+      expect(names.map((n) => read(own, 'secret', n))).toEqual(['value of target.app-key', ...names.slice(1).map(() => undefined)]);
       const alice = t.engine.people.create({ name: 'alice' });
       const hers = t.engine.getSession((await t.engine.createSession({ kind: 'chat', cwd: t.cwd }, alice.id)).id)!;
-      expect(read(hers, 'LLM_PROBE_TEST_KEY')).toBeUndefined();
+      expect([read(hers, 'env', 'TARGET_PROBE_TEST'), read(hers, 'secret', 'target.app-key')]).toEqual([undefined, undefined]);
     } finally {
-      delete process.env.LLM_PROBE_TEST_KEY;
-      delete process.env.CONCLAVE_TEST_TOKEN;
+      for (const n of Object.keys(env)) delete process.env[n];
       await t.close();
     }
   });

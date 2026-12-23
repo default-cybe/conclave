@@ -57,7 +57,13 @@ export async function newRegistration(server: string): Promise<DnsRegistration> 
   return { server, id: pick(XID, 20), secret: randomUUID(), privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }) as string };
 }
 
-async function ask(r: DnsRegistration, path: string, token: string | undefined, init: RequestInit = {}): Promise<string> {
+/** How to reach one server: what may be connected to is the caller's to check (callback-desk.ts access). */
+export interface Access {
+  fetch: typeof fetch;
+  token?: string;
+}
+
+async function ask(r: DnsRegistration, path: string, { fetch, token }: Access, init: RequestInit = {}): Promise<string> {
   const res = await fetch(`${r.server}${path}`, {
     ...init,
     headers: { 'content-type': 'application/json', ...(token ? { authorization: token } : {}) },
@@ -76,15 +82,15 @@ async function ask(r: DnsRegistration, path: string, token: string | undefined, 
   throw new Error(`it answered ${res.status}`);
 }
 
-export async function register(r: DnsRegistration, token?: string): Promise<void> {
+export async function register(r: DnsRegistration, access: Access): Promise<void> {
   const pem = createPublicKey(r.privateKey).export({ type: 'spki', format: 'pem' }) as string;
-  const text = await ask(r, '/register', token, { method: 'POST', body: JSON.stringify({ 'public-key': Buffer.from(pem).toString('base64'), 'secret-key': r.secret, 'correlation-id': r.id }) });
+  const text = await ask(r, '/register', access, { method: 'POST', body: JSON.stringify({ 'public-key': Buffer.from(pem).toString('base64'), 'secret-key': r.secret, 'correlation-id': r.id }) });
   // any web server answers 200 to something
   if (!/registration successful/i.test(text)) throw new Error('it does not answer like an Interactsh server');
 }
 
-export async function poll(r: DnsRegistration, token?: string): Promise<Interaction[]> {
-  const body = JSON.parse(await ask(r, `/poll?id=${r.id}&secret=${r.secret}`, token)) as { data?: string[] | null; aes_key?: string };
+export async function poll(r: DnsRegistration, access: Access): Promise<Interaction[]> {
+  const body = JSON.parse(await ask(r, `/poll?id=${r.id}&secret=${r.secret}`, access)) as { data?: string[] | null; aes_key?: string };
   if (!body.data?.length || !body.aes_key) return [];
   const key = privateDecrypt({ key: r.privateKey, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, Buffer.from(body.aes_key, 'base64'));
   return body.data.map((d) => decrypt(key, d)).filter((x): x is Interaction => !!x);
