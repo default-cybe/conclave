@@ -4,9 +4,9 @@
  * repository names, which git would run for the hub.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { createSecurityProject } from '../../src/security/project-desk';
 import { bwrapPath } from '../../src/security/sandbox';
 import { identifyFolder } from '../../src/projects/identity';
@@ -25,8 +25,8 @@ describe.skipIf(!bwrapPath())('a hunt cannot get out through the hub', () => {
     t = await startTestEngine({ script: [[{ text: 'fallback' }]], approve: 'deny' });
     const agentFor = t.engine.agentFor.bind(t.engine);
     t.engine.agentFor = (s: Session) => (guarded.has(s.id) ? { ...agentFor(s), recipes: ['scope-guard'] } : agentFor(s));
-    // not under /tmp, which the sandbox replaces
-    base = mkdtempSync(join(resolve(import.meta.dir, '../../../..'), '.sbx-'));
+    // not under /tmp, which the sandbox replaces, nor in this checkout: a hunt may not be inside a repository
+    base = realpathSync(mkdtempSync(join(homedir(), '.sbx-')));
     mkdirSync(join(base, 'out'));
   });
   afterAll(async () => {
@@ -129,6 +129,24 @@ echo '*.txt filter=t diff=t' > .gitattributes; echo two > a.txt`);
     await expect(createSecurityProject(t.engine, 'owner', { name: 'home', device: 'local', cwd: '~' })).rejects.toThrow('A hunt needs a folder of its own');
     expect((await start(homedir())).cwd).toBe(homedir());
     expect((await start(join(base, 'fine'), { security: true })).cwd).toBe(join(base, 'fine'));
+  });
+
+  test('a hunt inside another repository is refused: new, switched on, moved there, through a link, or as a project', async () => {
+    const start = (cwd: string, security: boolean) => t.engine.createSession({ cwd, ...(security ? { chat: { security: true } } : {}) } as never, undefined, { byPerson: true });
+    const repo = join(base, 'app');
+    mkdirSync(join(repo, 'sub'), { recursive: true });
+    Bun.spawnSync(['git', 'init', '-q', repo]);
+    symlinkSync(join(repo, 'sub'), join(base, 'link'));
+    const why = `is inside the repository at ${repo}`;
+    for (const cwd of [join(repo, 'sub'), join(repo, 'new', 'hunt'), join(base, 'link')]) await expect(start(cwd, true)).rejects.toThrow(why);
+    await expect(createSecurityProject(t.engine, 'owner', { name: 'in', device: 'local', cwd: join(repo, 'sub') })).rejects.toThrow(why);
+    const plain = await start(join(repo, 'sub'), false);
+    expect(() => t.engine.updateSession(plain.id, { chat: { security: true } } as never)).toThrow(why);
+    expect(t.engine.getSession(plain.id)?.chat?.security).toBeUndefined();
+    // a repository may be a hunt itself, and an ordinary change to a hunt asks nothing
+    const own = await start(repo, true);
+    expect(() => t.engine.updateSession(own.id, { cwd: join(repo, 'sub') })).toThrow(why);
+    expect(t.engine.updateSession(own.id, { title: 'renamed' }).title).toBe('renamed');
   });
 
   test('a hunt folder is not trusted, so its own settings start nothing', async () => {

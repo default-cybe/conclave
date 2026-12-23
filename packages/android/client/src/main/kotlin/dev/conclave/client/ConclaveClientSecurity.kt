@@ -2,6 +2,8 @@ package dev.conclave.client
 
 import dev.conclave.client.model.MailAccount
 import dev.conclave.client.model.MailAccounts
+import dev.conclave.client.model.SecurityBug
+import dev.conclave.client.model.SecurityBugList
 import dev.conclave.client.model.SecurityLogin
 import dev.conclave.client.model.SecurityLoginInput
 import dev.conclave.client.model.SecurityProject
@@ -16,6 +18,9 @@ import dev.conclave.client.model.SecurityProjectPatch
 /** The account's own projects, last worked in first, archived ones among them. */
 suspend fun ConclaveClient.securityProjects(): List<SecurityProjectItem> =
     get(p("api", "security", "projects"), SecurityProjectList.serializer()).items
+
+/** The Bug dashboard's list: every bug of the account. */
+suspend fun ConclaveClient.bugs(): List<SecurityBug> = get(p("api", "bugs"), SecurityBugList.serializer()).items
 
 suspend fun ConclaveClient.securityProject(id: String): SecurityProjectDetail =
     get(p("api", "security", "projects", id), SecurityProjectDetail.serializer())

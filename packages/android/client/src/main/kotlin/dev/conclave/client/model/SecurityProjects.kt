@@ -114,9 +114,17 @@ data class SecurityBug(
     val cvss: Double? = null,
     val cwe: String = "",
     val ref: String = "",
+    /** https only, or ''. */
+    val url: String = "",
+    /** YYYY-MM-DD, or ''. */
+    val reportedAt: String = "",
     val reward: String = "",
     val note: String = "",
 )
+
+/** GET /api/bugs: the caller's own. */
+@Serializable
+data class SecurityBugList(val items: List<SecurityBug> = emptyList())
 
 /** GET /api/security/projects/:id. [tests], [retests] and [logins] are null from a hub that does not send them. */
 @Serializable

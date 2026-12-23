@@ -16,6 +16,12 @@ extension ConclaveClient {
         return try await send("PATCH", ["api", "review", "findings", messageId], patch)
     }
 
+    /// The Bug dashboard's list: every bug of the account. An older hub answers 404.
+    public func bugs() async throws -> [SecurityBug] {
+        let l: SecurityBugList = try await get(["api", "bugs"])
+        return l.items
+    }
+
     // MARK: Security projects; an older hub answers 404 to all of them
 
     public func securityProjects() async throws -> [SecurityProjectItem] {

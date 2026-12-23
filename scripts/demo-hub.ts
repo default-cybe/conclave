@@ -1255,6 +1255,15 @@ return await agent('Write a failing test for each finding:\\n' + found.filter(Bo
     },
   });
 
+  // the Bug dashboard: a long title, a bug with everything filled in, and one with only what must be there
+  const { BugStore } = await import('../packages/core/src/review/bugs.ts');
+  new BugStore(engine.repos.db, 'owner').save([
+    { title: 'Login sends users to any site', target: 'fernway-web', status: 'to-report', severity: 'medium', cwe: 'CWE-601', note: 'Proved on the lab build. The live app is not checked yet.' },
+    { title: 'Template preview runs code from a shared workspace before the person opening it has agreed to trust it', target: 'Globex Studio', vendor: 'Globex', status: 'reported', severity: 'critical', cvss: 9.6, cwe: 'CWE-94', ref: 'GLX-20417', url: 'https://globex.example/reports/20417', reportedAt: '2026-10-12', note: 'Triage asked for a second machine. Sent a video.' },
+    { title: 'Any viewer reads another tenant invoice', target: 'Acme Invoices', vendor: 'Acme', status: 'accepted', severity: 'high', cvss: 7.7, cwe: 'CWE-639', ref: 'ACME-31', reportedAt: '2026-10-02', reward: '$1,500' },
+    { title: 'Export link never expires', target: 'Initech Portal', status: 'closed' },
+  ]);
+
   // MCP servers for Connectors: the hub's own MCP endpoint (connected) and github (off)
   await api.addMcpServer('conclave', { type: 'http', url: `${hub}/mcp`, headers: { authorization: `Bearer ${token}` } }).catch((err) => console.error(`demo: no conclave MCP server (${(err as Error).message})`));
   await api.addMcpServer('github', { command: 'github-mcp-server', args: ['stdio'], enabled: false }).catch((err) => console.error(`demo: no github MCP server (${(err as Error).message})`));

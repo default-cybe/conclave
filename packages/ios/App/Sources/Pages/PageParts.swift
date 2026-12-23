@@ -205,7 +205,7 @@ struct ErrorBox: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(message).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true)
-            Button("Try again", action: retry).buttonStyle(CVButton(look: .outline))
+            Button("Try again", action: retry).buttonStyle(CVButton(look: .outline, height: 44))
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)

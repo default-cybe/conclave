@@ -2,7 +2,6 @@ package dev.conclave.client.logic
 
 import dev.conclave.client.model.ReviewRow
 import dev.conclave.client.model.ReviewSurface
-import dev.conclave.client.model.SecurityBug
 import dev.conclave.client.model.SecurityLoginInput
 import dev.conclave.client.model.SecurityProjectDetail
 import dev.conclave.client.model.SecurityRetest
@@ -189,30 +188,6 @@ object SecurityProjects {
         "waiting_reset" -> "paused" to StateTone.WARN
         "error" -> "error" to StateTone.FAULT
         else -> null
-    }
-
-    // ------------------------------------------------------------ bugs
-
-    private val BUG_STATUSES = listOf("to-report", "reported", "accepted", "fixed", "duplicate", "closed", "parked")
-    private val BUG_SEVERITIES = listOf("critical", "high", "medium", "low", "unknown")
-
-    /** By where the report stands, then worst first. */
-    fun bugs(list: List<SecurityBug>): List<SecurityBug> =
-        list.sortedWith(compareBy<SecurityBug> { BUG_STATUSES.indexOf(it.status) }.thenBy { BUG_SEVERITIES.indexOf(it.severity) }.thenByDescending { it.cvss ?: -1.0 })
-
-    fun bugStatus(status: String): Pair<String, StateTone> = when (status) {
-        "to-report" -> "To report" to StateTone.WARN
-        "reported" -> "Reported" to StateTone.SIGNAL
-        "accepted" -> "Accepted" to StateTone.OK
-        "fixed" -> "Fixed" to StateTone.OK
-        else -> status.replaceFirstChar { it.uppercase() } to StateTone.DIM
-    }
-
-    fun severityTone(severity: String): StateTone = when (severity) {
-        "critical" -> StateTone.FAULT
-        "high" -> StateTone.WARN
-        "medium" -> StateTone.NEUTRAL
-        else -> StateTone.DIM
     }
 
     // ------------------------------------------------------------ forms

@@ -164,6 +164,8 @@ fun SidePanel(
     onRoutines: () -> Unit = {},
     inReview: Boolean = false,
     onReview: () -> Unit = {},
+    inBugs: Boolean = false,
+    onBugs: () -> Unit = {},
     inToday: Boolean = false,
     onToday: () -> Unit = {},
     inTasks: Boolean = false,
@@ -264,6 +266,7 @@ fun SidePanel(
                 when (p) {
                     Drawer.Page.MEETINGS -> MeetingsRow(open, selected = inMeetings, onClick = onMeetings)
                     Drawer.Page.REVIEW -> PanelRow("Security desk", selected = inReview, strong = true, onClick = onReview)
+                    Drawer.Page.BUGS -> PanelRow("Bug dashboard", selected = inBugs, strong = true, onClick = onBugs)
                     Drawer.Page.TODAY -> PanelRow("Today", selected = inToday, strong = true, onClick = onToday, leading = {
                         Icon(Icons.Outlined.WbSunny, contentDescription = null, tint = c.fg2, modifier = Modifier.size(20.dp))
                     })

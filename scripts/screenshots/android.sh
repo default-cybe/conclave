@@ -315,6 +315,19 @@ if mkdir -p "$(field home)/.conclave" && touch "$(field home)/.conclave/ui-next"
   await_text Menu 30 || true
 fi
 
+# the Bug dashboard: the list, a bug open, and the list at the phone's large text size.
+# Before the long pass too, so a later failed wait cannot cost these shots
+for t in light dark; do
+  theme "$t"
+  adb shell am force-stop "$pkg"
+  { open_link conclave://bugs && await_text "Search bugs" 30 && sleep 2 && shot "bugs-$t.png" \
+    && await_text "Template preview*" 10 tap && await_text "Open GLX-20417" 10 && sleep 1 && shot "bugs-open-$t.png"; } || true
+done
+theme light
+adb shell settings put system font_scale 1.5 && sleep 3
+{ open_link conclave://bugs && await_text "Search bugs" 30 && sleep 2 && shot bugs-large-text.png; } || true
+adb shell settings put system font_scale 1.0 && sleep 3
+
 for t in light dark; do
   theme "$t"
   # the links below stack screens on top of each other; start fresh
