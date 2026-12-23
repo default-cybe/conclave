@@ -332,6 +332,78 @@ describe('scope guard wiring', () => {
     expect(await scopeGuardCheck(h, pre('lead', 'WebFetch', { url: 'https://docs.python.org/' }))).toMatchObject({ permissionDecision: 'ask' });
   });
 
+  describe('Auto-approve unlisted hosts', () => {
+    const UNLISTED = curl('https://docs.example.net/');
+    const setup = (over: { lead?: Partial<Session>; child?: Partial<Session>; member?: boolean; scope?: string } = {}) => {
+      const d = hunt(over.scope);
+      const lead = { ...sess('lead', 'sec-lead', d), permissionMode: 'bypass', chat: { webSearch: true, memory: true, security: true, autoApproveUnlisted: true }, ...over.lead } as Session;
+      const child = { ...sess('child', 'explore', d, 'lead'), permissionMode: 'bypass', ...over.child } as Session;
+      const logged: string[][] = [];
+      const h: ScopeGuardHost = { ...host([lead, child], AGENTS, {}, over.member), audit: (...a) => void logged.push(a) };
+      const ask = async (id: string, input: Record<string, unknown>) => (await scopeGuardCheck(h, pre(id, 'Bash', input)))?.permissionDecision;
+      return { lead, logged, ask };
+    };
+
+    test('off asks; on passes an unlisted host or a variable one, and logs each', async () => {
+      const t = setup({ lead: { chat: { webSearch: true, memory: true, security: true } } });
+      expect(await t.ask('lead', UNLISTED)).toBe('ask');
+      expect(t.logged).toEqual([]);
+      const on = setup();
+      expect(await on.ask('lead', { ...UNLISTED, description: 'Read the docs' })).toBeUndefined();
+      expect(await on.ask('lead', { command: 'curl http://127.0.0.1:$2/' })).toBeUndefined();
+      expect(on.logged).toHaveLength(2);
+      expect(on.logged[0]).toEqual(['lead', 'security.unlisted-host', 'Bash to docs.example.net not asked about: Read the docs']);
+      expect(on.logged[1][2]).toContain('127.0.0.1');
+    });
+
+    test('a host that a variable hides is refused, not asked about: it could be out of scope', async () => {
+      const t = setup();
+      for (const url of ['https://$H/', 'https://admin.$D/', 'https://$1.$2/x', 'https://${H}:8443/', 'https://$H:$P/', 'https://{admin,docs}.acme.com/']) expect([url, await t.ask('lead', { command: `curl ${url}` })]).toEqual([url, 'deny']);
+      expect(await t.ask('lead', { command: 'curl https://docs.example.net/ https://$H/' })).toBe('deny');
+      expect(t.logged).toEqual([]);
+      for (const url of ['http://localhost:${PORT}/', 'https://docs.example.net/$page', 'http://[2001:db8::1]:8080/']) expect([url, await t.ask('lead', { command: `curl ${url}` })]).toEqual([url, undefined]);
+      // off: the card, as before
+      expect(await setup({ lead: { chat: { webSearch: true, memory: true, security: true } } }).ask('lead', { command: 'curl https://$H/' })).toBe('ask');
+    });
+
+    test('out_of_scope is refused, in scope without a grant asks, alone or beside an unlisted host', async () => {
+      const t = setup();
+      for (const extra of ['', ' https://docs.example.net/']) {
+        expect(await t.ask('lead', curl(`https://admin.acme.com/${extra}`))).toBe('deny');
+        expect(await t.ask('lead', curl(`https://app.acme.com/api/me${extra}`))).toBe('ask');
+      }
+      expect(t.logged).toEqual([]);
+    });
+
+    test('the other asks of the guard stay: scope edits, a gateway bypass, an unusable scope file', async () => {
+      const t = setup();
+      expect(await t.ask('lead', { command: 'echo "lab: [x]" >> scope.yaml' })).toBe('ask');
+      expect(await t.ask('lead', { command: 'curl --noproxy "*" https://docs.example.net/' })).toBe('ask');
+      expect(await setup({ scope: 'program: x' }).ask('lead', UNLISTED)).toBe('ask');
+    });
+
+    test('only in bypass mode, for the hunt and for the child that calls', async () => {
+      expect(await setup({ lead: { permissionMode: 'acceptEdits' } }).ask('lead', UNLISTED)).toBe('ask');
+      expect(await setup({ lead: { permissionMode: 'default' } }).ask('child', UNLISTED)).toBe('ask');
+      expect(await setup({ child: { permissionMode: 'default' } }).ask('child', UNLISTED)).toBe('ask');
+    });
+
+    test('a child follows the parent as it is now; its own copy counts for nothing', async () => {
+      const t = setup({ child: { chat: { webSearch: true, memory: true, security: true, autoApproveUnlisted: true } } });
+      expect(await t.ask('child', UNLISTED)).toBeUndefined();
+      delete t.lead.chat!.autoApproveUnlisted;
+      expect(await t.ask('child', UNLISTED)).toBe('ask');
+      t.lead.chat!.autoApproveUnlisted = true;
+      expect(await t.ask('child', UNLISTED)).toBeUndefined();
+    });
+
+    test('untrusted and member sessions still ask', async () => {
+      expect(await setup({ lead: { meta: { untrusted: true } } }).ask('lead', UNLISTED)).toBe('ask');
+      expect(await setup({ child: { meta: { untrusted: true } } }).ask('child', UNLISTED)).toBe('ask');
+      expect(await setup({ member: true }).ask('lead', UNLISTED)).toBe('ask');
+    });
+  });
+
   test('registered on the hook runner, a deny blocks the call', async () => {
     const d = hunt();
     const hooks = new Hooks({});

@@ -416,6 +416,30 @@ describe('Options holds the switches that left the model picker (design review #
     }
   });
 
+  test('Auto-approve unlisted hosts is a row while Security is on, named on the chip when it is on', async () => {
+    const { OptionsChip, optionsChanges } = await import('../src/features/conversation/ComposerParts');
+    const calls: boolean[] = [];
+    const turn = { model: 'anthropic/claude-opus-5-5', security: true, onSecurity: () => {}, onAutoApprove: (on: boolean) => calls.push(on) };
+    const v = await mount(<OptionsChip turn={turn} />);
+    try {
+      expect(v.chip('options')!.textContent).toBe('Security');
+      const menu = await v.open(v.chip('options'));
+      const labels = v.rowLabels(menu);
+      expect(labels.indexOf('Auto-approve unlisted hosts')).toBe(labels.indexOf('Security') + 1);
+      await v.pick(menu, 'Auto-approve unlisted hosts');
+      expect(calls).toEqual([true]);
+    } finally {
+      await v.unmount();
+    }
+    const off = await mount(<OptionsChip turn={{ ...turn, security: false }} />);
+    try {
+      expect(off.rowLabels(await off.open(off.chip('options')))).not.toContain('Auto-approve unlisted hosts');
+    } finally {
+      await off.unmount();
+    }
+    expect(optionsChanges({ turn: { ...turn, autoApprove: true } })).toEqual(['Security', 'Auto-approve']);
+  });
+
   test('Cyber access shows only where the model takes a program', async () => {
     const { OptionsChip, optionsChanges, optionsWords } = await import('../src/features/conversation/ComposerParts');
     const before = useHub.getState().models;

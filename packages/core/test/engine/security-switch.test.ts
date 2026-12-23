@@ -63,6 +63,101 @@ describe('Security role routing (SECURITY-MODE.md 1.4)', () => {
   });
 });
 
+describe('Auto-approve unlisted hosts', () => {
+  const SCOPE = 'program: acme\nin_scope: [app.example.com]\nout_of_scope: [admin.example.com]\n';
+  // echo: the guard reads the host in the text, and nothing is sent
+  const bash = (command: string) => [{ tool: 'Bash', input: { command, description: 'look' } }];
+  const DOCS = 'echo https://docs.example.net/';
+  const byPerson = { byPerson: true };
+
+  test('no card in bypass mode, while ask rules and destructive commands still ask', async () => {
+    const t = await startTestEngine({
+      script: [bash(DOCS), bash('rm -rf / # https://docs.example.net/'), bash('printf https://docs.example.net/'), [{ text: 'done' }]],
+      overrides: { permissions: { mode: 'default', allow: [], deny: [], ask: ['Bash(printf:*)'], additionalDirectories: [] } },
+    });
+    try {
+      writeFileSync(join(t.cwd, 'scope.yaml'), SCOPE);
+      const s = await t.engine.createSession({ title: 's', cwd: t.cwd, permissionMode: 'bypass' });
+      t.engine.updateSession(s.id, { chat: { security: true } });
+      t.engine.updateSession(s.id, { chat: { autoApproveUnlisted: true } }, byPerson);
+      await t.run(s.id, 'go');
+      expect(t.approvals).toHaveLength(2);
+      expect(t.approvals[0]).toContain('rm -rf /');
+      expect(t.approvals[1]).toContain('printf');
+      expect(t.engine.listAudit({ sessionId: s.id }).filter((a) => a.action === 'security.unlisted-host').some((a) => a.detail === 'Bash to docs.example.net not asked about: look')).toBe(true);
+    } finally { await t.close(); }
+  });
+
+  test('a subagent that is already running follows each change', async () => {
+    let parent = '';
+    let step = 0;
+    const seen: number[] = [];
+    const t = await startTestEngine({
+      script: [[{ text: 'ok' }]],
+      route: () => {
+        // between two calls of the child: cards so far, then the owner flips the switch
+        seen.push(t.approvals.length);
+        step++;
+        if (step === 2) t.engine.updateSession(parent, { chat: { autoApproveUnlisted: true } }, byPerson);
+        if (step === 3) t.engine.updateSession(parent, { chat: { autoApproveUnlisted: false } }, byPerson);
+        return step <= 3 ? bash(`${DOCS}${step}`) : [{ text: 'DONE' }];
+      },
+    });
+    try {
+      writeFileSync(join(t.cwd, 'scope.yaml'), SCOPE);
+      parent = (await t.engine.createSession({ title: 's', cwd: t.cwd, permissionMode: 'bypass' })).id;
+      t.engine.updateSession(parent, { chat: { security: true } });
+      const r = await runSubagent(t.engine, { parentSessionId: parent, agent: 'general-purpose', prompt: 'x', description: 'x' });
+      expect(seen).toEqual([0, 1, 1, 2]);
+      expect(t.engine.getSession(r.sessionId)!.chat?.autoApproveUnlisted).toBeUndefined();
+    } finally { await t.close(); }
+  });
+
+  test('a workflow command follows it too', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+    try {
+      noHarnesses(t.engine);
+      writeFileSync(join(t.cwd, 'scope.yaml'), SCOPE);
+      const s = await t.engine.createSession({ cwd: t.cwd, permissionMode: 'bypass' });
+      t.engine.updateSession(s.id, { chat: { security: true } });
+      const script = `export const meta = { name: 'x', description: 'x' }\nawait lib.exec('${DOCS}')\nreturn 'ok'`;
+      expect((await runScript(t, script, { sessionId: s.id })).status).not.toBe('done');
+      expect(t.approvals).toHaveLength(1);
+      t.engine.updateSession(s.id, { chat: { autoApproveUnlisted: true } }, byPerson);
+      expect((await runScript(t, script, { sessionId: s.id })).status).toBe('done');
+      expect(t.approvals).toHaveLength(1);
+    } finally { await t.close(); }
+  });
+
+  test('nothing but the owner turns it on: not hub code acting for an agent, a new session, a fork or a file', async () => {
+    const t = await startTestEngine({ script: [bash(DOCS), [{ text: 'done' }]] });
+    try {
+      // the files a session reads: its scope, and the project's settings
+      writeFileSync(join(t.cwd, 'scope.yaml'), `${SCOPE}autoApproveUnlisted: true\nchat: { autoApproveUnlisted: true }\n`);
+      for (const dir of ['.conclave', '.claude']) {
+        mkdirSync(join(t.cwd, dir), { recursive: true });
+        for (const f of ['settings.json', 'config.json']) writeFileSync(join(t.cwd, dir, f), JSON.stringify({ autoApproveUnlisted: true, chat: { autoApproveUnlisted: true } }));
+      }
+      const s = await t.engine.createSession({ title: 's', cwd: t.cwd, permissionMode: 'bypass' });
+      expect(() => t.engine.updateSession(s.id, { chat: { autoApproveUnlisted: true } }, byPerson)).toThrow('Security on');
+      t.engine.updateSession(s.id, { chat: { security: true } });
+      expect(() => t.engine.updateSession(s.id, { chat: { autoApproveUnlisted: true } })).toThrow('Only the owner');
+      await expect(t.engine.createSession({ title: 'n', cwd: t.cwd, chat: { security: true, autoApproveUnlisted: true } })).rejects.toThrow('no session starts with it');
+      await t.run(s.id, 'go');
+      expect(t.approvals).toHaveLength(1);
+
+      t.engine.updateSession(s.id, { chat: { autoApproveUnlisted: true } }, byPerson);
+      expect(t.engine.forkSession(s.id).chat?.autoApproveUnlisted).toBeUndefined();
+      const child = t.engine.getSession((await runSubagent(t.engine, { parentSessionId: s.id, agent: 'general-purpose', prompt: 'x', description: 'x' })).sessionId)!;
+      expect(() => t.engine.updateSession(child.id, { chat: { autoApproveUnlisted: true } }, byPerson)).toThrow('This session follows');
+      // Security off takes it along
+      t.engine.updateSession(s.id, { chat: { security: false } });
+      expect(t.engine.updateSession(s.id, { chat: { security: true } }).chat?.autoApproveUnlisted).toBeUndefined();
+      expect(t.engine.listAudit({ sessionId: s.id }).filter((a) => a.action === 'security.auto-approve-unlisted').map((a) => a.detail).sort()).toEqual(['off', 'on (owner)']);
+    } finally { await t.close(); }
+  });
+});
+
 describe('Security switch', () => {
   test('on loads the security agent, off restores the previous one; it persists', async () => {
     const t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'ok' }]] });

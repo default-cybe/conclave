@@ -123,6 +123,18 @@ test('its own rate limit answers the same for a known and an unknown token, and 
   expect((await cb(`/${id}`)).status).toBe(200);
 });
 
+test('Auto-approve unlisted hosts: the owner sets it over the API, a member or nobody does not', async () => {
+  const s = await engine.createSession({ title: 'switch', cwd: join(root, 'switch'), chat: { security: true } } as never);
+  const hers = await engine.createSession({ kind: 'chat' } as never, engine.people.list().find((p) => p.name === 'alice')!.id);
+  const patch = (id: string, token?: string) => fetch(`${running.url}/api/sessions/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ chat: { security: true, autoApproveUnlisted: true } }) });
+  expect((await patch(s.id)).status).toBe(401);
+  expect((await patch(s.id, alice)).status).toBe(404);
+  expect((await patch(hers.id, alice)).status).toBe(403);
+  expect(engine.getSession(s.id)!.chat?.autoApproveUnlisted).toBeUndefined();
+  expect((await patch(s.id, OWNER)).status).toBe(200);
+  expect(engine.getSession(s.id)!.chat?.autoApproveUnlisted).toBe(true);
+});
+
 test("the project route is the owner's own, needs a sign-in and only reads", async () => {
   const id = await plant();
   await cb(`/${id}/late`);

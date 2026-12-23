@@ -182,7 +182,7 @@ import { DEFAULT_LANE, detectLanes, isLane, LANES, laneLabel, laneOf, type Sessi
 import { ensureHuntFolder, SECURITY_AGENT } from '../security/workspace';
 import { huntFolderProblem } from '../session/hunt-folders';
 import { huntFolderOf } from '../machine/hunt-folders';
-import { markHuntOf } from '../session/scope-guard';
+import { guardAnchor, markHuntOf } from '../session/scope-guard';
 import { callbacksOf } from '../security/callback-desk';
 import { projectBlock, sessionProject } from '../security/project-desk';
 import { SecurityProjects } from '../security/projects';
@@ -649,6 +649,7 @@ export class Engine implements EngineApi {
     } catch (err) {
       throw new EngineError(400, (err as Error).message);
     }
+    if (chat?.autoApproveUnlisted) throw new EngineError(400, 'Turn on Auto-approve unlisted hosts once the session exists; no session starts with it.');
     // a chat uses the chat agent (when it is installed) and runs on the hub: it has no files or devices
     // Security on at the start (the Security start mode) starts the security agent unless one is named
     const agent = input.agent ?? (isChat && this.extensions.agent(CHAT_AGENT) ? CHAT_AGENT : chat?.security && this.agentNamed(SECURITY_AGENT, undefined, acct) ? SECURITY_AGENT : (prefs.defaultAgent ?? cfg.defaultAgent));
@@ -782,7 +783,7 @@ export class Engine implements EngineApi {
     }
   }
 
-  updateSession(id: string, patch: SessionPatch, opts: { quiet?: boolean } = {}): Session {
+  updateSession(id: string, patch: SessionPatch, opts: { quiet?: boolean; byPerson?: boolean } = {}): Session {
     const s = this.requireSession(id);
     if (patch.device && patch.device !== s.device && patch.device !== 'local' && this.repos.devices.accountOf(patch.device) !== this.accountOf(s)) throw new EngineError(404, `Device ${patch.device} not found`);
     if (patch.taskId && (this.repos.tasks.get(patch.taskId)?.accountId ?? OWNER_ID) !== this.accountOf(s)) throw new EngineError(404, 'Task not found');
@@ -804,6 +805,16 @@ export class Engine implements EngineApi {
       const pinTo = patch.model ?? s.model;
       if (chat.sameModel && !s.chat?.sameModel && isMember(acct) && !memberCanUse(this, acct, pinTo)) throw new EngineError(400, `Same model for all work needs a model your account may use; ${pinTo} is not one.`);
     }
+    // Auto-approve unlisted hosts (session/scope-guard.ts): the owner's own hand on the session that holds the hunt, never code acting for an agent
+    if (patch.chat?.autoApproveUnlisted !== undefined && patch.chat.autoApproveUnlisted !== !!s.chat?.autoApproveUnlisted) {
+      if (!opts.byPerson || isMember(this.accountOf(s))) throw new EngineError(403, 'Only the owner can change Auto-approve unlisted hosts, from the app.');
+      if (patch.chat.autoApproveUnlisted) {
+        if (!chat?.security) throw new EngineError(400, 'Auto-approve unlisted hosts is for a session with Security on.');
+        const top = guardAnchor(this, s);
+        if (top && top.id !== id) throw new EngineError(400, `This session follows "${top.title}". Change Auto-approve unlisted hosts there.`);
+      }
+    }
+    if (!!chat?.autoApproveUnlisted !== !!s.chat?.autoApproveUnlisted) this.audit(id, 'security.auto-approve-unlisted', chat?.autoApproveUnlisted ? 'on (owner)' : 'off');
     const next: Session = {
       ...s,
       ...('title' in patch ? { title: patch.title! } : {}),
@@ -1001,6 +1012,8 @@ export class Engine implements EngineApi {
     const fork: Session = { ...s, id: newId('ses'), title: `${s.title} (fork)`, parentId: s.parentId, createdAt: now, updatedAt: now, status: 'idle', external: undefined };
     // a fork of the assistant home thread is a normal session: the account keeps one home
     if (fork.meta?.home) fork.meta = { ...fork.meta, home: undefined };
+    // the owner turned it on for the original only
+    if (fork.chat?.autoApproveUnlisted) fork.chat = { ...fork.chat, autoApproveUnlisted: undefined };
     const msgs = this.repos.messages.list(id).filter((m) => fromSeq === undefined || m.seq <= fromSeq);
     // new ids in the fork; a second opinion keeps pointing at its reply's copy
     const ids = new Map(msgs.map((m) => [m.id, newId('msg')]));
