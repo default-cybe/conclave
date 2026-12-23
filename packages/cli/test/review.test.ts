@@ -133,6 +133,7 @@ describe('conclave review', () => {
     const f = fake([row({ severity: 'high', status: 'fixed' }), row({ severity: 'high', status: 'dismissed', statusReason: 'by design' })]);
     expect(await run(f.api, ['--fail-on', 'low'])).toBe(0);
     expect(stdout).toContain('dismissed');
+    stdout = '';
     await run(f.api, ['--sarif']);
     expect(JSON.parse(stdout).runs[0].results).toEqual([]);
   });
