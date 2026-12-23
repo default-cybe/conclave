@@ -23,7 +23,7 @@ like `## [0.4.16] - 2026-10-24`.
 - Eight more LLM probe families, run when you name them.
 
 ### Changed
-- A web finding counts as confirmed only with answered requests of that run that the hub itself recorded, or a file of request pairs in the hunt folder. A lead is ruled out only when three runs and every control held, so a refused request rules nothing out.
+- A web finding counts as confirmed only when the hub itself recorded three requests of that run on the finding's route, as its test account and with its marker. A lead is ruled out only when three runs and every control held, so a refused request rules nothing out.
 - Copies of one web bug take one place in a hunt, so they no longer push another bug over the limit. Each lead has its own evidence file.
 - A request an approved grant covers runs without another question. DELETE, raw bytes and lab hosts still ask.
 - `conclave review --fail-on` and `--sarif` leave out fixed and dismissed findings.

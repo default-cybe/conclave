@@ -669,8 +669,8 @@ export function browserTools(manager: BrowserManager): Tool[] {
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['start', 'stop', 'list'], description: 'start begins a new recording, stop ends it and keeps its list, list shows the endpoints so far.' },
-        role: { type: 'string', description: 'With start: whose login the browser has, such as tenantA. Call start again with the next role after you switch logins.' },
+        action: { type: 'string', enum: ['start', 'stop', 'list'], description: 'start begins a new recording, or goes on with a stopped one when you name a role, stop ends it and keeps its list, list shows the endpoints so far.' },
+        role: { type: 'string', description: 'With start: whose login the browser has, such as tenantA. For the next role call stop, switch logins, then start with that role: the same recording goes on.' },
         // not "target": the scope guard reads that field as a host
         folder: { type: 'string', description: 'With list: the folder under targets/ to write endpoints.json in.' },
         client: { type: 'boolean', description: 'With folder: also write openapi.json, api_client.ts and api_client.py, over any earlier ones. The clients read credentials from environment variables.' },
@@ -690,11 +690,13 @@ export function browserTools(manager: BrowserManager): Tool[] {
       if (input.action === 'start') {
         if (input.role !== undefined && !LABEL.test(input.role)) return { content: 'role must be a short label of letters, digits, dots, dashes or spaces.', isError: true };
         if (rec?.on) {
-          if (!input.role || !rec.traffic) return { content: 'Already recording. Browse, then call list.' };
-          // what the last role did is still being read
-          await rec.settled();
+          if (!input.role || !rec.traffic || rec.traffic.role === input.role) return { content: 'Already recording. Browse, then call list.' };
+          return { content: `Still recording${rec.traffic.role ? ` as ${rec.traffic.role}` : ''}. Call stop, switch the browser to ${input.role}, then call start again. What was browsed as ${input.role} before the stop is under the wrong role: browse it again.`, isError: true };
+        }
+        if (rec?.traffic && input.role) {
           rec.traffic.role = input.role;
-          return { content: `Still recording, now as ${input.role}.` };
+          rec.on = true;
+          return { content: `Recording goes on, now as ${input.role}.` };
         }
         const gate = await ctx.host?.huntGate?.();
         const traffic = gate && !('refused' in gate) ? new BrowserTraffic(gate, input.role) : undefined;

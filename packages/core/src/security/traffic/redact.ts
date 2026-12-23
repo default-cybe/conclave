@@ -28,7 +28,9 @@ const SECRET_WORDS = new Set(['pass', 'pwd', 'pin', 'otp', 'totp', 'auth', 'sid'
 /** token_type and session_count describe a secret; they do not hold one. */
 const DESCRIBES = new Set(['type', 'expires', 'expiry', 'expiration', 'ttl', 'count', 'length', 'limit', 'field', 'name', 'status', 'required', 'enabled', 'algorithm', 'method', 'url', 'uri', 'endpoint', 'at', 'in']);
 const OPEN_HEADERS = /^(?:access-control-.*|www-authenticate|idempotency-key|sec-.*)$/i;
-const TYPED = /passw|passphrase|passcode|^(?:pass|pwd|pin|otp|totp)$/;
+/** verificationCode, sms_code, backupCodes: not a bare code, which is mostly an error's. */
+const CODE = /(?:verif(?:y|ication)|confirm(?:ation)?|security|auth\w*|login|signin|sms|email|phone|otp|mfa|2fa|twofactor|onetime|recovery|backup|reset|access|device)codes?$/;
+const TYPED = new RegExp(`passw|passphrase|passcode|^(?:pass|pwd|pin|otp|totp)$|${CODE.source}`);
 
 export const wordsOf = (name: string) => name.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z\d]+/).filter(Boolean);
 
@@ -36,7 +38,8 @@ export const wordsOf = (name: string) => name.replace(/([a-z\d])([A-Z])/g, '$1 $
 export function secretName(name: string): boolean {
   const words = wordsOf(name);
   if (!words.length || DESCRIBES.has(words[words.length - 1])) return false;
-  return SECRET_JOINED.test(words.join('')) || words.some((w) => SECRET_WORDS.has(w));
+  const joined = words.join('');
+  return SECRET_JOINED.test(joined) || CODE.test(joined) || words.some((w) => SECRET_WORDS.has(w));
 }
 
 export function secretHeader(name: string): boolean {

@@ -127,6 +127,8 @@ export interface TestEngine {
   close(): Promise<void>;
 }
 
+type Routed = Step | number | { status: number; error?: string; type?: string; delayMs?: number } | undefined;
+
 export interface TestEngineOptions {
   script: Step[];
   /**
@@ -135,7 +137,7 @@ export interface TestEngineOptions {
    * answer with that HTTP status. Use it when parent and subagent requests
    * interleave.
    */
-  route?: (body: RequestBody, text: string, provider: string) => Step | number | { status: number; error?: string; type?: string; delayMs?: number } | undefined;
+  route?: (body: RequestBody, text: string, provider: string) => Routed | Promise<Routed>;
   /** Reply for chore requests (no tools). A number answers with that HTTP status. Default: text "ok". */
   chore?: (body: RequestBody, text: string) => Step | number | undefined;
   hooks?: (t: { hook: TestEngine['hook'] }) => HooksConfig;
@@ -196,7 +198,8 @@ export async function startTestEngine(opts: TestEngineOptions): Promise<TestEngi
       requests.push(text);
       keys.push(req.headers.get('x-api-key') ?? req.headers.get('authorization') ?? '');
       requestProviders.push(provider);
-      const routedReply = opts.route?.(body, text, provider);
+      const reply = opts.route?.(body, text, provider);
+      const routedReply = reply instanceof Promise ? await reply : reply;
       if (typeof routedReply === 'number') return failWith(routedReply);
       if (routedReply && 'status' in routedReply) {
         if (routedReply.delayMs) await Bun.sleep(routedReply.delayMs);

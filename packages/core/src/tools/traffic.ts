@@ -69,7 +69,7 @@ export class BrowserTraffic {
     public role?: string,
   ) {}
 
-  add(x: { method: string; url: string; headers: Record<string, string>; body?: string; status?: number; responseHeaders?: Record<string, string>; responseBody?: string; at?: string; ms?: number; hide?: string[] }): void {
+  add(x: { method: string; url: string; headers: Record<string, string>; body?: string; status?: number; responseHeaders?: Record<string, string>; responseBody?: string; at?: string; ms?: number; role?: string; hide?: string[] }): void {
     // a WebSocket has no answer to compare
     if (!x.status) return;
     const pairs = (h: Record<string, string> = {}): RawExchange['requestHeaders'] =>
@@ -77,7 +77,7 @@ export class BrowserTraffic {
     this.waiting.push({
       source: 'browser',
       at: x.at,
-      ...(this.role ? { label: this.role } : {}),
+      ...(x.role ? { label: x.role } : {}),
       method: x.method,
       url: x.url,
       requestHeaders: pairs(x.headers),

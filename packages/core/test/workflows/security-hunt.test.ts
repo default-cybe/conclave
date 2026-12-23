@@ -20,10 +20,10 @@ import { ReviewNotes } from '../../src/review/notes';
 import { SecurityProjects } from '../../src/security/projects';
 import { GRANTS_KV, type ScopeGrant } from '../../src/security/scope';
 import { SecurityTests } from '../../src/security/tests';
-import { TrafficStore } from '../../src/security/traffic/store';
+import { TrafficStore, type RawExchange } from '../../src/security/traffic/store';
 
 let t: TestEngine;
-let answers: Array<[string, (body: RequestBody) => Step | number | undefined]> = [];
+let answers: Array<[string, (body: RequestBody) => Step | number | undefined | Promise<Step>]> = [];
 const so = (input: Record<string, unknown>) => (body: RequestBody): Step => (afterToolResult(body) ? [{ text: 'done' }] : [{ tool: 'StructuredOutput', input }]);
 const done = (): Step => [{ text: 'done' }];
 
@@ -70,7 +70,7 @@ const PASS = [1, 2, 3].map((i) => ({ label: `Run ${i} of 3`, detail: 'tenantA go
 const CONTROLS = [{ label: 'Own object', detail: 'tenantA reads its own, 200', pass: true }, { label: 'Forbidden sibling', detail: '/members 403', pass: true }];
 
 /** Scripted roles. validate(lead title, marker, prompt) answers for the validator and may write RESULT.txt like the real one. */
-function roles(dir: string, leads: Array<Record<string, unknown>>, validate: (title: string, marker: string) => Record<string, unknown> | null) {
+function roles(dir: string, leads: Array<Record<string, unknown>>, validate: (title: string, marker: string) => Record<string, unknown> | null | Promise<Record<string, unknown>>) {
   let hunts = 0;
   answers = [
     ['Load the hunt memory', so({ known: [], parked: [], notes: 'two tenants' })],
@@ -82,12 +82,12 @@ function roles(dir: string, leads: Array<Record<string, unknown>>, validate: (ti
     ['Refute this lead', so(HOLDS)],
     [
       'Run the lane oracle',
-      (body) => {
+      async (body) => {
         if (afterToolResult(body)) return done();
         const p = firstUserText(body);
         const marker = /CANARY-[a-z0-9]+/i.exec(p)?.[0] ?? '';
         const title = leads.find((l) => p.includes(String(l.title)))?.title as string;
-        const v = validate(title, marker);
+        const v = await validate(title, marker);
         return v ? so(v)(body) : [{ text: 'could not run it' }];
       },
     ],
@@ -98,15 +98,20 @@ function roles(dir: string, leads: Array<Record<string, unknown>>, validate: (ti
   return {
     result: (marker: string) => {
       writeFileSync(join(dir, 'findings', 'acme-hunt', 'RESULT.txt'), `# run 1 of 3\nGET /api/v2/invoices/inv_b HTTP/1.1\n\n200 ${marker}\n`);
-      writeFileSync(join(dir, 'findings', 'acme-hunt', 'pairs.har'), '{"log":{"entries":[]}}');
     },
   };
 }
 
-/** Exchanges in the hunt's store: x1, x2 and so on, one per time given. */
-const stored = (dir: string, times: string[], status = 200) =>
-  new TrafficStore(dir, join(dir, 'findings', 'acme-traffic')).add(times.map((at) => ({ source: 'send', at, method: 'GET', url: 'https://app.acme.example/api/v2/invoices/inv_b', requestHeaders: [], status, responseHeaders: [], ms: 5 })));
-const LATER = '2099-01-01T00:00:00.000Z';
+/** What HttpSend stores for a proof: requests of tenantA with the marker. Returns their ids, as a validator cites them. */
+async function sent(dir: string, marker: string, over: Partial<RawExchange> & { path?: string } = {}, n = 3) {
+  const { path = '/api/v2/invoices/inv_b', ...rest } = over;
+  const one: RawExchange = { source: 'send', label: 'tenantA', method: 'GET', url: `https://app.acme.example${path}`, requestHeaders: [['Authorization', 'Bearer tenant-a-login-1'], ['X-Canary', marker]], status: 200, responseHeaders: [], ms: 5, ...rest };
+  return (await new TrafficStore(dir, join(dir, 'findings', 'acme-traffic')).add(Array.from({ length: n }, () => one))).map((x) => x.id).join(', ');
+}
+const READ = 'GET /api/v2/invoices/{id}';
+const PATCH = 'PATCH /api/v2/invoices/{id}';
+/** A proof of a write: three by tenantA, and the read by tenantB. */
+const wrote = async (dir: string, marker: string) => `${await sent(dir, marker, { method: 'PATCH' })}, ${await sent(dir, marker, { label: 'tenantB' }, 1)}`;
 
 async function hunt(dir: string, args: Record<string, unknown>, opts: { unattended?: boolean; security?: boolean } = {}) {
   const svc = svcOf(t.engine);
@@ -295,9 +300,9 @@ test('no grant parks the lead as partial; an unattended run goes on and stays la
 
 test('one grant covers two leads on the target; it is capped by the scope and stored for the scope guard', async () => {
   const dir = huntFolder();
-  const r = roles(dir, [LEAD1, LEAD2], (_title, marker) => {
+  const r = roles(dir, [{ ...LEAD1, entry: READ }, { ...LEAD2, entry: PATCH }], async (title, marker) => {
     r.result(marker);
-    return { reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs: 'findings/acme-hunt/pairs.har', requests: 6, on: 'app.acme.example' };
+    return { reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs: await (title === LEAD1.title ? sent : wrote)(dir, marker), requests: 6, on: 'app.acme.example' };
   });
   const approvals = t.approvals.length;
   const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' });
@@ -331,11 +336,11 @@ test('the web lane tests by family inside the budget, tests late routes, and rec
   const nothing = { tests: [], leads: [], routes: [], requests: 2 };
   answers.unshift(
     // roles() knows only the hunters' leads, and this one comes from a live tester
-    ['Run the lane oracle', (body) => {
+    ['Run the lane oracle', async (body) => {
       if (afterToolResult(body)) return done();
       const marker = /CANARY-[a-z0-9]+/i.exec(firstUserText(body))![0];
       r.result(marker);
-      return so({ reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs: 'findings/acme-hunt/pairs.har', requests: 6 })(body);
+      return so({ reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs: await sent(dir, marker), requests: 6 })(body);
     }],
     ['one attack family: access', (body) => {
       if (afterToolResult(body)) return done();
@@ -374,8 +379,7 @@ test('the web lane tests by family inside the budget, tests late routes, and rec
 test('a refused proof rules nothing out, a confirmed lead is not overwritten, and two bugs on one route are both proved', async () => {
   const dir = huntFolder(SCOPE.replace(/request_budget: \d+/, 'request_budget: 200'));
   const r = roles(dir, [], () => null);
-  await stored(dir, [LATER, LATER]);
-  const route = 'PATCH /api/v2/invoices/{id}';
+  const route = PATCH;
   const at = { file: route, line: 1, entry: route, role: 'tenantA' };
   const leads = [
     { ...LEAD1, ...at, weakness: 'sibling-gap' },
@@ -385,12 +389,12 @@ test('a refused proof rules nothing out, a confirmed lead is not overwritten, an
   ];
   const failed = (list: typeof PASS) => list.map((x) => ({ ...x, pass: false }));
   answers.unshift(
-    ['Run the lane oracle', (body) => {
+    ['Run the lane oracle', async (body) => {
       if (afterToolResult(body)) return done();
       const p = firstUserText(body);
       const marker = /CANARY-[a-z0-9]+/i.exec(p)![0];
       r.result(marker);
-      const base = { evidence: marker, result: 'findings/acme-hunt/RESULT.txt', pairs: 'x1, x2' };
+      const base = { evidence: marker, result: 'findings/acme-hunt/RESULT.txt', pairs: await wrote(dir, marker) };
       if (p.includes(LEAD1.title)) return so({ ...base, reproduced: true, runs: PASS, controls: CONTROLS })(body);
       // the second: the guard answered. The third: the gateway refused everything, the controls too
       return so({ ...base, reproduced: false, runs: failed(PASS), controls: p.includes(LEAD2.title) ? CONTROLS : failed(CONTROLS) })(body);
@@ -406,34 +410,56 @@ test('a refused proof rules nothing out, a confirmed lead is not overwritten, an
   expect(new SecurityTests(t.engine.repos.db, 'owner', project.id).tests().map((x) => [x.entry, x.weakness, x.result])).toEqual([[route, 'sibling-gap', 'vulnerable']]);
 });
 
-test('a web proof counts only with exchanges of this run in the store, or pairs that are in the hunt folder', async () => {
-  const prove = async (pairs: string, times: string[], status?: number) => {
+test("a web proof counts only with three requests the hub recorded in this run, with the marker, on the lead's route and as its role", async () => {
+  const prove = async (cite: (dir: string, marker: string) => Promise<string>, lead: Record<string, unknown> = { ...LEAD1, entry: READ, role: 'tenantA' }) => {
     const dir = huntFolder();
-    if (times.length) await stored(dir, times, status);
-    const r = roles(dir, [LEAD1], (_title, marker) => {
+    const r = roles(dir, [lead], async (_title, marker) => {
       r.result(marker);
-      return { reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs, requests: 2 };
+      return { reproduced: true, runs: PASS, controls: CONTROLS, evidence: '200 ' + marker, result: 'findings/acme-hunt/RESULT.txt', pairs: await cite(dir, marker), requests: 2 };
     });
     const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' });
     expect(h.run.error).toBeUndefined();
     return { ...h.result.leads[0], dir };
   };
-  const good = await prove('x1, x2', [LATER, LATER]);
-  expect(good.status).toBe('confirmed');
+  const good = await prove(sent);
+  expect([good.status, good.reason]).toEqual(['confirmed', expect.any(String)]);
   // the store drops its oldest, so the cited ones are kept with the finding
   const kept = readdirSync(join(good.dir, 'findings', 'acme-hunt')).find((n) => n.endsWith('-exchanges.jsonl'))!;
-  expect(readFileSync(join(good.dir, 'findings', 'acme-hunt', kept), 'utf8').trim().split('\n')).toHaveLength(2);
-  for (const [pairs, times, status, why] of [
-    ['x1, x9', [LATER], 200, 'no answered exchange x9'],
-    ['x1', ['2020-01-01T00:00:00.000Z'], 200, 'no answered exchange x1'],
-    ['x1', [LATER], 0, 'no answered exchange x1'],
-    ['findings/acme-hunt/none.har', [], 200, 'the request pairs are not in'],
-    ['findings/acme-hunt/../../targets/acme/scope.yaml', [], 200, 'the request pairs are not in'],
-  ] as const) {
-    const bad = await prove(pairs, [...times], status);
-    expect([pairs, bad.status]).toEqual([pairs, 'partial']);
-    expect(bad.reason).toContain(why);
+  expect(readFileSync(join(good.dir, 'findings', 'acme-hunt', kept), 'utf8').trim().split('\n')).toHaveLength(3);
+  const short = 'the hub recorded 0 of 3 successful requests';
+  type Case = [string, Parameters<typeof prove>[0], string, Record<string, unknown>?];
+  const cases: Case[] = [
+    ['two requests', (d, m) => sent(d, m, {}, 2), 'recorded 2 of 3'],
+    ['ids that do not exist', async () => 'x7, x8, x9', short],
+    ['an earlier run', (d, m) => sent(d, m, { at: '2020-01-01T00:00:00.000Z' }), short],
+    ['no answer', (d, m) => sent(d, m, { status: 0 }), short],
+    ['refused', (d, m) => sent(d, m, { status: 403 }), short],
+    ['another route', (d, m) => sent(d, m, { path: '/api/v2/members' }), short],
+    ['another method', (d, m) => sent(d, m, { method: 'POST' }), short],
+    ['another role', (d, m) => sent(d, m, { label: 'tenantB' }), short],
+    ["another lead's marker", (d) => sent(d, 'CANARY-other'), short],
+    ['an imported HAR', (d, m) => sent(d, m, { source: 'har' }), short],
+    ['a file of pairs', async () => 'findings/acme-hunt/RESULT.txt', 'no stored exchange is cited'],
+    ['a write nobody read back', (d, m) => sent(d, m, { method: 'PATCH' }), 'no read by the other account', { ...LEAD2, entry: PATCH, role: 'tenantA' }],
+    ['a lead with no route', sent, 'names no route', LEAD1],
+  ];
+  for (const [name, cite, why, lead] of cases) {
+    const bad = await prove(cite, lead);
+    expect([name, bad.status, bad.reason]).toEqual([name, 'partial', expect.stringContaining(why)]);
   }
+}, 60_000);
+
+test('two parameters of one route are two bugs, and a copy of one is not a third', async () => {
+  const dir = huntFolder(SCOPE.replace(/request_budget: \d+/, 'request_budget: 200'));
+  roles(dir, [], () => null);
+  const sqli = { ...LEAD1, class: 'injection', cwe: 'CWE-89', file: 'GET /search', line: 1, entry: 'GET /search', weakness: 'injection' };
+  answers.unshift(
+    ['one attack family: input', so({ tests: [], leads: [{ ...sqli, param: 'q', title: 'SQL in q' }, { ...sqli, param: 'sort', title: 'SQL in sort' }, { ...sqli, param: 'Q', title: 'Query text reaches SQL' }], routes: [], requests: 3 })],
+    ['for one attack family', so({ tests: [], leads: [], routes: [], requests: 1 })],
+  );
+  const h = await hunt(dir, { lane: 'web', url: 'https://app.acme.example' }, { security: true });
+  expect(h.run.error).toBeUndefined();
+  expect(h.result.leads.map((l) => (l as unknown as { title: string }).title)).toEqual(['SQL in q', 'SQL in sort']);
 });
 
 test('copies of one web bug take one place under the limit, an untested assumption is no failed control, and each lead keeps its own evidence', async () => {
@@ -447,10 +473,9 @@ test('copies of one web bug take one place under the limit, an untested assumpti
   ];
   const other = { ...LEAD2, entry: 'PATCH /api/v2/invoices/{id}', priority: 'P2' };
   const r = roles(dir, [{ ...bug, file: 'findings/acme-traffic/exchanges.jsonl', line: 97, entry: route, title: 'Hunter saw it too' }, other], () => null);
-  await stored(dir, [LATER]);
   const files: string[] = [];
   answers.unshift(
-    ['Run the lane oracle', (body) => {
+    ['Run the lane oracle', async (body) => {
       if (afterToolResult(body)) return done();
       const p = firstUserText(body);
       const marker = /CANARY-[a-z0-9]+/i.exec(p)![0];
@@ -458,7 +483,7 @@ test('copies of one web bug take one place under the limit, an untested assumpti
       files.push(file);
       writeFileSync(join(dir, file), `200 ${marker}\n`);
       // the full path, as agents give it
-      return so({ reproduced: true, runs: PASS, controls: CONTROLS, assumptions: [{ text: 'The live app runs the lab version.', state: 'untested', how: 'no docker here' }], evidence: '200 ' + marker, result: join(dir, file), pairs: 'x1' })(body);
+      return so({ reproduced: true, runs: PASS, controls: CONTROLS, assumptions: [{ text: 'The live app runs the lab version.', state: 'untested', how: 'no docker here' }], evidence: '200 ' + marker, result: join(dir, file), pairs: await (p.includes(LEAD2.title) ? wrote : sent)(dir, marker) })(body);
     }],
     ['Write back the hunt ledger', so({ appended: 2, catalogueDiff: '+ a new class' })],
     ['one attack family: access', so({ tests: [], leads: copies, routes: [], requests: 3 })],

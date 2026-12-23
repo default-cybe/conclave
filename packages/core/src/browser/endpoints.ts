@@ -146,7 +146,9 @@ export interface Exchange {
   responseBody?: string;
   at?: string;
   ms?: number;
-  /** Passwords the hub filled in this session. */
+  /** Whose session sent it. */
+  role?: string;
+  /** Passwords and codes the hub filled in this session. */
   hide?: string[];
 }
 
@@ -196,6 +198,18 @@ export class EndpointRecorder {
 
   /** `traffic` gets each exchange whole, for the hunt's traffic store, which marks its secrets. */
   constructor(readonly traffic?: BrowserTraffic) {}
+
+  /** Whose session each request was sent in: the role can change before the answer is read. */
+  private senders = new WeakMap<object, { role?: string }>();
+
+  /** A request leaves while this is on. Its answer is recorded even when it comes after a stop. */
+  began(req: object): void {
+    if (this.on) this.senders.set(req, { role: this.traffic?.role });
+  }
+
+  senderOf(req: object): { role?: string } | undefined {
+    return this.senders.get(req);
+  }
 
   /** Work that is still reading an answer: list waits for it a little. */
   track(p: Promise<unknown>): void {

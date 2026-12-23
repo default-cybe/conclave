@@ -7,7 +7,7 @@
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { conclaveHome } from '../../config/paths';
 import { TRAFFIC_KEYS } from '../../machine/private';
 import { appendHuntFile, readHuntFile, renameHuntFile, writeHuntFile } from '../hunt-files';
@@ -135,10 +135,13 @@ export class TrafficStore {
     return join(this.dir, 'exchanges.jsonl');
   }
 
+  private get keyPath(): string {
+    return join(conclaveHome(), TRAFFIC_KEYS, createHash('sha256').update(resolve(this.dir)).digest('hex'));
+  }
+
   private async key(): Promise<string> {
-    const keys = join(conclaveHome(), TRAFFIC_KEYS);
-    await mkdir(keys, { recursive: true, mode: 0o700 });
-    const path = join(keys, createHash('sha256').update(resolve(this.dir)).digest('hex'));
+    const path = this.keyPath;
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     // wx: the first writer wins, everyone reads the same key
     await writeFile(path, randomBytes(24).toString('hex'), { flag: 'wx', mode: 0o600 }).catch(() => {});
     const key = (await readFile(path, 'utf8')).trim();
@@ -178,8 +181,11 @@ export class TrafficStore {
     const run = async () => {
       const key = await this.key();
       const had = await this.lines();
-      let next = Number(had.at(-1)?.x.id.slice(1) ?? 0) + 1;
+      // the last id is kept in the hub's home too: a file the hunt's shell emptied must not hand out x1 again
+      const last = `${this.keyPath}.last`;
+      let next = Math.max(Number(await readFile(last, 'utf8').catch(() => 0)) || 0, Number(had.at(-1)?.x.id.slice(1) ?? 0)) + 1;
       const mine = raw.map((x): Exchange => ({ id: `x${next++}`, ...redactExchange(x, key) }));
+      await writeFile(last, String(next - 1), { mode: 0o600 });
       const added = mine.map((x) => `${JSON.stringify({ ...x, sig: signature(key, x) })}\n`);
       const lines = [...had.map((l) => l.line), ...added];
       const size = (l: string[]) => l.reduce((n, s) => n + Buffer.byteLength(s), 0);

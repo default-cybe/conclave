@@ -188,7 +188,8 @@ const LEAD = {
     negativeControl: { type: 'string', description: 'Class other only: the negative control, written before the run' },
     needsLive: { type: 'boolean', description: 'True when only the live host can prove it (the lab stack cannot)' },
     priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
-    entry: { type: 'string', description: 'The entry point an attacker reaches it by, written as in the brief\u2019s surface list (GET /api/v2/invoices/{id}); leave out when you did not trace one' },
+    entry: { type: 'string', description: 'The entry point an attacker reaches it by, written as in the brief\u2019s surface list (GET /api/v2/invoices/{id}); leave out when you did not trace one. A lead only the live host can prove needs it' },
+    param: { type: 'string', description: 'The one parameter, field or header the input goes through, by its name alone; leave out when the bug is not in one' },
     cwe: { type: 'string', description: 'The most specific CWE that fits, as CWE-862' },
     yields: { type: 'string', enum: PRIMITIVES, description: 'What it gives an attacker once proven' },
     needs: { type: 'array', items: { type: 'string', enum: PRIMITIVES }, description: 'What an attacker must already have; empty when nothing' },
@@ -300,8 +301,12 @@ if (LANE === 'web') {
 // ----- 3. Hunt: one sweep per class in round 1, beside three routes in parallel, until two rounds find nothing new -----
 phase('Hunt')
 const ROUTES = ['continue the leader: take the strongest lead so far, or the most promising route from the brief, and push it to a proof plan', 'isolate the blocker: find what stops the leader (a guard, a later filter, a role check) and test whether it holds everywhere', 'try an alternative: a different route, carrier or bug class from the brief']
-// a web lead has no line: testers and hunters who saw one bug agree on its route, class and CWE, or else its weakness
-const webKey = (l) => [String(l.entry || l.file).trim().toLowerCase().replace(/\/(:\w+|\{[^}]*\})/g, '/{id}'), l.class, l.cwe || l.huntClass || ''].join(' ')
+// a web lead has no line: testers and hunters who saw one bug agree on its route, class and CWE, or else its weakness.
+// Two parameters of one route are two bugs, except where the bug is a missing check on the whole route
+const webKey = (l) => {
+  const place = l.entry || (/^[A-Z]+ \//.test(l.file) ? l.file : l.file + ':' + l.line)
+  return [String(place).trim().toLowerCase().replace(/\/(:\w+|\{[^}]*\})/g, '/{id}'), l.class, l.cwe || l.huntClass || '', /authz|bypass/.test(l.class) ? '' : String(l.param || '').trim().toLowerCase()].join(' ').trim()
+}
 const keyOf = (l) => LANE === 'web' ? webKey(l) : (l.file || '') + ':' + (l.line || '') + ':' + (l.class || '')
 const coverage = []
 const sweep = async (id) => {
@@ -420,6 +425,22 @@ const inFolder = (p) => {
   return at < 0 ? s : s.slice(at + 1)
 }
 
+const nameOf = (s) => String(s || '').trim().split(/[\s(]/)[0].toLowerCase()
+// whether a recorded request went to the lead's route; null when the lead names none
+const routeTest = (l) => {
+  const read = (s) => /^(?:([A-Z]+(?:[/|,][A-Z]+)*)\s+)?(?:https?:\/\/[^/\s]+)?(\/\S*)/.exec(String(s || '').trim())
+  const inFile = read(l.file)
+  const m = read(l.entry) || (inFile && inFile[1] ? inFile : null)
+  if (!m) return null
+  const parts = (p) => p.replace(/^[a-z]+:\/\/[^/?#]*/i, '').replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase().split('/')
+  const want = parts(m[2])
+  const varies = (s) => /^[:{<*]/.test(s) || /^\d+$/.test(s) || /^[0-9a-f-]{16,}$/.test(s)
+  return (x) => {
+    const got = parts(x.url)
+    return (!m[1] || m[1].split(/[/|,]/).includes(x.method)) && got.length === want.length && want.every((s, i) => varies(s) || s === got[i])
+  }
+}
+
 const oracleCheck = async (l, v, proofLane, marker) => {
   if (!v) return { state: 'partial', why: 'the validator returned nothing' }
   const row = ORACLES[l.class]
@@ -440,16 +461,17 @@ const oracleCheck = async (l, v, proofLane, marker) => {
     const pairs = typeof v.pairs === 'string' ? v.pairs.trim() : ''
     if (!pairs) return { state: 'partial', why: 'the request pairs were not exported' }
     const ids = pairs.match(/\bx\d+\b/g) || []
-    if (ids.length) {
-      // looked up in the hub's own record, never taken from the agent
-      const seen = await lib.exchanges(ids, { host: LIVE[0], keep: proofOf(l, 'exchanges.jsonl') })
-      const good = new Set(seen.filter((x) => x.thisRun && x.status > 0).map((x) => x.id))
-      const missing = [...new Set(ids)].filter((id) => !good.has(id))
-      if (missing.length) return { state: 'partial', why: 'the hub has no answered exchange ' + missing.join(', ') + ' from this run' }
-    } else {
-      const path = inFolder(pairs)
-      if (!path.startsWith(HUNT + '/') || path.split('/').includes('..') || (await lib.exec('test -s ' + lib.shq(path))).exitCode !== 0) return { state: 'partial', why: 'the request pairs are not in ' + HUNT + ': ' + path }
-    }
+    // a file of pairs is the agent's word: only what the hub itself recorded counts
+    if (!ids.length) return { state: 'partial', why: 'no stored exchange is cited, only ' + pairs.slice(0, 200) }
+    const onRoute = routeTest(l)
+    if (!onRoute) return { state: 'partial', why: 'the lead names no route, so no recorded request can be tied to it' }
+    const seen = (await lib.exchanges(ids, { host: LIVE[0], mark: marker, keep: proofOf(l, 'exchanges.jsonl') })).filter((x) => x.thisRun && x.marked && x.status > 0)
+    const access = l.class === 'read-authz' || l.class === 'write-authz' || l.class === 'auth-bypass'
+    // an auth bypass is proved without the login it was found with
+    const role = l.class !== 'auth-bypass' && scope.accounts.map(nameOf).includes(nameOf(l.role)) ? nameOf(l.role) : ''
+    const proofs = seen.filter((x) => onRoute(x) && (!role || nameOf(x.who) === role) && (!access || x.status < 400))
+    if (proofs.length < 3) return { state: 'partial', why: 'the hub recorded ' + proofs.length + ' of 3 ' + (access ? 'successful' : 'answered') + ' requests with the marker on ' + (l.entry || l.file) + (role ? ' as ' + l.role : '') }
+    if (l.class === 'write-authz' && new Set(seen.map((x) => x.who)).size < 2) return { state: 'partial', why: 'the hub recorded no read by the other account' }
   }
   // the evidence file is read here, not taken from the agent: it must exist and hold this lead's marker
   const file = typeof v.result === 'string' && v.result.trim() ? inFolder(v.result) : proofOf(l, 'RESULT.txt')
@@ -508,13 +530,13 @@ for (const l of live) {
     [
       'Run the lane oracle for lead ' + l.n + ' on target ' + T + ' and report what happened. Default verdict: not reproduced.',
       proofLane === 'web'
-        ? 'Web black-box: in-scope hosts ' + LIVE.join(', ') + ' only, with the owner\u2019s test accounts (' + (scope.accounts.join(', ') || 'none listed') + '), at most ' + grantLeft + ' requests at ' + grant.rateRps + ' per second. Send with HttpSend as the two role logins (HttpRace for a race) and compare the answers; Caido only when the traffic is already there. Give the ids of the stored exchanges, or the path of the exported pairs, as pairs. When a request is refused, say so in that run: it is no result.'
+        ? 'Web black-box: in-scope hosts ' + LIVE.join(', ') + ' only, with the owner\u2019s test accounts (' + (scope.accounts.join(', ') || 'none listed') + '), at most ' + grantLeft + ' requests at ' + grant.rateRps + ' per second. Send with HttpSend as the two role logins (HttpRace for a race) and compare the answers; a browser only for what a page does with them. Put the header X-Canary: ' + marker + ' on every request of the proof and the controls. The hub checks its own record: 3 answered requests with that marker on the lead\u2019s route, as the lead\u2019s role, and for a write also the read by the other account. Give the id of each stored exchange as pairs, no ranges. When a request is refused, say so in that run: it is no result.'
         : 'White-box source: the lab stack on ' + (scope.lab.join(', ') || 'the sec-lab-' + T + ' network') + ' at the shipped version (docker exec checks the compiled code), seeded with two tenants or roles. No live host.',
       row ? 'Oracle for ' + l.class + ': ' + row.proof + ' Negative controls: ' + row.controls.join('; ') + '.' : 'Oracle (written before the run): ' + (l.observable || 'none') + '. Negative control: ' + (l.negativeControl || 'none') + '.',
       'Seed or use the marker ' + marker + ' as the canary. Run the proof 3 times, each from a fresh state and session where the app allows one, then each negative control. Write every command, request and response pair (auth headers redacted) and exit code to ' + proofOf(l, 'RESULT.txt') + ', with the marker in it.',
       untested.length ? 'Also test these assumptions where the same runs can, and answer them under assumptions, never under runs or controls: ' + untested.map((a) => a.text).join('; ') : '',
       'Never touch: ' + (scope.no.join(', ') || 'nothing listed') + '. Out of scope: ' + (scope.outOfScope.join(', ') || 'nothing listed') + '.',
-      lib.fence('lead', { file: l.file, line: l.line, quote: l.quote, title: l.title, class: l.class, proofPlan: l.proofPlan }),
+      lib.fence('lead', { file: l.file, line: l.line, quote: l.quote, title: l.title, class: l.class, entry: l.entry || '', role: l.role || '', param: l.param || '', proofPlan: l.proofPlan }),
     ].filter(Boolean).join('\n\n'),
     {
       label: 'validate lead ' + l.n,
@@ -529,7 +551,7 @@ for (const l of live) {
           assumptions: { type: 'array', items: { type: 'object', properties: { text: { type: 'string', description: 'The assumption as given' }, state: { type: 'string', enum: ['holds', 'fails', 'untested'] }, how: { type: 'string', description: 'What showed it, or what would test it' } }, required: ['text', 'state', 'how'] } },
           evidence: { type: 'string', description: 'The key request and response, auth redacted' },
           result: { type: 'string', description: 'Path of the evidence file' },
-          pairs: { type: 'string', description: 'Web lane: ids of the stored exchanges, like x12, x13, or the path of the exported request pairs' },
+          pairs: { type: 'string', description: 'Web lane: the id of each stored exchange of the runs and controls, like x12, x13, x14' },
           requests: { type: 'integer', minimum: 0, description: 'Requests sent to live hosts' },
           on: { type: 'string', description: 'Where it ran: the lab network or the live host' },
         },

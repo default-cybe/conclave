@@ -495,11 +495,30 @@ describe('store and HAR', () => {
     expect((await stored()).map((e) => e.id)).toEqual(['x1', 'x2']);
   });
 
+  test('an id is given out once, also after the hunt emptied the file', async () => {
+    const store = new TrafficStore(dir.dir, folder());
+    await store.add([raw({ url: 'https://app.acme.com/one' })]);
+    const file = join(folder(), 'exchanges.jsonl');
+    const old = readFileSync(file, 'utf8');
+    writeFileSync(file, '');
+    expect((await store.add([raw({ url: 'https://app.acme.com/two' })]))[0].id).toBe('x2');
+    writeFileSync(file, old + readFileSync(file, 'utf8'));
+    expect((await stored()).map((e) => [e.id, e.url])).toEqual([['x1', 'https://app.acme.com/one'], ['x2', 'https://app.acme.com/two']]);
+  });
+
+  test('a one-time code is a secret under its name, and an error code is not', async () => {
+    const [x] = await new TrafficStore(dir.dir, folder()).add([
+      raw({ method: 'POST', requestBody: JSON.stringify({ verificationCode: '482913', sms_code: 730154, code: 'E1234' }), responseBody: JSON.stringify({ backupCodes: ['aaaa-1111'], error_code: 'bad_input', echo: '482913' }) }),
+    ]);
+    for (const v of ['482913', '730154', 'aaaa-1111']) expect(JSON.stringify(x)).not.toContain(v);
+    for (const v of ['E1234', 'bad_input']) expect(JSON.stringify(x)).toContain(v);
+  });
+
   test('the key is in the hub home and nowhere in the hunt', async () => {
     const cookie = () => new TrafficStore(dir.dir, folder()).add([raw({ requestHeaders: [['Cookie', 'sid=session-aaa-1']] })]);
     const [x] = await cookie();
-    const [name, ...rest] = readdirSync(join(home.dir, 'traffic-keys'));
-    expect(rest).toEqual([]);
+    const [name, ...rest] = readdirSync(join(home.dir, 'traffic-keys')).sort();
+    expect(rest).toEqual([`${name}.last`]);
     const file = join(home.dir, 'traffic-keys', name);
     const key = readFileSync(file, 'utf8');
     expect(key).toMatch(/^[0-9a-f]{48}$/);

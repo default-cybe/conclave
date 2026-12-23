@@ -70,6 +70,7 @@ live('scope check in the browser', () => {
       if (u.pathname === '/worker.js') return new Response(`fetch('http://admin.test:${P}/from-worker').catch(()=>{});try{new WebSocket('ws://admin.test:${P}/ws')}catch{}`, { headers: { 'content-type': 'text/javascript' } });
       if (u.pathname === '/logo.png') return new Response(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), { headers: { 'content-type': 'image/png' } });
       if (u.pathname === '/lib.js') return new Response('window.lib = 1', { headers: { 'content-type': 'text/javascript' } });
+      if (u.pathname === '/api/slow') return Bun.sleep(800).then(() => Response.json({ id: 2 })) as never;
       if (u.pathname.startsWith('/api/')) return Response.json({ id: 1, session_token: SECRETS.answer, [SECRETS.answer]: 1 });
       return html('<p>page</p>', u.pathname === '/login' ? { 'set-cookie': `sid=${SECRETS.cookie}; Path=/` } : {});
     },
@@ -343,18 +344,27 @@ live('scope check in the browser', () => {
     const call = async () => (await manager.page(s)).evaluate(`fetch('/api/users/42', { method: 'POST', headers: { authorization: 'Bearer ${SECRETS.bearer}', 'content-type': 'application/json' }, body: JSON.stringify({ password: '${SECRETS.body}' }) }).then((r) => r.text())`);
     await open(s, 'app.test', '/home');
     await call();
+    // a role is not switched under a running recording: what came between would have the wrong name
+    expect((await cap({ action: 'start', role: 'tenantB' })).isError).toBe(true);
+    await (await manager.page(s)).evaluate(`void fetch('/api/slow')`);
+    await cap({ action: 'stop' });
+    await call();
     expect((await cap({ action: 'start', role: 'tenantB' })).content).toContain('now as tenantB');
     await call();
+    await Bun.sleep(1_200);
     expect((await cap({ action: 'list' })).content).not.toContain('was not stored');
     const kept = await new TrafficStore(cwd, at).all();
     expect(kept.filter((x) => x.method === 'POST').map((x) => [x.source, x.who, new URL(x.url).pathname, x.status])).toEqual([
       ['browser', 'tenantA', '/api/users/42', 200],
       ['browser', 'tenantB', '/api/users/42', 200],
     ]);
+    // an answer that comes after the stop and the switch still belongs to who asked
+    expect(kept.find((x) => x.url.endsWith('/api/slow'))?.who).toBe('tenantA');
     const text = readFileSync(join(at, 'exchanges.jsonl'), 'utf8');
     for (const k of ['bearer', 'cookie', 'body'] as const) expect(text).not.toContain(SECRETS[k]);
-    expect(kept.at(-1)!.responseBody).toContain('session_token');
-    expect(kept.at(-1)!.responseBody).not.toContain(`"session_token":"${SECRETS.answer}`);
+    const answer = kept.find((x) => x.method === 'POST')!.responseBody;
+    expect(answer).toContain('session_token');
+    expect(answer).not.toContain(`"session_token":"${SECRETS.answer}`);
   }, 60_000);
 
   test('no scope file: the recorder does not start', async () => {
