@@ -356,6 +356,16 @@ describe('scope guard wiring', () => {
       expect(on.logged[1][2]).toContain('127.0.0.1');
     });
 
+    test('a host that a variable hides is refused, not asked about: it could be out of scope', async () => {
+      const t = setup();
+      for (const url of ['https://$H/', 'https://admin.$D/', 'https://$1.$2/x', 'https://${H}:8443/', 'https://$H:$P/', 'https://{admin,docs}.acme.com/']) expect([url, await t.ask('lead', { command: `curl ${url}` })]).toEqual([url, 'deny']);
+      expect(await t.ask('lead', { command: 'curl https://docs.example.net/ https://$H/' })).toBe('deny');
+      expect(t.logged).toEqual([]);
+      for (const url of ['http://localhost:${PORT}/', 'https://docs.example.net/$page', 'http://[2001:db8::1]:8080/']) expect([url, await t.ask('lead', { command: `curl ${url}` })]).toEqual([url, undefined]);
+      // off: the card, as before
+      expect(await setup({ lead: { chat: { webSearch: true, memory: true, security: true } } }).ask('lead', { command: 'curl https://$H/' })).toBe('ask');
+    });
+
     test('out_of_scope is refused, in scope without a grant asks, alone or beside an unlisted host', async () => {
       const t = setup();
       for (const extra of ['', ' https://docs.example.net/']) {

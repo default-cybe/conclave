@@ -7,10 +7,10 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.162] - 2026-12-23
 
 ### Added
-- Auto-approve unlisted hosts, under Security in the web composer's Options: in bypass mode the scope guard stops asking about hosts `scope.yaml` does not list, for the session and every agent it started. Off by default, set by the owner only, and each call is in the audit log. Out-of-scope hosts, grants and the egress gateway are unchanged.
+- Auto-approve unlisted hosts, under Security in the web and desktop composer's Options: in bypass mode the scope guard stops asking about hosts `scope.yaml` does not list, for the session and every agent it started, also those already running. Off by default, set by the owner only, and each call is in the audit log. Out-of-scope hosts, grants and the egress gateway are unchanged. A command that hides the host's name in a variable is refused with the reason, so the agent writes it out and goes on.
 
 ## [0.4.161] - 2026-12-23
 
