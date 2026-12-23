@@ -20,7 +20,7 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { classify, classifyAll, grantLive, hostMatches, normHost, type Scope, type ScopeGrant, type ScopeState } from './scope';
+import { classify, classifyAll, closedNow, grantLive, hostMatches, hoursOpen, hoursText, normHost, type Scope, type ScopeGrant, type ScopeState } from './scope';
 
 export interface GatewayVerdict {
   allow: boolean;
@@ -31,6 +31,15 @@ export interface GatewayVerdict {
   lab?: boolean;
   /** The host is in no scope file (the browser loads a page's scripts and images from such hosts). */
   unlisted?: boolean;
+  /** The program's own headers (scope.yaml), to set on this request to a live host. */
+  headers?: Record<string, string>;
+}
+
+/** The request's headers with the program's own set over any of the same name. */
+export function withHeaders<T>(headers: Record<string, T>, own: Record<string, string> | undefined): Record<string, T | string> {
+  if (!own) return headers;
+  const names = new Set(Object.keys(own).map((k) => k.toLowerCase()));
+  return { ...Object.fromEntries(Object.entries(headers).filter(([k]) => !names.has(k.toLowerCase()))), ...own };
 }
 
 /** The path as the server reads it: %6c is l and // is /, so an encoded out_of_scope path is still out. undefined: a broken %-escape. */
@@ -61,7 +70,11 @@ export function gatewayDecide(state: ScopeState, grants: ScopeGrant[], rawHost: 
   const mine = grants.filter((g) => Array.isArray(g?.hosts) && g.hosts.some((h) => hostMatches(h, host)));
   // the pinned scope decides, so an edit of scope.yaml after the approval cannot widen the grant
   const live = mine.find((g) => grantLive(g, now) && (!g.scope || classify(g.scope, host, path) === 'in'));
-  if (live) return { allow: true, status: 200, reason: 'granted', grant: live };
+  // the pinned copy too, so dropping testing_hours after the approval opens nothing
+  const closed = closedNow(live?.scope ? [...scopes, live.scope] : scopes, host, path, now);
+  if (closed) return refuse(`${host} may be tested only ${hoursText(closed)}`);
+  const headers: Record<string, string> = Object.assign({}, ...scopes.filter((s) => s.headers && classify(s, host, path) === 'in').map((s) => s.headers));
+  if (live) return { allow: true, status: 200, reason: 'granted', grant: live, ...(Object.keys(headers).length ? { headers } : {}) };
   if (!mine.length) return refuse(`${host} is in scope but no approval grant covers it`);
   const g = mine[mine.length - 1];
   if (g.revokedAt) return refuse(`the grant for ${host} was revoked`);
@@ -127,7 +140,7 @@ export class EgressGateway {
     this.sweeper.unref?.();
   }
 
-  /** Close the tunnels whose grant was revoked or expired since they opened (a tunnel otherwise outlives its grant). */
+  /** Close the tunnels whose grant was revoked or expired, or whose testing hours ended, since they opened (a tunnel otherwise outlives them). */
   sweep(): void {
     if (!this.tunnels.size) return;
     const now = this.now();
@@ -139,7 +152,7 @@ export class EgressGateway {
     }
     for (const [sock, id] of this.tunnels) {
       const g = grants.find((x) => x?.id === id);
-      if (!g || g.revokedAt || now >= g.expiresAt) sock.destroy();
+      if (!g || g.revokedAt || now >= g.expiresAt || (g.scope && !hoursOpen(g.scope, now))) sock.destroy();
     }
   }
 
@@ -222,7 +235,8 @@ export class EgressGateway {
     headers.host = u.host;
     delete headers['proxy-authorization'];
     delete headers['proxy-connection'];
-    const up = httpRequest({ host, port, method: req.method, path: `${u.pathname}${u.search}`, headers, ...(this.opts.dial ? { createConnection: () => this.dial(host, port) } : {}) });
+    // shortcut: plain http only, a CONNECT tunnel is not opened; HttpSend, LlmProbe and the browser set them on https themselves
+    const up = httpRequest({ host, port, method: req.method, path: `${u.pathname}${u.search}`, headers: withHeaders(headers, v.headers), ...(this.opts.dial ? { createConnection: () => this.dial(host, port) } : {}) });
     up.on('response', (r) => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);

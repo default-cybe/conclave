@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createServer as httpServer, request, type Server } from 'node:http';
 import { connect, createServer as tcpServer, type Server as TcpServer } from 'node:net';
-import { EgressGateway, gatewayDecide } from '../../src/security/gateway';
+import { EgressGateway, gatewayDecide, withHeaders } from '../../src/security/gateway';
 import { addGrant, checkGrant, countUse, coveringGrant, grantsOf, revokeGrant } from '../../src/security/grants';
 import { GRANTS_KV, GRANT_MAX_MS, decide, parseScope, type ScopeGrant, type ScopeState } from '../../src/security/scope';
 import { egressEnv, egressLogPath, stopEgress, type EgressHost } from '../../src/session/egress';
@@ -71,6 +71,33 @@ describe('gatewayDecide', () => {
     expect(gatewayDecide(ok, [g({ used: 3 })], 'app.acme.com', '/api', NOW).reason).toMatch(/budget/);
     const wider = parseScope('program: acme\nin_scope: ["app.acme.com"]\n');
     expect(gatewayDecide({ kind: 'ok', scopes: [wider], files: [] }, [g()], 'app.acme.com', '/billing', NOW).allow).toBe(false);
+  });
+  test('testing hours: a live host only inside them, lab always, and dropping them after the approval opens nothing', () => {
+    const at = (day: number, h: number, m = 0) => Date.UTC(2026, 10, day, h, m);
+    const timed = (hours: string, zone = 'UTC') => parseScope(`program: acme\nin_scope: ["app.acme.com"]\ntesting_hours: ["${hours}"]\ntimezone: ${zone}\n`);
+    const allow = (s: ReturnType<typeof timed>, now: number, over: Partial<ScopeGrant> = {}, host = 'app.acme.com') =>
+      gatewayDecide({ kind: 'ok', scopes: [s], files: [] }, [g({ issuedAt: now - 1000, expiresAt: now + 3_600_000, scope: undefined, ...over })], host, '/', now).allow;
+    const week = timed('Mon-Fri 09:00-18:00');
+    // 6 November 2026 is a Friday
+    expect([at(6, 8, 59), at(6, 9), at(6, 17, 59), at(6, 18), at(7, 12)].map((t) => allow(week, t))).toEqual([false, true, true, false, false]);
+    // past midnight belongs to the day it started on
+    const night = timed('Fri 22:00-02:00');
+    expect([at(6, 23), at(7, 1), at(7, 2), at(7, 23), at(6, 1)].map((t) => allow(night, t))).toEqual([true, true, false, false, false]);
+    expect(allow(timed('09:00-10:00', 'Asia/Kolkata'), at(6, 3, 45))).toBe(true);
+    expect(allow(week, at(7, 12), {}, '127.0.0.1')).toBe(true);
+    const open = parseScope('program: acme\nin_scope: ["app.acme.com"]\n');
+    expect(allow(open, at(7, 12), { scope: week })).toBe(false);
+    expect(gatewayDecide({ kind: 'ok', scopes: [week], files: [] }, [g()], 'app.acme.com', '/', at(7, 12)).reason).toBe('app.acme.com may be tested only Mon-Fri 09:00-18:00 UTC');
+    for (const bad of ['9-18', 'Mon-Fri 25:00-26:00', 'Foo 09:00-10:00', '09:60-10:00']) expect(() => timed(bad), bad).toThrow(/testing_hours/);
+    expect(() => timed('09:00-10:00', 'Mars/Base')).toThrow(/timezone/);
+  });
+  test("the program's headers go to live hosts that scope lists, never to lab, and hold no sign-in", () => {
+    const s = parseScope('program: acme\nin_scope: ["app.acme.com"]\nlab: ["sec-lab-acme"]\nheaders: { X-Bug-Bounty: kai }\n');
+    const verdict = (host: string) => gatewayDecide({ kind: 'ok', scopes: [s], files: [] }, [g({ scope: undefined })], host, '/', NOW);
+    expect(verdict('app.acme.com').headers).toEqual({ 'X-Bug-Bounty': 'kai' });
+    expect(verdict('web.sec-lab-acme').headers).toBeUndefined();
+    expect(withHeaders({ 'x-bug-bounty': 'spoofed', accept: '*/*' }, { 'X-Bug-Bounty': 'kai' })).toEqual({ accept: '*/*', 'X-Bug-Bounty': 'kai' });
+    for (const bad of ['Authorization: x', 'Cookie: a=b', 'Host: evil.com', 'X-A: "a\\r\\nX-B: 1"', '"X A": 1']) expect(() => parseScope(`program: x\nin_scope: [a.com]\nheaders: { ${bad} }`), bad).toThrow(/headers/);
   });
   test('egress.log lands in findings/<t>-hunt', () => {
     expect(egressLogPath('/hunt', ok, 'app.acme.com')).toBe('/hunt/findings/acme-hunt/egress.log');

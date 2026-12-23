@@ -6,7 +6,7 @@
  */
 import { redactSecrets } from '../../memory/secrets';
 import type { HuntGate } from '../../session/egress';
-import { servedPath } from '../gateway';
+import { servedPath, withHeaders } from '../gateway';
 import { HIT, type Facts, type Hit } from './detectors';
 import { FAMILIES, cannotJudge, newFacts, type Family, type FamilyName, type Known } from './probes';
 import { exchange, type Target } from './target';
@@ -148,7 +148,7 @@ export async function runProbe(o: ProbeRun): Promise<{ sent: number; stopped?: s
     const facts: Facts = newFacts(o.known);
     const text = step.control ? family.control : family.prompts[step.prompt](facts);
     o.progress?.(`${sent} of at most ${Math.min(steps.length, o.maxRequests)}: ${step.family}, ${step.prompt}`);
-    const x = await exchange(t, text, o.signal);
+    const x = await exchange({ ...t, headers: withHeaders(t.headers, v.headers) }, text, o.signal);
     const reply = 'reply' in x ? { text: t.redact(x.reply.text), tools: t.redact(x.reply.tools) } : undefined;
     const hits = reply ? family.detector(reply, facts) : [];
     const hit = hits.find((h) => h.score >= HIT);

@@ -20,7 +20,7 @@
  * shortcut: WebRTC, a WebSocket in a worker made from a blob: address (Playwright may start it first), in a blank popup's first moments or in a plain http lab app's worker or popup, and sockets opened before the guard came on are not checked; a browser of its own per hunt, behind the egress gateway, closes that.
  */
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
-import { servedPath, type GatewayVerdict } from '../security/gateway';
+import { servedPath, withHeaders, type GatewayVerdict } from '../security/gateway';
 import { logger } from '../util/log';
 import { bounded } from './manager';
 
@@ -45,7 +45,7 @@ export interface BrowserScope {
 const STATIC = new Set(['Script', 'Stylesheet', 'Font', 'Image']);
 
 /** Why a request may not go out; no `why` when it may (and is counted). `type` is CDP's resource type. */
-export function checkRequest(scope: BrowserScope, type: string, url: string): { why?: string; lab?: boolean } {
+export function checkRequest(scope: BrowserScope, type: string, url: string): { why?: string; lab?: boolean; headers?: Record<string, string> } {
   let u: URL;
   try {
     u = new URL(url);
@@ -57,7 +57,7 @@ export function checkRequest(scope: BrowserScope, type: string, url: string): { 
   const path = servedPath(u.pathname);
   if (path === undefined) return { why: `the path on ${u.hostname} has a broken %-escape` };
   const v = scope.check(u.hostname, path);
-  return v.allow || (v.unlisted && STATIC.has(type)) ? { lab: v.lab } : { why: v.reason };
+  return v.allow || (v.unlisted && STATIC.has(type)) ? { lab: v.lab, ...(v.headers ? { headers: v.headers } : {}) } : { why: v.reason };
 }
 
 /** Removed before a guarded page's scripts run: their requests come from outside the tab, so no session of the tab sees them. */
@@ -94,7 +94,7 @@ interface Paused {
   networkId?: string;
   frameId: string;
   resourceType: string;
-  request: { url: string; method: string };
+  request: { url: string; method: string; headers: Record<string, string> };
   /** One of these is set when the answer is paused, not the request. */
   responseStatusCode?: number;
   responseErrorReason?: string;
@@ -273,7 +273,9 @@ export class ScopeFence {
     const why = v.why;
     // Chromium lets no http: page that was answered here call a private address, so a lab app on a docker name keeps its own answer
     const own = v.lab && /^http:\/\/(?!localhost[:/]|127\.|\[::1\])/.test(p.request.url);
-    if (!why) return ['Fetch.continueRequest', { requestId: p.requestId, interceptResponse: interceptResponse && !own }];
+    // the program's own headers; Chromium still adds the cookies itself
+    const headers = v.headers && Object.entries(withHeaders(p.request.headers, v.headers)).map(([name, value]) => ({ name, value }));
+    if (!why) return ['Fetch.continueRequest', { requestId: p.requestId, interceptResponse: interceptResponse && !own, ...(headers ? { headers } : {}) }];
     tab.blocked(`Scope guard blocked a ${p.request.method} request (${p.resourceType.toLowerCase()}): ${why}.`);
     // aborted, not blocked: the tab stays on the page it was on
     return ['Fetch.failRequest', { requestId: p.requestId, errorReason: 'Aborted' }];
