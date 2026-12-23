@@ -6,10 +6,11 @@
 import { useId, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Bug, BugSeverity, BugStatus } from '@conclave/core/client';
+import type { SecurityRetest } from '@conclave/core/client/security-projects';
 import { BUG_SEVERITIES, BUG_STATUSES, bugMatches, isHttpsUrl } from '@conclave/core/client/bugs';
 import { api } from '@/lib/api';
 import { cn } from '@/lib/text';
-import { plural } from '@/lib/format';
+import { plural, relTime } from '@/lib/format';
 import { useLoad, useMedia } from '@/lib/hooks';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Field';
@@ -19,6 +20,8 @@ import { Table, type Column } from '@/components/ui/Table';
 import { FilterLinks } from '@/components/ui/Tags';
 import { ModeOffNote } from '@/features/home/modes';
 import { useWeaknesses, type Weaknesses } from './classification';
+import { RetestList, retestWord } from './FindingStatus';
+import { retestsOf } from './projects';
 
 const STATUS: Record<BugStatus, { label: string; tone: StateTone }> = {
   'to-report': { label: 'To report', tone: 'warn' },
@@ -48,16 +51,21 @@ function summary(bugs: Bug[]): string {
   return [plural(bugs.length, 'bug'), `${open} with ${open === 1 ? 'a vendor' : 'vendors'}`, `${count('to-report')} to report`].join(', ');
 }
 
-/** The title and its product; with a note or a reward, a button that opens them under it. */
-function BugCell({ bug, children }: { bug: Bug; children?: ReactNode }) {
+/** The title and its product; with a note, a reward or retests, a button that opens them under it. */
+function BugCell({ bug, retests, children }: { bug: Bug; retests: SecurityRetest[]; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const more = !!(bug.note || bug.reward);
+  const more = !!(bug.note || bug.reward || retests.length);
   const words = (
     <>
       <span className="font-medium text-fg [overflow-wrap:anywhere]">{bug.title}</span>
       {more && <ChevronRight aria-hidden size={13} className={cn('ml-1 inline-block align-[-2px] text-fg-3 transition-transform duration-[var(--dur-1)]', open && 'rotate-90')} />}
       <span className="mt-0.5 block text-[12px] font-normal text-fg-3 phone:text-[13px]">{[bug.target, bug.vendor].filter(Boolean).join(', ')}</span>
+      {retests[0] && (
+        <span className="mt-0.5 block text-[12px] font-normal text-fg-3 phone:text-[13px]">
+          Retested {relTime(retests[0].at)}: <span className="text-fg-2">{retestWord(retests[0])}</span>
+        </span>
+      )}
     </>
   );
   return (
@@ -74,6 +82,12 @@ function BugCell({ bug, children }: { bug: Bug; children?: ReactNode }) {
         <div id={id} className="mt-2 max-w-[70ch] text-[13px] leading-[1.5] font-normal text-fg-2 [overflow-wrap:anywhere]">
           {bug.note && <p className="whitespace-pre-line">{bug.note}</p>}
           {bug.reward && <p>Reward: {bug.reward}</p>}
+          {retests.length > 0 && (
+            <>
+              <p className={cn('text-fg-3', (bug.note || bug.reward) && 'mt-2')}>Retests</p>
+              <RetestList list={retests} />
+            </>
+          )}
         </div>
       )}
     </>
@@ -114,8 +128,8 @@ function Weakness({ cwe, all }: { cwe: string; all: Weaknesses | undefined }) {
   );
 }
 
-const columns = (all: Weaknesses | undefined): Column<Bug>[] => [
-  { key: 'title', header: 'Bug', title: true, render: (b) => <BugCell bug={b} /> },
+const columns = (all: Weaknesses | undefined, retests?: SecurityRetest[]): Column<Bug>[] => [
+  { key: 'title', header: 'Bug', title: true, render: (b) => <BugCell bug={b} retests={retestsOf(retests, b.id)} /> },
   { key: 'severity', header: 'Severity', width: '11%', sort: bySeverity, render: (b) => <Severity bug={b} /> },
   { key: 'cwe', header: 'Weakness', width: '21%', render: (b) => <Weakness cwe={b.cwe} all={all} /> },
   { key: 'status', header: 'Status', width: '9%', sort: byStatus, render: (b) => <Status bug={b} /> },
@@ -124,7 +138,7 @@ const columns = (all: Weaknesses | undefined): Column<Bug>[] => [
   { key: 'reportedAt', header: 'Reported', width: 92, numeric: true, dim: true, className: 'whitespace-nowrap', sort: (a, b) => a.reportedAt.localeCompare(b.reportedAt) },
 ];
 
-export function BugRows({ bugs }: { bugs: Bug[] }) {
+export function BugRows({ bugs, retests }: { bugs: Bug[]; retests?: SecurityRetest[] }) {
   const all = useWeaknesses();
   // not 639px: beside the open sidebar a tablet leaves the table under 500px
   const narrow = useMedia('(max-width: 1023px)');
@@ -133,7 +147,7 @@ export function BugRows({ bugs }: { bugs: Bug[] }) {
       <ul aria-label="Bugs" className="rows">
         {[...bugs].sort(byStatus).map((b) => (
           <li key={b.id} className="py-3 text-[15px] leading-[1.4]">
-            <BugCell bug={b}>
+            <BugCell bug={b} retests={retestsOf(retests, b.id)}>
               <p className="mt-1.5 flex flex-wrap items-baseline gap-x-3 text-[13px]">
                 <Severity bug={b} />
                 <Status bug={b} />
@@ -149,7 +163,7 @@ export function BugRows({ bugs }: { bugs: Bug[] }) {
         ))}
       </ul>
     );
-  return <Table caption="Bugs" columns={columns(all)} rows={bugs} rowKey={(b) => b.id} defaultSort={{ key: 'status', dir: 'asc' }} phoneRows={false} />;
+  return <Table caption="Bugs" columns={columns(all, retests)} rows={bugs} rowKey={(b) => b.id} defaultSort={{ key: 'status', dir: 'asc' }} phoneRows={false} />;
 }
 
 function Bugs({ bugs }: { bugs: Bug[] }) {
