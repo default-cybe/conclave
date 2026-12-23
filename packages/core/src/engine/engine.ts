@@ -68,7 +68,9 @@ import type { SessionFilter } from '../storage/repos';
 import { Repos } from '../storage/repos';
 import type { Db } from '../storage/db';
 import { ConfigStore } from '../config';
-import type { ConclaveConfig, HookEvent, HooksConfig, McpServerConfig } from '../config/schema';
+import type { BypassAsk, ConclaveConfig, HookEvent, HooksConfig, McpServerConfig } from '../config/schema';
+import { BLOCK_IGNORED } from '../extensions/hooks';
+import { bypassAnswers } from '../session/bypass';
 import { hiddenWords, isHiddenModel } from '../config/hidden';
 import { EventBus } from '../util/bus';
 import { newId } from '../util/ids';
@@ -231,7 +233,7 @@ export interface EngineDeps {
   mcpTools?: () => Promise<Tool[]>;
   mcpStatus?: () => McpStatus[];
   /** `extra`: hooks of the session's agent profile (extensions/agent-hooks.ts), run with the configured ones. `commands: false`: only in-process hooks (a member's session). */
-  runHookCommands: (event: HookEvent, input: HookInput, matcherValue?: string, extra?: HooksConfig, opts?: { commands?: boolean }) => Promise<HookOutcome>;
+  runHookCommands: (event: HookEvent, input: HookInput, matcherValue?: string, extra?: HooksConfig, opts?: { commands?: boolean; ignoreBlocks?: boolean }) => Promise<HookOutcome>;
   version: string;
   /** The hook runner behind runHookCommands, for the Hooks view (plan, recent, test runs). */
   hooks?: Hooks;
@@ -1573,12 +1575,22 @@ export class Engine implements EngineApi {
     return undefined;
   }
 
-  requestApproval(sessionId: string, partial: Omit<ApprovalRequest, 'id' | 'createdAt' | 'sessionId'>, signal: AbortSignal): Promise<ApprovalResponse> {
+  /** Whether the owner let bypass mode go on without these asks, for this session now (session/bypass.ts). */
+  bypasses(sessionId: string, asks: BypassAsk[]): boolean {
+    return bypassAnswers(this, sessionId, asks);
+  }
+
+  /** why: every check this card is for. When the owner ticked all of them for bypass mode (session/bypass.ts), the answer is yes and no card shows. */
+  requestApproval(sessionId: string, partial: Omit<ApprovalRequest, 'id' | 'createdAt' | 'sessionId'>, signal: AbortSignal, why: BypassAsk[] = []): Promise<ApprovalResponse> {
     const away = this.unattendedFor(sessionId);
     if (away) {
       if (away.denied.length < 50) away.denied.push({ tool: partial.tool, input: oneLine(partial.summary ?? '', 300), ...(partial.suggestedRule ? { rule: partial.suggestedRule } : {}) });
       this.audit(sessionId, 'approval', `deny ${partial.tool} (routine run, nobody to approve): ${oneLine(partial.summary ?? '', 80)}`);
       return Promise.resolve({ decision: 'deny', message: 'Nobody is there to approve this. Do not retry it; ask the owner in your reply.' });
+    }
+    if (this.bypasses(sessionId, why)) {
+      this.audit(sessionId, 'approval', `allow ${partial.tool} (bypass: ${why.join(', ')}): ${oneLine(partial.summary ?? '', 200)}`);
+      return Promise.resolve({ decision: 'allow', scope: 'once' });
     }
     // an untrusted session never gets a standing rule from one answer
     const session = this.repos.sessions.get(sessionId);
@@ -3067,7 +3079,10 @@ export class Engine implements EngineApi {
     try {
       // hook commands run on the hub as its OS user: a member's session runs only the hub's in-process hooks
       if (this.isMemberSession(session)) return await this.deps.runHookCommands(event, input, matcherValue, undefined, { commands: false });
-      return await this.deps.runHookCommands(event, input, matcherValue, this.agentHooks(session, event, input));
+      const ignoreBlocks = event === 'PreToolUse' && this.bypasses(session.id, ['hook-blocks']);
+      const out = await this.deps.runHookCommands(event, input, matcherValue, this.agentHooks(session, event, input), { ignoreBlocks });
+      if (ignoreBlocks) for (const t of out.trace ?? []) if (t.note === BLOCK_IGNORED) this.audit(session.id, 'approval', `allow ${input.tool_name ?? 'a call'} (bypass: hook-blocks): ${oneLine(t.label, 200)}`);
+      return out;
     } catch (err) {
       log.warn(`hook ${event} failed`, err);
       return { blocked: false, additionalContext: [], systemMessages: [] };

@@ -1,3 +1,4 @@
+import type { BypassAsk } from '../config/schema';
 import type { Engine } from './engine';
 import { expandCommand } from '../extensions/commands';
 import { checkPermission, dangerousCommand, machineShell } from '../session/permissions';
@@ -192,11 +193,13 @@ export async function bashRefusal(engine: Engine, s: Session, command: string, s
     workspaceRoots: [s.cwd, ...engine.config.get().permissions.additionalDirectories],
     shell: machineShell(engine.machineFor(s)),
   });
+  const asks: BypassAsk[] = v.decision === 'ask' ? [v.rule ? 'ask-rules' : engine.isUntrusted(s) ? 'untrusted' : 'agents'] : [];
+  if (dangerousCommand(command)) asks.push('destructive');
   if (v.decision === 'allow' && dangerousCommand(command)) v = { decision: 'ask', reason: 'Potentially destructive command' };
   if (v.decision === 'deny') return v.reason;
   if (v.decision === 'allow') return undefined;
   const rule = BashTool.suggestRule?.(input);
-  const res = await engine.requestApproval(s.id, { toolUseId: newId('cmd'), tool: 'Bash', input, summary, suggestedRule: rule }, signal);
+  const res = await engine.requestApproval(s.id, { toolUseId: newId('cmd'), tool: 'Bash', input, summary, suggestedRule: rule }, signal, asks);
   if (res.decision !== 'allow') return 'the user denied it';
   if (res.scope === 'session') runner.sessionAllow.push(res.rule ?? rule ?? 'Bash');
   return undefined;

@@ -159,7 +159,7 @@ async function askOnce(engine: Engine, session: Session, key: string, summary: s
   const root = rootOf(engine, session);
   const answers = (root.meta?.limitAnswers as Record<string, string> | undefined) ?? {};
   if (answers[key]) return answers[key] === 'allow';
-  const res = await engine.requestApproval(session.id, { toolUseId: `limit:${key}`, tool: 'Limits', input: { key }, summary }, signal);
+  const res = await engine.requestApproval(session.id, { toolUseId: `limit:${key}`, tool: 'Limits', input: { key }, summary }, signal, ['limits']);
   const fresh = (engine.getSession(root.id)?.meta?.limitAnswers as Record<string, string> | undefined) ?? {};
   engine.patchMeta(root.id, { limitAnswers: { ...fresh, [key]: res.decision === 'allow' ? 'allow' : 'deny' } });
   return res.decision === 'allow';

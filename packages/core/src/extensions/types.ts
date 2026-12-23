@@ -1,4 +1,4 @@
-import type { HookCommand, HookEvent, HooksConfig, McpServerConfig, RefusalFallbackEntry } from '../config/schema';
+import type { BypassAsk, HookCommand, HookEvent, HooksConfig, McpServerConfig, RefusalFallbackEntry } from '../config/schema';
 import type { PermissionMode, SessionMode, JuryConfig } from '../types';
 
 /**
@@ -272,6 +272,8 @@ export interface HookOutcome {
   reason?: string;
   /** PreToolUse permission override. */
   permissionDecision?: 'allow' | 'deny' | 'ask';
+  /** With "ask": the checks it is for, by their names in permissions.bypass. Unset: a hook of a plugin or the owner. */
+  asks?: BypassAsk[];
   /** PreToolUse input rewrite. */
   updatedInput?: Record<string, unknown>;
   /** PostToolUse: replace the tool result the model sees (Claude `updatedToolOutput` / `updatedMCPToolOutput`). */

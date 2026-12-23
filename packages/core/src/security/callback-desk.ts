@@ -212,6 +212,7 @@ export class CallbackDesk {
         session.id,
         { toolUseId: `callback_${Date.now().toString(36)}`, tool: CALLBACK_SERVER_TOOL, input: { server }, summary: `Let the hub register with ${server} for DNS callbacks and keep reading hits from it. This hunt's scope.yaml names it.${more}`, noAlways: true },
         signal,
+        ['security-other'],
       );
       if (res.decision !== 'allow' && !signal.aborted) this.denied.set(key, Date.now() + DENIED_MS);
       return res.decision === 'allow';

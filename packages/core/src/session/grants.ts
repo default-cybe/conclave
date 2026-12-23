@@ -39,6 +39,7 @@ export async function requestGrant(engine: Engine, session: Session, raw: unknow
       noAlways: true,
     },
     signal,
+    ['live-hosts'],
   );
   if (res.decision !== 'allow') return { granted: false, why: 'the owner did not grant it' };
   const g = addGrant(engine.repos.kv, anchor.id, c.grant);

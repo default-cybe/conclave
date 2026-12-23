@@ -7,6 +7,14 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [0.4.163] - 2026-12-23
+
+### Added
+- Settings > Permissions > Bypass mode lists the 14 checks that still ask in bypass mode, each with its risk. Tick the ones that should run without asking, or use Bypass everything. It counts for sessions in bypass mode and the agents they started, also those already running, and each call it lets through is in the audit log. Nothing is ticked until you do it. Deny rules, out-of-scope hosts, plan mode and members' sessions stay as they are.
+
+### Fixed
+- A command that changes `scope.yaml` and also reaches an out-of-scope host is refused. It asked before.
+
 ## [0.4.162] - 2026-12-23
 
 ### Added

@@ -1,4 +1,5 @@
 import type { ContentBlock, Session, ToolResultBlock, ToolUseBlock } from '../types';
+import type { BypassAsk } from '../config/schema';
 import type { Engine } from '../engine/engine';
 import type { SessionRunner } from './runner';
 import { renderTranscript } from './transcript';
@@ -139,7 +140,8 @@ export async function runHarnessTurn(engine: Engine, runner: SessionRunner, sess
         // bypass asked only for the gate: once the owner said yes, the rest of the turn runs as before
         if (gated && !gate && mode === 'bypass') return { decision: 'allow', scope: 'once' };
         const why = gate ? await projects!.gateText(now, gate).catch(() => undefined) : undefined;
-        const r = await engine.requestApproval(session.id, { ...req, ...(why ? { summary: `${req.summary}. ${why}` } : {}), harness }, signal);
+        const asks: BypassAsk[] = [...(gate ? (['files'] as const) : []), ...(untrusted ? (['untrusted'] as const) : mode !== 'bypass' ? (['agents'] as const) : [])];
+        const r = await engine.requestApproval(session.id, { ...req, ...(why ? { summary: `${req.summary}. ${why}` } : {}), harness }, signal, asks);
         if (gate && r.decision === 'allow') projects!.passGate(gate);
         return r;
       },

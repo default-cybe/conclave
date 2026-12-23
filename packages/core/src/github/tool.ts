@@ -81,6 +81,7 @@ export function pullRequestTool(svc: GithubService): Tool<Input> {
             noAlways: true,
           },
           ctx.signal,
+          ['github'],
         );
         if (answer.decision !== 'allow') return text(`The owner said no.${answer.message && answer.message !== 'aborted' ? ` Their note: ${answer.message}` : ''} Do not retry the same thing; ask what they want.`, true);
         if (input.action === 'push') {

@@ -296,6 +296,9 @@ function applyBehavior(decision: unknown, out: HookOutcome): void {
   if (d.updatedInput && typeof d.updatedInput === 'object') out.updatedInput = d.updatedInput as Record<string, unknown>;
 }
 
+/** On the trace of a hook whose block bypass mode let through (session/bypass.ts). */
+export const BLOCK_IGNORED = 'Blocked, and let through by bypass mode.';
+
 /** Merge several outcomes. Deny wins over ask wins over allow; any block blocks, and a block's reason wins. */
 export function mergeOutcomes(parts: HookOutcome[]): HookOutcome {
   const out = emptyOutcome();
@@ -305,6 +308,7 @@ export function mergeOutcomes(parts: HookOutcome[]): HookOutcome {
   for (const p of parts) {
     if (p.blocked) out.blocked = true;
     if (p.reason && !out.reason) out.reason = p.reason;
+    if (p.permissionDecision === 'ask') out.asks = [...(out.asks ?? []), ...(p.asks ?? (['hook-asks'] as const))];
     if (p.permissionDecision) {
       const r = rank[p.permissionDecision];
       if (r > best) {
@@ -570,7 +574,8 @@ export class Hooks implements HookRunner {
   async run(
     event: HookEvent,
     input: HookInput,
-    opts: { matcherValue?: string; hooks: HooksConfig; signal?: AbortSignal },
+    /** ignoreBlocks: a hook command that blocks is run and noted, and its block does not count (session/bypass.ts). The hub's own checks still block. */
+    opts: { matcherValue?: string; hooks: HooksConfig; signal?: AbortSignal; ignoreBlocks?: boolean },
   ): Promise<HookOutcome> {
     const planned = this.plan(event, input, opts).filter((cmd) => {
       // the Hooks tab's test runner uses session "test": a once handler must run on every test, not only the first
@@ -605,6 +610,16 @@ export class Hooks implements HookRunner {
       parts = await Promise.all([...planned.map((cmd) => this.runOne(cmd, event, input, opts.signal)), ...fns.map((r) => this.runFn(r, event, input))]);
     }
 
+    // the planned hook commands come first in parts, the hub's own functions after them
+    if (opts.ignoreBlocks) {
+      for (const p of parts.slice(0, planned.length)) {
+        if (!p.blocked && p.permissionDecision !== 'deny') continue;
+        p.blocked = false;
+        delete p.permissionDecision;
+        delete p.reason;
+        if (p.trace?.[0]) p.trace[0].note = BLOCK_IGNORED;
+      }
+    }
     const merged = mergeOutcomes(parts);
     if ((event === 'SessionStart' || event === 'SubagentStart') && merged.additionalContext.length) {
       const cut = capContext(merged.additionalContext, CONTEXT_BUDGET.start);

@@ -21,6 +21,8 @@ export const EnterPlanModeTool: Tool<Record<string, never>> = {
     if (ctx.session?.permissionMode === 'plan') {
       return { content: 'Already in plan mode. Keep exploring with read-only tools, then call ExitPlanMode with your plan.' };
     }
+    // plan mode would end bypass mode and wait for the owner, who said not to
+    if (ctx.host.bypasses?.(ctx.sessionId, ['plans'])) return { content: 'The owner approves plans ahead in this session, so plan mode stays off. Explore first, write a short plan in your reply, then implement it.' };
     ctx.host.setPermissionMode(ctx.sessionId, 'plan');
     return {
       content: `Plan mode is on. Do not edit files, run commands that change state, or make commits.

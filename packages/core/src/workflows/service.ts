@@ -985,6 +985,7 @@ export class WorkflowService {
           suggestedRule: 'Workflow',
         },
         ctx.signal,
+        [this.engine.isUntrusted(session) ? 'untrusted' : 'agents'],
       );
       if (res.decision !== 'allow') return { text: `The owner did not approve the workflow ${resolved.name}${res.decision === 'deny' && res.message && res.message !== 'aborted' ? `: ${res.message}` : ''}.`, isError: true };
       if (session.ultra) this.engine.patchMeta(session.id, { ultraApproved: true });

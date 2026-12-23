@@ -36,6 +36,7 @@ import { branchCommit, codeFingerprint, createWorktree, finishWorktree, repoInfo
 import type { WorkflowService } from './service';
 import { loadMeta } from './registry';
 import { captureUrl, hubCapture, type CaptureOptions } from '../browser/capture';
+import type { BypassAsk } from '../config/schema';
 import { guardAnchor, scopeGuardCheck } from '../session/scope-guard';
 import { classifyAll, normHost, parseScope, scopeExpired, ScopeError, type ScopeGrant } from '../security/scope';
 import { writeHuntFile } from '../security/hunt-files';
@@ -1081,9 +1082,13 @@ export class LiveRun {
       workspaceRoots: [cwd],
       shell: machineShell(machine),
     });
-    if (dangerousCommand(command) && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Potentially destructive command' };
+    const asks: BypassAsk[] = decision.decision === 'ask' ? [decision.rule ? 'ask-rules' : this.engine.isUntrusted(session) ? 'untrusted' : 'agents'] : [];
+    const danger = dangerousCommand(command);
+    if (danger) asks.push('destructive');
+    if (danger && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Potentially destructive command' };
     const scope = await this.scopeVerdict('Bash', { command }, what);
-    if (scope && decision.decision === 'allow') decision = { decision: 'ask', reason: scope };
+    if (scope) asks.push(...scope.asks);
+    if (scope && decision.decision === 'allow') decision = { decision: 'ask', reason: scope.reason };
     if (decision.decision === 'allow') return;
     if (decision.decision === 'deny') throw new Error(`${what} denied: ${decision.reason}`);
     if (this.unattended()) throw new Error(`${what} needs approval and nobody is there to approve it: ${command}`);
@@ -1091,6 +1096,7 @@ export class LiveRun {
       session.id,
       { toolUseId: `wf_${this.id}_${this.seq}`, tool: 'Bash', input: { command }, summary: `${this.row.name} / ${what}: ${oneLine(command, 160)}`, suggestedRule: suggestBashRule(command) },
       signal,
+      asks,
     );
     if (res.decision !== 'allow') throw new Error(`${what} was not approved: ${command}`);
   }
@@ -1100,12 +1106,12 @@ export class LiveRun {
    * PreToolUse, so a script started from a Security mode session is checked here. Throws on deny; returns the
    * reason when it asks.
    */
-  private async scopeVerdict(tool: string, input: Record<string, unknown>, what: string): Promise<string | undefined> {
+  private async scopeVerdict(tool: string, input: Record<string, unknown>, what: string): Promise<{ reason: string; asks: BypassAsk[] } | undefined> {
     const session = this.sessionOf();
     if (!session) return undefined;
     const v = await scopeGuardCheck(this.engine, { session_id: session.id, cwd: session.cwd, hook_event_name: 'PreToolUse', tool_name: tool, tool_input: input });
     if (v?.permissionDecision === 'deny') throw new Error(`${what} denied: ${v.reason}`);
-    return v?.permissionDecision === 'ask' ? (v.reason ?? 'Scope guard') : undefined;
+    return v?.permissionDecision === 'ask' ? { reason: v.reason ?? 'Scope guard', asks: v.asks ?? ['security-other'] } : undefined;
   }
 
   private async execOn(command: string, opts: { cwd?: string; timeoutMs?: number; worktree?: number; modelKey?: boolean }, signal: AbortSignal): Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }> {
@@ -1292,6 +1298,7 @@ export class LiveRun {
       this.row.sessionId!,
       { toolUseId: `wf_${this.id}_plan_${this.seq}`, tool: 'ExitPlanMode', input: { plan: text }, summary: `${this.row.name}: approve the plan to go on` },
       signal,
+      ['plans'],
     );
     return res.decision === 'allow';
   }
@@ -1490,8 +1497,8 @@ export class LiveRun {
         return this.hostCall('check', `capture: ${oneLine(u.href, 80)}`, { capture: u.href, opts }, parentSeq, async (signal) => {
           const ask = await this.scopeVerdict('lib.capture', { url: u.href }, 'lib.capture');
           if (ask) {
-            if (this.unattended()) throw new Error(`lib.capture needs approval and nobody is there to approve it: ${ask}`);
-            const res = await this.engine.requestApproval(this.row.sessionId!, { toolUseId: `wf_${this.id}_${this.seq}`, tool: 'Capture', input: { url: u.href }, summary: `${this.row.name} / lib.capture: ${oneLine(u.href, 160)}` }, signal);
+            if (this.unattended()) throw new Error(`lib.capture needs approval and nobody is there to approve it: ${ask.reason}`);
+            const res = await this.engine.requestApproval(this.row.sessionId!, { toolUseId: `wf_${this.id}_${this.seq}`, tool: 'Capture', input: { url: u.href }, summary: `${this.row.name} / lib.capture: ${oneLine(u.href, 160)}` }, signal, ask.asks);
             if (res.decision !== 'allow') throw new Error(`lib.capture was not approved: ${u.href}`);
           }
           const out = outputsDir(this.engine.config.paths.home, this.row.sessionId ?? this.id);

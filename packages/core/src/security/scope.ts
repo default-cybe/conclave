@@ -16,6 +16,7 @@
  */
 import { domainToASCII } from 'node:url';
 import YAML from 'yaml';
+import type { BypassAsk } from '../config/schema';
 
 export const VENUES = ['hackerone', 'bugcrowd', 'apple', 'ghsa', 'vendor', 'own', 'ctf'] as const;
 export type Venue = (typeof VENUES)[number];
@@ -470,6 +471,10 @@ export interface GuardVerdict {
   reason: string;
   /** Set on an ask whose only cause is that these hosts are in no scope file (or are spelled with a shell variable): what chat.autoApproveUnlisted lets pass. */
   unlisted?: string[];
+  /** On an ask: every check it is for, by its name in permissions.bypass (session/bypass.ts). */
+  asks?: BypassAsk[];
+  /** On an ask: a host that is not spelled out. It could be an out-of-scope one, so no switch lets it pass. */
+  hidden?: string;
 }
 
 /** Caido MCP tools that send traffic (send, replay, batch, race, automate, fuzz). Reads (list, get, search) are left alone. */
@@ -537,8 +542,14 @@ function targetsOf(call: GuardCall, scopes: Scope[]): Target[] {
 export function decide(call: GuardCall): GuardVerdict | undefined {
   const { tool } = call;
   if (!guardedTool(tool)) return undefined;
-  if (editsScopeFile(tool, call.input)) return { decision: 'ask', reason: 'Scope guard: this call changes a scope.yaml. The owner sets the scope; approve only if you asked for this change.' };
-  if (EDIT_TOOLS.has(tool)) return undefined;
+  const hosts = EDIT_TOOLS.has(tool) ? undefined : decideHosts(call);
+  // the same command may also reach a host: a refused one stays refused
+  if (!editsScopeFile(tool, call.input) || hosts?.decision === 'deny') return hosts;
+  return { decision: 'ask', asks: ['scope-file', ...(hosts?.asks ?? [])], ...(hosts?.hidden ? { hidden: hosts.hidden } : {}), reason: 'Scope guard: this call changes a scope.yaml. The owner sets the scope; approve only if you asked for this change.' };
+}
+
+function decideHosts(call: GuardCall): GuardVerdict | undefined {
+  const { tool } = call;
   const now = call.now ?? Date.now();
   const scopes = call.scope.kind === 'ok' ? call.scope.scopes : [];
   const seen = new Map<string, Target>();
@@ -546,18 +557,18 @@ export function decide(call: GuardCall): GuardVerdict | undefined {
   const targets = [...seen.values()];
   const race = RACE.test(tool);
   const proxyOff = tool === 'Bash' && typeof call.input.command === 'string' && PROXY_OFF.test(call.input.command);
-  const offAsk = (where: string): GuardVerdict => ({ decision: 'ask', reason: `Scope guard: this command turns off the hunt's egress gateway (proxy variables), so ${where} would not be checked or counted on a grant. Approve only if it reaches lab hosts.` });
+  const offAsk = (where: string): GuardVerdict => ({ decision: 'ask', asks: ['security-other'], reason: `Scope guard: this command turns off the hunt's egress gateway (proxy variables), so ${where} would not be checked or counted on a grant. Approve only if it reaches lab hosts.` });
 
   if (!targets.length) {
     if (proxyOff) return offAsk('its requests');
     if (race) return { decision: 'deny', reason: 'Scope guard: Caido race_window_send sends from raw sockets around the proxy, and no lab host was named. Run races only against the lab stack.' };
-    if (CAIDO_SEND.test(tool)) return { decision: 'ask', reason: `Scope guard: ${tool} sends traffic and the target host is not in the call. Check it is a lab host or covered by an approval grant.` };
+    if (CAIDO_SEND.test(tool)) return { decision: 'ask', asks: ['security-other'], reason: `Scope guard: ${tool} sends traffic and the target host is not in the call. Check it is a lab host or covered by an approval grant.` };
     return undefined;
   }
   if (call.scope.kind !== 'ok') {
     const why = call.scope.kind === 'bad' ? `the scope file is not usable (${call.scope.why})` : 'no scope.yaml was found for this hunt';
     if (race) return { decision: 'deny', reason: `Scope guard: Caido race_window_send is only for lab hosts, and ${why}.` };
-    return { decision: 'ask', reason: `Scope guard: ${why}. ${tool} would reach ${targets.map((t) => t.host).join(', ')}.` };
+    return { decision: 'ask', asks: ['security-other'], reason: `Scope guard: ${why}. ${tool} would reach ${targets.map((t) => t.host).join(', ')}.` };
   }
 
   const live = call.member ? [] : call.grants.filter((g) => grantLive(g, now));
@@ -587,7 +598,13 @@ export function decide(call: GuardCall): GuardVerdict | undefined {
     }
   }
   if (deny) return { decision: 'deny', reason: `Scope guard: ${deny}` };
-  if (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab')) return offAsk(targets.map((t) => t.host).join(', '));
-  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
+  const asks: BypassAsk[] = [...(needsGrant ? (['live-hosts'] as const) : []), ...(unlisted.length ? (['unlisted-hosts'] as const) : [])];
+  // a variable port is fine; a variable or a pattern in the name is not
+  const hidden = unlisted.find((h) => !/^[\w.:-]+$/.test(h.replace(/:\$[^:]*$/, '')));
+  if (proxyOff && targets.some((t) => classifyAll(scopes, t.host, t.path) !== 'lab')) {
+    const off = offAsk(targets.map((t) => t.host).join(', '));
+    return { ...off, asks: [...off.asks!, ...asks], ...(hidden ? { hidden } : {}) };
+  }
+  if (ask) return { decision: 'ask', reason: `Scope guard: ${ask}`, asks, ...(hidden ? { hidden } : {}), ...(needsGrant ? {} : { unlisted: [...new Set(unlisted)] }) };
   return undefined;
 }

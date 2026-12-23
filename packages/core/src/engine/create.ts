@@ -155,12 +155,12 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   });
   const trust = new ProjectTrust(repos.kv);
   // Claude user settings, config, plugin and (trusted) project hooks, merged at run time
-  const runHookCommands = async (event: HookEvent, input: HookInput, matcherValue?: string, extra?: HooksConfig, opts: { commands?: boolean } = {}) => {
+  const runHookCommands = async (event: HookEvent, input: HookInput, matcherValue?: string, extra?: HooksConfig, opts: { commands?: boolean; ignoreBlocks?: boolean } = {}) => {
     // a member's session: in-process hooks only, no command runs on the hub for it
     if (opts.commands === false) return hooks.run(event, input, { matcherValue, hooks: {} });
     const groups = collectHookGroups({ config: config.get(), pluginHooks: extensions.pluginHooks(), cwd: input.cwd, trusted: trust.isTrusted(input.cwd) });
     // the session's agent profile adds its own hooks and recipes (extensions/agent-hooks.ts)
-    return hooks.run(event, input, { matcherValue, hooks: mergeHookConfigs(hooksFromGroups(groups), extra) });
+    return hooks.run(event, input, { matcherValue, hooks: mergeHookConfigs(hooksFromGroups(groups), extra), ignoreBlocks: opts.ignoreBlocks });
   };
 
   const usage = new UsageService({

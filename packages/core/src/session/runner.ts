@@ -33,6 +33,7 @@ import { pickedName } from '../attachments/prepare';
 import { refusalPlanFor } from './member-fallbacks';
 import { refusalStepOf, refusalWords, RefusalWalk, servedLabel, stepOfTarget, type FallbackTarget } from './refusal-fallback';
 import { hardwareKeySkipWords } from '../providers/access-programs';
+import type { BypassAsk } from '../config/schema';
 import { callReadOnly, checkPermission, dangerousCommand, machineShell } from './permissions';
 import { ReadTool } from '../tools/read';
 import { maybeCompact, estimateRequestTokens, meteredTokens, partHash, type TokenMeter } from './compaction';
@@ -2251,18 +2252,24 @@ export class SessionRunner {
       decision = rewriteVerdict(before, after);
       if (pre.permissionDecision === 'allow' && before.decision === 'allow' && decision.decision === 'allow' && !untrusted) decision = { decision: 'allow', reason: 'Allowed by hook' };
     }
+    // every check this call would be asked about: bypass mode goes on without the card only when the owner ticked all of them (session/bypass.ts)
+    const asks = new Set<BypassAsk>();
+    if (decision.decision === 'ask') asks.add(decision.rule ? 'ask-rules' : untrusted ? 'untrusted' : 'agents');
     for (const cmd of tool.name === 'Bash' || tool.name === 'preview_start' ? [original.command, input.command] : []) {
       if (typeof cmd !== 'string') continue;
       const danger = dangerousCommand(cmd);
+      if (danger) asks.add('destructive');
       if (danger && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Potentially destructive command' };
     }
     if (tool.name === 'ExitPlanMode') decision = { decision: 'ask', reason: 'Approve the plan to start working' };
     // every later chat of the project follows the brief as the owner's words, so a page a hunt reads must not get to write it: asked in every mode
     const writesBrief = tool.name === 'SecurityProject' && input.action === 'brief';
+    if (writesBrief) asks.add('security-other');
     if (writesBrief && decision.decision === 'allow') decision = { decision: 'ask', reason: 'Approve the brief every chat of this project starts with' };
     // a request under an approval grant was approved with the grant (session/grants.ts); the owner's ask rules still ask
     if (tool.granted && decision.decision === 'ask' && !decision.rule && !untrusted && (await tool.granted(input, engine.toolHost(this)))) decision = { decision: 'allow', reason: 'Covered by the approval grant' };
     // a PreToolUse hook answering "ask" forces a prompt, unless a rule already denies the call
+    if (pre.permissionDecision === 'ask') for (const a of pre.asks ?? (['hook-asks'] as const)) asks.add(a);
     if (pre.permissionDecision === 'ask' && decision.decision !== 'deny') decision = { decision: 'ask', reason: pre.reason ?? 'A hook asked for approval' };
 
     if (decision.decision === 'deny') return fail(`Permission denied: ${decision.reason}`, { denied: 'rule' });
@@ -2270,6 +2277,8 @@ export class SessionRunner {
     const callCtx = { sessionId: this.id, session, tool, input, toolUseId: use.id, depth: this.depth, readOnly: callReadOnly(tool, input, shell), signal };
     const extVerdict = await engine.runnerExtensions.beforeTool(callCtx, { failClosed: untrusted });
     if (extVerdict?.decision === 'deny') return fail(extVerdict.reason, { denied: 'extension' });
+    // the folder check after a move (projects/extension.ts) and a file another chat just wrote (alerts/service.ts)
+    if (extVerdict?.decision === 'ask') asks.add('files');
     if (extVerdict?.decision === 'ask' && decision.decision === 'allow') decision = { decision: 'ask', reason: extVerdict.reason };
     let askUser = decision.decision === 'ask';
     // a machine this account may not use (people/guard.ts): no card for a shell or file call that cannot run there; the tool says why
@@ -2309,7 +2318,7 @@ export class SessionRunner {
         summary,
         ...(surface || writesBrief ? { noAlways: true } : {}),
         suggestedRule: tool.suggestRule?.(input) ?? (tool.name === 'ExitPlanMode' ? undefined : tool.name),
-      }, signal);
+      }, signal, [...asks]);
       if (response.decision === 'deny') {
         // a rejected plan is feedback for the next draft, so the loop guard does not count it as a refused action
         return fail(`The user denied this action.${response.message ? ` Their note: ${response.message}` : ''} Do not retry the same thing; adjust your approach or ask.`, tool.name === 'ExitPlanMode' ? { planRejected: true } : { denied: 'user' });

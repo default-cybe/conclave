@@ -441,6 +441,8 @@ export interface ConclaveConfig {
      * hears about it and the Inbox gets an item. ask: that write asks first.
      */
     onFileConflict?: 'warn' | 'ask';
+    /** The checks bypass mode does not ask about any more (session/bypass.ts). Empty: each of them asks in every mode. */
+    bypass?: BypassAsk[];
   };
 
   hooks: HooksConfig;
@@ -1043,6 +1045,39 @@ export const CONFIG_NUMBERS: Record<string, { default: number; min: number; max:
   ),
 };
 
+/** The checks that ask in every permission mode, by the name permissions.bypass turns each off with (session/bypass.ts). */
+export const BYPASS_ASKS = [
+  /** Commands that look destructive: rm -rf /, mkfs, a force push to main. */
+  'destructive',
+  /** The owner's own ask rules. */
+  'ask-rules',
+  /** A PreToolUse hook that asks. */
+  'hook-asks',
+  /** A PreToolUse hook that blocks. */
+  'hook-blocks',
+  /** Agents that run in a stricter mode than the session that started them. */
+  'agents',
+  /** A workflow that wants its plan approved. */
+  'plans',
+  /** Pushes and pull requests of the PullRequest tool. */
+  'github',
+  /** A file another chat just wrote, and the first write after a session moved. */
+  'files',
+  /** Spending limits: going on past one. */
+  'limits',
+  /** Sessions that read untrusted input, such as mail. */
+  'untrusted',
+  /** Security: hosts scope.yaml does not list. */
+  'unlisted-hosts',
+  /** Security: live in-scope hosts, and the grant for them. */
+  'live-hosts',
+  /** Security: changes to scope.yaml. */
+  'scope-file',
+  /** Security: no usable scope.yaml, a command around the gateway, a Caido send with no host, callback servers, a project's brief. */
+  'security-other',
+] as const;
+export type BypassAsk = (typeof BYPASS_ASKS)[number];
+
 /** Choice settings the apps edit, by config path. */
 const CONFIG_CHOICES: Record<string, readonly unknown[]> = {
   'cache.ttl': ['auto', '5m', '1h'],
@@ -1085,6 +1120,8 @@ export function configPatchProblem(patch: unknown): string | undefined {
     if (v === undefined || v === null) continue;
     if (!allowed.includes(v)) return `${path} must be one of ${allowed.map(String).join(', ')}.`;
   }
+  const bypass = atPath(patch, 'permissions.bypass');
+  if (bypass !== undefined && bypass !== null && (!Array.isArray(bypass) || bypass.some((x) => !(BYPASS_ASKS as readonly unknown[]).includes(x)))) return `permissions.bypass must be a list of ${BYPASS_ASKS.join(', ')}.`;
   for (const path of CONFIG_MODELS) {
     const v = atPath(patch, path);
     if (v === undefined || v === null) continue;
