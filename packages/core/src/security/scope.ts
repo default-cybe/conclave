@@ -561,7 +561,7 @@ function decideHosts(call: GuardCall): GuardVerdict | undefined {
   const offAsk = (where: string): GuardVerdict => ({ decision: 'ask', asks: ['security-other'], reason: `Scope guard: this command turns off the hunt's egress gateway (proxy variables), so ${where} would not be checked or counted on a grant. Approve only if it reaches lab hosts.` });
 
   if (!targets.length) {
-    if (proxyOff) return offAsk('its requests');
+    if (proxyOff) return { ...offAsk('its requests'), never: "Scope guard: this command goes around the hunt's egress gateway and does not show which host it reaches. Leave the proxy settings alone, or write the lab host out in the command." };
     if (race) return { decision: 'deny', reason: 'Scope guard: Caido race_window_send sends from raw sockets around the proxy, and no lab host was named. Run races only against the lab stack.' };
     if (CAIDO_SEND.test(tool)) return { decision: 'ask', asks: ['security-other'], reason: `Scope guard: ${tool} sends traffic and the target host is not in the call. Check it is a lab host or covered by an approval grant.` };
     return undefined;

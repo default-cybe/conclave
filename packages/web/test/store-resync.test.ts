@@ -10,7 +10,7 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import type { ApprovalRequest, Message, Session } from '@conclave/core/types';
 import { connectClient } from '../src/lib/api';
-import { applyEvent, fillTrimmed, loadAll, loadMessages, startLive, stopLive, useHub } from '../src/store/store';
+import { applyEvent, fillTrimmed, loadAll, loadMessages, startLive, stopLive, updateConfig, useHub } from '../src/store/store';
 import { retryFrom } from '../src/features/conversation/actions';
 import { buildUnits } from '../src/features/chat/MessageList';
 import { resultMessages, shownIds } from '../src/features/chat/window';
@@ -119,6 +119,42 @@ test('a chat changed or deleted by the socket after ready stays as the socket le
   await done;
   expect(useHub.getState().sessions.ses_x.status).toBe('running');
   expect(useHub.getState().sessions.ses_y).toBeUndefined();
+});
+
+const configOf = () => useHub.getState().config as unknown;
+
+test('a config save made while the chat list still loads is not undone by that load', async () => {
+  let hub = { x: 1 };
+  let list!: (r: Response) => void;
+  answers['/api/config'] = () => json({ config: hub, secrets: {} });
+  answers['/api/sessions'] = () => new Promise((r) => (list = r));
+  const load = loadAll();
+  await until(() => !!list && paths.includes('/api/config'));
+  await Bun.sleep(10);
+  hub = { x: 2 };
+  await updateConfig({ x: 2 });
+  delete answers['/api/sessions'];
+  list(json([]));
+  await load;
+  expect(configOf()).toEqual({ x: 2 });
+  // the load's read, the save, and the read that makes up for the dropped one
+  await until(() => paths.filter((p) => p === '/api/config').length === 3);
+  expect(paths.filter((p) => p === '/api/config')).toHaveLength(3);
+});
+
+test('a save that hangs on one hub does not hold back the config of the next, nor put its own back', async () => {
+  let hung!: (r: Response) => void;
+  answers['/api/config'] = () => new Promise((r) => (hung = r));
+  const save = updateConfig({ x: 1 }).catch(() => 'failed');
+  await until(() => !!hung);
+  stopLive();
+  await connectClient({ baseUrl: 'http://other.test', token: 't' });
+  answers['/api/config'] = () => json({ config: { x: 9 }, secrets: {} });
+  await loadAll();
+  expect(configOf()).toEqual({ x: 9 });
+  hung(json({ error: 'gone' }, 500));
+  expect(await save).toBe('failed');
+  expect(configOf()).toEqual({ x: 9 });
 });
 
 test('answers read before stopLive (another account) land nowhere', async () => {

@@ -236,17 +236,24 @@ function ownerOnlyAfter(me: Promise<MeDto | undefined>) {
 /** Bumped by stopLive: an answer read for the connection before (another account, another hub) lands nowhere. */
 let gen = 0;
 
-/** Config saves on their way, and how many ever started: an answer older than one would undo it on screen, and the next save would send that. */
-const saves = { open: 0, started: 0, reload: false };
+/** This connection's config saves on their way, and how many ever started: an answer older than one would undo it on screen, and the next save would send that. */
+let saves = { open: 0, started: 0, reload: false };
 
-/** The hub's config, or undefined to keep the one held while a save is on its way (updateConfig loads it again after). */
-async function configNow(c: ReturnType<typeof api>): Promise<Awaited<ReturnType<ReturnType<typeof api>['config']>> | undefined> {
-  const { open, started } = saves;
+/**
+ * Load the hub's config. Call what it gives back right before the write: undefined
+ * means a save started since, so the held config stays and is loaded again.
+ */
+async function loadConfig(c: ReturnType<typeof api>) {
+  const mine = saves;
+  const { open, started } = mine;
   const cfg = await settle(c.config(), undefined);
-  if (!open && started === saves.started) return cfg;
-  if (!saves.open) return configNow(c);
-  saves.reload = true;
-  return undefined;
+  return () => {
+    if (mine !== saves) return undefined;
+    if (!open && started === mine.started) return cfg;
+    if (mine.open) mine.reload = true;
+    else void reloadConfig();
+    return undefined;
+  };
 }
 
 /**
@@ -262,14 +269,14 @@ export async function loadAll(opts: { transcripts?: boolean; ready?: () => void 
   const meP = settle(c.me(), undefined);
   const ownerOnly = ownerOnlyAfter(meP);
   // what the first screen needs; approvals and questions merge with the live events and keep the last list on an error
-  const [hub, sessions, cfg, me, agents, models] = await Promise.all([
+  const [hub, sessions, configNow, me, agents, models] = await Promise.all([
     settle(c.info(), undefined),
     // top-level sessions only, every page: a day of subagents and workflow agents must not push older chats out of the list
     settle(
       allPages((offset) => c.listSessions({ parentId: 'none', archived: false, limit: SESSION_PAGE, offset })),
       [],
     ),
-    configNow(c),
+    loadConfig(c),
     meP,
     settle(c.agents(), []),
     settle(c.models(), []),
@@ -278,6 +285,7 @@ export async function loadAll(opts: { transcripts?: boolean; ready?: () => void 
   ]);
   if (g !== gen) return;
   registerModelNames(models.flatMap((g) => g.models.map((m) => ({ ref: m.ref, name: m.name }))));
+  const cfg = configNow();
   set((st) => ({
     hub,
     // the archive and the other lists join below: until then what was held stays
@@ -917,6 +925,7 @@ function addressLost(host: string) {
 
 export function stopLive() {
   gen++;
+  saves = { open: 0, started: 0, reload: false };
   disconnect?.();
   disconnect = null;
   loads.clear();
@@ -1039,16 +1048,19 @@ export function useIsOwner(): boolean {
 export async function updateConfig(patch: Record<string, unknown>) {
   const prev = get().config ?? {};
   set({ config: mergeDeep(structuredClone(prev), patch) as HubConfig });
-  saves.open++;
-  saves.started++;
+  const mine = saves;
+  mine.open++;
+  mine.started++;
   try {
     await api().updateConfig(patch);
   } catch (e) {
-    set({ config: prev });
+    if (mine === saves) set({ config: prev });
+    // prev may be older than another save that went through
+    mine.reload = true;
     throw e;
   } finally {
-    if (!--saves.open && saves.reload) {
-      saves.reload = false;
+    if (!--mine.open && mine.reload && mine === saves) {
+      mine.reload = false;
       void reloadConfig();
     }
   }
@@ -1078,7 +1090,7 @@ export async function reloadDevices() {
 
 /** Reload the hub config (after setSecret or a settings change elsewhere). */
 export async function reloadConfig() {
-  const cfg = await configNow(api());
+  const cfg = (await loadConfig(api()))();
   if (cfg) set({ config: cfg.config as HubConfig, secrets: cfg.secrets, configVersion: get().configVersion + 1 });
 }
 

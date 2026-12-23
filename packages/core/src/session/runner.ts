@@ -2282,6 +2282,7 @@ export class SessionRunner {
     // the folder check after a move (projects/extension.ts) and a file another chat just wrote (alerts/service.ts)
     if (extVerdict?.decision === 'ask') asks.add('files');
     if (extVerdict?.decision === 'ask' && decision.decision === 'allow') decision = { decision: 'ask', reason: extVerdict.reason };
+    let bypassed = false;
     let askUser = decision.decision === 'ask';
     // a machine this account may not use (people/guard.ts): no card for a shell or file call that cannot run there; the tool says why
     if (askUser && (machine as { refused?: boolean }).refused && (tool.name === 'Bash' || tool.editsFiles)) askUser = false;
@@ -2325,6 +2326,7 @@ export class SessionRunner {
         // a rejected plan is feedback for the next draft, so the loop guard does not count it as a refused action
         return fail(`The user denied this action.${response.message ? ` Their note: ${response.message}` : ''} Do not retry the same thing; adjust your approach or ask.`, tool.name === 'ExitPlanMode' ? { planRejected: true } : { denied: 'user' });
       }
+      bypassed = !!response.bypassed;
       if (surface && (signal.aborted || !surface.current())) return fail('Surface changed before approval.');
       if (response.scope === 'session') this.sessionAllow.push(response.rule ?? tool.suggestRule?.(input) ?? tool.name);
       if (tool.name === 'ExitPlanMode') engine.setPermissionMode(this.id, 'default');
@@ -2366,7 +2368,7 @@ export class SessionRunner {
       if (signal.aborted) throw err;
       output = { content: `Tool error: ${(err as Error)?.message ?? String(err)}`, isError: true };
     }
-    output = await engine.runnerExtensions.afterTool({ ...callCtx, input }, ctx, output);
+    output = await engine.runnerExtensions.afterTool({ ...callCtx, input, bypassed }, ctx, output);
     // text from outside cannot pass itself off as the framework (session/untrusted.ts)
     if (untrusted) output = { ...output, content: typeof output.content === 'string' ? defuseFrameworkTags(output.content) : output.content.map((b) => (b.type === 'text' ? { ...b, text: defuseFrameworkTags(b.text) } : b)) };
     const mark = output.meta?.readMark as ReadMark | undefined;

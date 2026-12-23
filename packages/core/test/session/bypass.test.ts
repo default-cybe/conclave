@@ -10,6 +10,7 @@ import { startTestEngine, type Step, type TestEngineOptions } from '../engine/ha
 import type { HarnessTurnOptions } from '../../src/acp/types';
 import { BYPASS_ASKS, configPatchProblem, type BypassAsk } from '../../src/config/schema';
 import { runHarnessTurn } from '../../src/session/harness';
+import { svcOf } from '../workflows/helpers';
 
 // it looks destructive, and in a folder with no repository it only fails: with the box ticked it really runs
 const PUSH = 'git push --force origin main';
@@ -98,7 +99,7 @@ describe('bypass mode and the checks that ask in every mode', () => {
     });
 
     test('with everything ticked an out-of-scope host is refused, a hidden one too, also beside a change to scope.yaml', async () => {
-      for (const command of ['echo https://admin.example.com/', 'echo https://$H/', 'echo https://admin.example.com/ > scope.yaml', 'echo https://$H/ > scope.yaml']) {
+      for (const command of ['echo https://admin.example.com/', 'echo https://$H/', `curl --noproxy '*' "$URL"`, 'echo https://admin.example.com/ > scope.yaml', 'echo https://$H/ > scope.yaml']) {
         const r = await run([bash(command)], ALL, { scope });
         expect([command, r.cards, r.last.includes('Scope guard')]).toEqual([command, 0, true]);
       }
@@ -210,6 +211,26 @@ describe('bypass mode and the checks that ask in every mode', () => {
       expect(await cards('Bash', push, ALL, { deny: ['Bash(git push:*)'] })).toBe(1);
       expect(await cards('Edit', { file_path: 'a.ts' }, ALL)).toBe(1);
       expect(await cards('Tool', {}, ALL)).toBe(1);
+    } finally {
+      await t.close();
+    }
+  });
+
+  test('a workflow started on a yes from bypass mode does not clear the later ones of an Ultra session', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'ok' }]] });
+    try {
+      const svc = svcOf(t.engine);
+      t.engine.config.update({ permissions: { bypass: ['agents'] } } as never);
+      const top = await t.engine.createSession({ cwd: t.cwd, permissionMode: 'bypass' });
+      const child = await t.engine.createSession({ cwd: t.cwd, parentId: top.id, permissionMode: 'default' } as never);
+      t.engine.updateSession(child.id, { ultra: true });
+      const script = `export const meta = { name: 'one', description: 'x', runtime: 'conclave' }\nreturn 1`;
+      const start = () => svc.runFromTool({ sessionId: child.id, script }, { toolUseId: 'tu', signal: new AbortController().signal, estimate: { agents: 0, tokens: 1 } });
+      expect((await start()).isError).toBeUndefined();
+      expect(t.approvals).toHaveLength(0);
+      t.engine.config.update({ permissions: { bypass: [] } } as never);
+      await start();
+      expect(t.approvals).toHaveLength(1);
     } finally {
       await t.close();
     }

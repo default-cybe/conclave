@@ -59,7 +59,7 @@ const CHECKS: Record<BypassAsk, { label: string; help: string }> = {
   'unlisted-hosts': { label: 'Security: hosts not in scope.yaml', help: 'A hunt can reach hosts nobody listed.' },
   'live-hosts': { label: 'Security: live targets', help: 'A hunt sends requests to in-scope hosts, and gives itself the grant for them.' },
   'scope-file': { label: 'Security: changes to scope.yaml', help: 'An agent can widen the scope of its own hunt.' },
-  'security-other': { label: 'Security: other checks', help: 'No usable scope.yaml, a command around the gateway, callback servers and a project brief.' },
+  'security-other': { label: 'Security: other checks', help: 'No usable scope.yaml, a command around the gateway, a Caido request that names no host, callback servers and a project brief.' },
 };
 const ALL_CHECKS = Object.keys(CHECKS) as BypassAsk[];
 

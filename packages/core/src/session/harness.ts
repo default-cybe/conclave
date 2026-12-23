@@ -150,7 +150,7 @@ export async function runHarnessTurn(engine: Engine, runner: SessionRunner, sess
           asks = v && v.decision !== 'deny' ? [...asks, untrusted ? 'untrusted' : 'agents', ...v.asks] : [];
         }
         const r = await engine.requestApproval(session.id, { ...req, ...(why ? { summary: `${req.summary}. ${why}` } : {}), harness }, signal, asks);
-        if (gate && r.decision === 'allow') projects!.passGate(gate);
+        if (gate && r.decision === 'allow' && !r.bypassed) projects!.passGate(gate);
         return r;
       },
     })) {

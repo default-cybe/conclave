@@ -87,11 +87,11 @@ export function projectsExtension(svc: ProjectsService): RunnerExtension {
     },
 
     afterTool(ctx, toolCtx, output): ToolOutput | undefined {
-      // the call ran, so the owner allowed it: one yes covers the folder, except a mismatch
+      // the call ran, so the owner allowed it: one yes covers the folder, except a mismatch and a yes from bypass mode
       const gate = asked.get(ctx.toolUseId);
       if (gate) {
         asked.delete(ctx.toolUseId);
-        svc.passGate(gate);
+        if (!ctx.bypassed) svc.passGate(gate);
       }
       const hits = toolCtx.pathMap?.hits ?? [];
       if (!hits.length) return;
