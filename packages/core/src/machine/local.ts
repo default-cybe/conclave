@@ -16,8 +16,8 @@ import type {
 } from './types';
 import { syncthingFolders, syncthingStatus, type SyncthingFolder, type SyncthingStatus } from './syncthing';
 import { loopbackProcess } from './connect';
-import { huntFolderOf } from './hunt-folders';
-import { mkdirHunt, readHuntDir, readHuntFile, removeHuntFile, renameHuntFile, writeHuntFile } from '../security/hunt-files';
+import { HUNT_RELEASE, huntFolderOf, huntGitEnv } from './hunt-folders';
+import { mkdirHunt, openHuntFile, readHuntDir, readHuntFile, removeHuntFile, renameHuntFile, writeHuntFile } from '../security/hunt-files';
 import { PRIVATE_REFUSAL, assertNotHubPrivate, commandTouchesHubPrivate, hubPrivateDirs, privateRefusal, startsWithPrivate } from './private';
 
 const INFO_TTL_MS = 5 * 60_000;
@@ -367,8 +367,7 @@ export class LocalMachine implements Machine {
   async readRange(path: string, offset: number, length: number): Promise<Uint8Array> {
     assertNotHubPrivate(path);
     const hunt = huntFolderOf(path);
-    if (hunt) return new Uint8Array((await readHuntFile(hunt.dir, path)).subarray(Math.max(0, offset), Math.max(0, offset) + Math.max(0, length)));
-    const fh = await fs.open(path, 'r');
+    const fh = hunt ? await openHuntFile(hunt.dir, path) : await fs.open(path, 'r');
     try {
       const size = (await fh.stat()).size;
       // a size of 0 is also what /proc files show, so those get the whole ask
@@ -632,7 +631,7 @@ export class LocalMachine implements Machine {
   private async runSearch(cmd: string[], cwd: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
     // in a hunt folder the search follows its links inside the sandbox, where they lead nowhere
     const wrap = await huntFolderOf(cwd)?.wrap();
-    const proc = Bun.spawn(wrap ? wrap(cmd, cwd) : cmd, { cwd: wrap ? '/' : cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: process.env as Record<string, string> });
+    const proc = Bun.spawn(wrap ? wrap(cmd, cwd) : cmd, { cwd: wrap ? '/' : cwd, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: this.env() });
     const timer = setTimeout(() => proc.kill('SIGKILL'), SEARCH_TIMEOUT_MS);
     try {
       const [stdout, stderr] = await Promise.all([readAllText(proc.stdout), readAllText(proc.stderr, 256 * 1024)]);
@@ -689,11 +688,13 @@ export class LocalMachine implements Machine {
     const shell = this.shell();
     const argv = shellArgv(shell, command);
     const verbatim = isCmd(shell);
+    // the hub's own git in a folder above a hunt's
+    const env = this.env({ ...(opts.wrap === undefined && !wrap ? huntGitEnv(opts.touches ? this.resolve(opts.touches, cwd) : cwd) : {}), ...opts.env });
     let proc: ReturnType<typeof Bun.spawn<'pipe' | 'ignore', 'pipe', 'pipe'>>;
     try {
       proc = Bun.spawn(wrap ? wrap(argv, cwd) : argv, {
         cwd: wrap ? '/' : cwd,
-        env: verbatim ? { ...this.env(opts.env), ...CMD_ENV } : this.env(opts.env),
+        env: verbatim ? { ...env, ...CMD_ENV } : env,
         stdin: opts.stdin !== undefined ? 'pipe' : 'ignore',
         stdout: 'pipe',
         stderr: 'pipe',
@@ -794,7 +795,7 @@ export class LocalMachine implements Machine {
     const named = [command, ...args].join(' ');
     if (commandTouchesHubPrivate(named, cwd) || hubPrivateDirs().some((d) => cwd === d || cwd.startsWith(d + nodePath.sep))) throw Object.assign(new Error(privateRefusal(named)), { code: 'EACCES' });
     // starting a sandbox takes a promise, and what starts here (a Preview server) could not be reached inside one
-    if (opts.wrap === undefined && huntFolderOf(cwd)) throw Object.assign(new Error(`Conclave does not start ${command} in a hunt folder outside the hunt's sandbox. Start it with Bash in the hunt.`), { code: 'EACCES', status: 409 });
+    if (opts.wrap === undefined && huntFolderOf(cwd)) throw Object.assign(new Error(`Conclave does not start ${command} in a hunt folder outside the hunt's sandbox. Start it with Bash in the hunt. ${HUNT_RELEASE}`), { code: 'EACCES', status: 409 });
     // a background shell asks for bash -c (tools/shells.ts): on Windows that is this machine's shell, which may be off PATH or cmd.exe
     const shell = this.shell();
     const viaShell = (command === 'bash' || command === 'sh') && args.length === 2 && args[0] === '-c' && (process.platform === 'win32' || isCmd(shell));

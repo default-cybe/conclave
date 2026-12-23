@@ -285,7 +285,7 @@ export interface EngineApi {
   builtinHooks(): BuiltinHookDto[];
   setBuiltinHook(id: string, patch: { enabled?: unknown; budgetChars?: unknown }): BuiltinHookDto;
   projectTrust(cwd: string): ProjectTrustInfo;
-  setProjectTrust(cwd: string, trusted: boolean): ProjectTrustInfo;
+  setProjectTrust(cwd: string, trusted: boolean): ProjectTrustInfo | Promise<ProjectTrustInfo>;
   pluginDetail(name: string): PluginDetailDto | undefined;
   updatePlugin(name: string): Promise<InstalledPlugin>;
   searchMarketplace(q: { q?: string; category?: string; marketplace?: string }): Promise<MarketplaceSearchResult>;

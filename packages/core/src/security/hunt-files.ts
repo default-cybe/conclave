@@ -112,20 +112,31 @@ export async function writeHuntFile(root: string, path: string, data: string | U
   }
 }
 
-/** Read a whole file. max: refuse a bigger one. */
-export async function readHuntFile(root: string, path: string, max = Infinity): Promise<Buffer> {
+/** Open a file of the hunt to read. The caller closes it. */
+export async function openHuntFile(root: string, path: string): Promise<FileHandle> {
   return withDir(root, dirname(resolve(path)), false, async (dir, base) => {
     const name = dir.at(basename(path));
     const h = await plain(await open(name, C.O_RDONLY | NONBLOCK), path);
     try {
       const real = PROC ? await readlink(`/proc/self/fd/${h.fd}`) : await realpath(name);
       if (!inside(base, real)) throw new HuntFileError(`${path} is a link out of the hunt folder`);
-      if ((await h.stat()).size > max) throw new HuntFileError(`${path} is over ${max} bytes`);
-      return await h.readFile();
-    } finally {
+      return h;
+    } catch (err) {
       await h.close();
+      throw err;
     }
   });
+}
+
+/** Read a whole file. max: refuse a bigger one. */
+export async function readHuntFile(root: string, path: string, max = Infinity): Promise<Buffer> {
+  const h = await openHuntFile(root, path);
+  try {
+    if ((await h.stat()).size > max) throw new HuntFileError(`${path} is over ${max} bytes`);
+    return await h.readFile();
+  } finally {
+    await h.close();
+  }
 }
 
 export async function mkdirHunt(root: string, path: string): Promise<void> {

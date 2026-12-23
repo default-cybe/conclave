@@ -935,6 +935,8 @@ export interface ProjectTrustInfo {
   mcpServers: number;
   /** Files that contain them. */
   files: string[];
+  /** A Security hunt worked in the folder, so Conclave keeps it apart until it is trusted. */
+  hunt?: boolean;
 }
 
 export interface ExtensionsOverview {

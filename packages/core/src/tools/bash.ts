@@ -12,7 +12,7 @@ import { isCmd } from '../machine/local';
 import { TransferParser } from './transfer';
 import type { MachineInfo } from '../types';
 import type { HuntShell } from '../session/egress';
-import { huntFolderOf } from '../machine/hunt-folders';
+import { huntFolderOf, huntGitEnv } from '../machine/hunt-folders';
 import type { ExecOptions } from '../machine/types';
 
 export interface BashInput {
@@ -111,8 +111,8 @@ const huntOf = new WeakMap<ToolContext, HuntShell>();
 
 function sandboxed(ctx: ToolContext): Pick<ExecOptions, 'wrap'> {
   const wrap = huntOf.get(ctx)?.wrap;
-  // another session's own command in a hunt folder runs as it does anywhere else
-  return wrap ? { wrap } : huntFolderOf(ctx.cwd) ? { wrap: null } : {};
+  // another session's own command in a hunt folder, or above one, runs as it does anywhere else
+  return wrap ? { wrap } : huntFolderOf(ctx.cwd) || Object.keys(huntGitEnv(ctx.cwd)).length ? { wrap: null } : {};
 }
 
 function bashEnv(ctx: ToolContext, extra?: Record<string, string>): Record<string, string> {

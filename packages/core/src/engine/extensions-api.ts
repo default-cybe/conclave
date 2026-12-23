@@ -8,7 +8,7 @@
  * stays about sessions.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { huntFolderOf } from '../machine/hunt-folders';
+import { HUNT_RELEASE, huntFolderOf } from '../machine/hunt-folders';
 import { isAbsolute, join } from 'node:path';
 import type { Session } from '../types';
 import type {
@@ -120,7 +120,7 @@ async function homeDir(engine: Engine): Promise<string> {
 
 export function trustInfo(engine: Engine, cwd: string): ProjectTrustInfo {
   const needs = projectNeedsTrust(cwd, engine.config.get().compat.claudeCode);
-  return { cwd, trusted: engine.trust.isTrusted(cwd), ...needs };
+  return { cwd, trusted: engine.trust.isTrusted(cwd), ...needs, ...(huntFolderOf(cwd) ? { hunt: true } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -669,7 +669,7 @@ export function readScopeHooks(engine: Engine, scope: 'user' | 'project', cwd?: 
   }
 }
 
-const HUNT_HOOKS = 'A Security hunt can change this folder, so project hooks do not run in it and are not saved there. Save the hook for every project instead.';
+const HUNT_HOOKS = `A Security hunt can change this folder, so project hooks do not run in it and are not saved there. Save the hook for every project instead. ${HUNT_RELEASE}`;
 
 /** Save one scope's hooks. Flat entries are wrapped first; the rest of the lint comes back as warnings. */
 export function saveHooks(engine: Engine, input: { scope: 'user' | 'project'; cwd?: string; hooks: HooksConfig }): HookLintIssue[] {

@@ -128,7 +128,7 @@ import { readPastSession, searchPastSessions, type PastRead, type PastSessionHit
 import { toolSearchFor } from '../tools/tool-search';
 import { TASK_TOOLS } from '../tools/background-tasks';
 import { shellRegistry, type ShellInfo } from '../tools/shells';
-import { stopEgress } from '../session/egress';
+import { releaseHuntFolder, stopEgress } from '../session/egress';
 import { BackgroundTasks } from './background';
 import { delegateCatalog, delegateRefusal, moveToMainList } from './delegate';
 import { delegateMark, isDelegated, movedToMain } from '../session/delegated';
@@ -181,6 +181,8 @@ import { assistantFor } from '../assistant/registry';
 import { DEFAULT_LANE, detectLanes, isLane, LANES, laneLabel, laneOf, type SessionLane } from '../security/lanes';
 import { ensureHuntFolder, SECURITY_AGENT } from '../security/workspace';
 import { huntFolderProblem } from '../session/hunt-folders';
+import { huntFolderOf } from '../machine/hunt-folders';
+import { markHuntOf } from '../session/scope-guard';
 import { callbacksOf } from '../security/callback-desk';
 import { projectBlock, sessionProject } from '../security/project-desk';
 import { SecurityProjects } from '../security/projects';
@@ -708,6 +710,7 @@ export class Engine implements EngineApi {
       ...(def?.ultra && !isChat ? { ultra: true } : {}),
       ...(incognito ? { incognito: true } : {}),
     };
+    markHuntOf(this, session);
     this.repos.sessions.insert(session);
     this.bus.emit({ type: 'session.created', session });
     this.audit(session.id, 'session.create', `${agent} / ${model} in ${cwd}`);
@@ -720,6 +723,8 @@ export class Engine implements EngineApi {
     // a hunt folder (Security start mode): scope.yaml, targets/ and playbook/, made when missing (security/workspace.ts)
     if (chat?.security && !isChat && !input.parentId) {
       const made = await ensureHuntFolder(machine, cwd).catch((err: Error) => `Could not set up the hunt folder: ${err.message}`);
+      // a new folder is there only now
+      markHuntOf(this, session);
       if (typeof made === 'string') this.notice(session.id, made, 'warning');
       else if (made.length) this.notice(session.id, `Hunt folder ready: made ${made.join(', ')} in ${cwd}. Fill in scope.yaml before any live target.`, 'info');
       // the folder's security project, made when it has none
@@ -889,6 +894,8 @@ export class Engine implements EngineApi {
     }
     if (design?.image) this.repos.kv.set(designImageKey(id), design.image.data);
     else if ('design' in patch && !readDesign(next.meta)?.image) this.repos.kv.delete(designImageKey(id));
+    // before anything runs git for it: the Security switch, another folder, or an agent that hunts
+    if (next.chat !== s.chat || next.cwd !== s.cwd || next.device !== s.device || next.agent !== s.agent) markHuntOf(this, next);
     this.repos.sessions.update(next);
     this.bus.emit({ type: 'session.updated', session: next });
     // a new folder or device: the shell, read state and path allow rules start over (2.1 bug 2)
@@ -1452,6 +1459,7 @@ export class Engine implements EngineApi {
 
   async diff(id: string): Promise<{ diff: string; files: string[]; offline?: boolean }> {
     const s = this.requireSession(id);
+    markHuntOf(this, s);
     const machine = this.machineFor(s);
     // a member's session on the hub's own computer: its tools never ran there, so it changed nothing (docs/design/ACCOUNTS.md 5)
     let offline = false;
@@ -1812,11 +1820,15 @@ export class Engine implements EngineApi {
     if (!cwd) throw new EngineError(400, 'cwd is required');
     return ext.trustInfo(this, cwd);
   }
-  setProjectTrust(cwd: string, trusted: boolean): ProjectTrustInfo {
+  /** Trusting a folder a hunt worked in also ends its hunt mark (session/egress.ts), which waits for its sandboxes to stop. */
+  setProjectTrust(cwd: string, trusted: boolean): ProjectTrustInfo | Promise<ProjectTrustInfo> {
     if (!cwd || !cwd.startsWith('/')) throw new EngineError(400, 'cwd must be an absolute path');
-    this.trust.set(cwd, trusted);
-    this.audit(undefined, trusted ? 'trust.add' : 'trust.remove', cwd);
-    return ext.trustInfo(this, cwd);
+    const save = () => {
+      this.trust.set(cwd, trusted);
+      this.audit(undefined, trusted ? 'trust.add' : 'trust.remove', cwd);
+      return ext.trustInfo(this, cwd);
+    };
+    return trusted && huntFolderOf(cwd) ? releaseHuntFolder(this, cwd).then(save) : save();
   }
   pluginDetail(name: string): PluginDetailDto | undefined {
     return ext.pluginDetail(this, name);

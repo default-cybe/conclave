@@ -53,6 +53,12 @@ export function guardAnchor(host: ScopeGuardHost, session: Session): Session | u
   return anchor;
 }
 
+/** Mark the folder of the hunt this session belongs to, if it is in one, before the hub runs git there. */
+export function markHuntOf(host: ScopeGuardHost, session: Session): void {
+  const anchor = guardAnchor(host, session);
+  if (anchor) markHunt(host, anchor);
+}
+
 async function readIf(m: Machine, path: string): Promise<string | undefined> {
   try {
     return (await m.stat(path)) ? await m.readText(path) : undefined;

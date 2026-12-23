@@ -12,14 +12,16 @@
  */
 import { realpathSync } from 'node:fs';
 import { appendFile, mkdir, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { EngineError } from '../engine/errors';
+import { huntFolderOf } from '../machine/hunt-folders';
 import type { ExecOptions } from '../machine/types';
 import { HuntSandbox, bwrapPath } from '../security/sandbox';
 import type { Session } from '../types';
 import { EgressGateway, gatewayDecide, type GatewayVerdict } from '../security/gateway';
 import { countUse, grantsOf, type GrantKv } from '../security/grants';
 import { GRANT_MAX_REQUESTS, classify, classifyAll, type ScopeState } from '../security/scope';
-import { homesOf, hubHomeOf, markHunt, sandboxDir, stopHuntFolders, stopIdleFolders, treesOf } from './hunt-folders';
+import { homesOf, hubHomeOf, huntsIn, markHunt, sandboxDir, stopHuntFolders, stopIdleFolders, treesOf, unmark } from './hunt-folders';
 import { SCOPE_TTL_MS, guardAnchor, loadScope, type ScopeGuardHost } from './scope-guard';
 
 export interface EgressHost extends ScopeGuardHost {
@@ -216,6 +218,30 @@ export async function endHunt(host: EgressHost, sessionId: string): Promise<void
     await rm(sandboxDir(host, key), { recursive: true, force: true }).catch(() => {});
   }
   await stopIdleFolders(host);
+}
+
+/**
+ * The owner trusts a folder a hunt worked in, so its files are theirs again:
+ * end its mark. Refused while a session still hunts there. What a former hunt
+ * left running in the folder stops first.
+ */
+export async function releaseHuntFolder(host: EgressHost, cwd: string): Promise<void> {
+  const mark = huntFolderOf(cwd);
+  if (!mark) return;
+  const { root } = mark;
+  // part of it, or one of its worktrees
+  if (mark.dir !== resolve(cwd) || realpathSync(cwd) !== root) throw new EngineError(409, `${cwd} belongs to the hunt folder ${root}. Trust that folder instead.`);
+  const hunts = () => huntsIn(host, root, (s) => guardAnchor(host, s)).length;
+  const n = hunts();
+  if (n) throw new EngineError(409, `${n} Security ${n === 1 ? 'session still uses' : 'sessions still use'} ${cwd}. Delete ${n === 1 ? 'it' : 'them'} or turn Security off there, then trust the folder.`);
+  const boxes = sandboxes.get(host);
+  for (const [key, box] of boxes ?? []) {
+    const cur = await box.catch(() => undefined);
+    if (!cur || huntFolderOf(cur.cwd)?.root !== root) continue;
+    boxes?.delete(key);
+    await cur.stop();
+  }
+  if (!(await unmark(host, root, () => hunts() > 0))) throw new EngineError(409, `Something started in ${cwd} meanwhile. Try again.`);
 }
 
 /** Stop every sandbox and gateway of a hub (shutdown, tests). */

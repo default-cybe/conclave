@@ -44,6 +44,7 @@ import { accountNextOn } from '../config/next';
 import { deviceFolder, runHarnessTurn } from './harness';
 import { LoopGuard, type Verdict } from './loop-guard';
 import { restoreTurnCheckpoint, startTurnCheckpoint, type TurnCheckpoint } from './checkpoints';
+import { markHuntOf } from './scope-guard';
 import { runJury } from '../modes/jury';
 import { runDebate } from '../modes/debate';
 import { loopCheck } from '../modes/loop';
@@ -1009,6 +1010,8 @@ export class SessionRunner {
     this.turnStartedAt = Date.now();
     this.surfacePrompt = q.auto || q.forNotes || q.resume || q.refusal ? '' : q.input.text;
     this.shellCwd ??= session.cwd;
+    // before the checkpoint: the agent may have become one that hunts since the last turn
+    markHuntOf(engine, session);
 
     const agent = engine.agentFor(session);
     const machine = engine.machineFor(session);

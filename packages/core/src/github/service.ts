@@ -43,7 +43,7 @@ import { trimSlash } from '../projects/store';
 import { addWorktree, mergeBranch, WorktreeError } from '../workflows/worktrees';
 import { logger } from '../util/log';
 import { DEFAULT_API_URL, DEFAULT_GIT_URL, GithubApi, GithubError, parseRepoName, type FailedCheck, type GithubUser, type IssueComment, type IssueInfo, type RepoInfo } from './api';
-import { cloneScript, fetchScript, git, gitError, pushOutcome, pushScript, remoteFor, scrub, shq, validBranch, validSha, committedBy, withCommittedBy, withToken, WINDOWS_ABS, type Remote } from './git';
+import { addAll, cloneScript, fetchScript, git, gitError, pushOutcome, pushScript, remoteFor, scrub, shq, validBranch, validSha, committedBy, withCommittedBy, withToken, WINDOWS_ABS, type Remote } from './git';
 import { RepoStore, type RepoSessionRow } from './store';
 import { pullRequestTool, PULL_REQUEST_TOOL } from './tool';
 import { OWNER_ID, currentAccount, isMember, runAs } from '../people/context';
@@ -925,7 +925,7 @@ export class GithubService {
     let dirty = status.ok && status.out ? status.out.split('\n').length : 0;
     if (dirty && input.commitMessage?.trim()) {
       const ident = await this.identity(machine, row.worktree, token);
-      const add = await git(machine, row.worktree, 'add -A', 120_000);
+      const add = await addAll(machine, row.worktree, 120_000);
       const c = add.ok ? await git(machine, row.worktree, `${ident} commit -q --no-verify -m ${shq(withCommittedBy(input.commitMessage, this.engine.getSession(sessionId)?.model))}`, 120_000) : add;
       if (!c.ok) throw new EngineError(502, `Committing failed: ${gitError(c)}`);
       committed = dirty;

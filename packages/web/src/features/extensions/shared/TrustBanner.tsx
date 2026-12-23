@@ -44,7 +44,7 @@ function inFolder(file: string, cwd: string): string {
 }
 
 function needsTrust(t: ProjectTrustInfo | undefined): t is ProjectTrustInfo {
-  return !!t && !t.trusted && (t.hooks > 0 || t.allow > 0);
+  return !!t && !t.trusted && (t.hooks > 0 || t.allow > 0 || !!t.hunt);
 }
 
 export function TrustBanner({
@@ -100,10 +100,12 @@ export function TrustBanner({
   return (
     <section aria-label="Project trust" className={cn('border-y border-rule-2 py-3.5', className)}>
       <p className="m-0 text-[14px] leading-[1.45] text-warn phone:text-[15px]">
-        This folder has {trustWhat(info)} that stay off until you trust it.
+        {info.hunt
+          ? 'A Security hunt worked in this folder. Its project hooks, Preview and copy back stay off, and checks run without network, until you trust it.'
+          : `This folder has ${trustWhat(info)} that stay off until you trust it.`}
       </p>
       <p className="mt-1 mb-0 max-w-[72ch] text-[13px] leading-[1.45] text-fg-2 phone:text-[14px]">
-        Trust it only if you know who wrote these files. Trust covers its subfolders too. Deny and ask rules apply either way.
+        {info.hunt ? 'Delete its Security sessions first, and look at what they changed, .git/config too.' : 'Trust it only if you know who wrote these files.'} Trust covers its subfolders too. Deny and ask rules apply either way.
       </p>
       {info.files.length > 0 && (
         <ul className="m-0 mt-2 list-none p-0">

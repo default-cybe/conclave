@@ -4,6 +4,7 @@
  * new session of the project starts with.
  */
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { isIP } from 'node:net';
 import type { EngineApi } from '../engine/api';
 import type { Machine } from '../machine/types';
@@ -16,7 +17,7 @@ import { HUB_REFUSED, RefusedMachine } from '../people/guard';
 import { OWNER_ID, isMember } from '../people/context';
 import { BugStore } from '../review/bugs';
 import { ReviewNotes } from '../review/notes';
-import { huntFolderProblem } from '../session/hunt-folders';
+import { huntFolderProblem, markHuntFolder } from '../session/hunt-folders';
 import { loadScope } from '../session/scope-guard';
 import { defuseFrameworkTags } from '../session/untrusted';
 import { wrapUntrusted } from '../tools/util';
@@ -90,9 +91,13 @@ export async function createSecurityProject(engine: EngineApi, accountId: string
   store.refuseTwin(device, cwd);
   const there = await m.stat(cwd);
   if (there && there.type !== 'dir') throw bad(`${cwd} is a file, not a folder`);
+  // from here on a hunt's folder: before the hub writes in one that exists, after making a new one
+  const mark = () => device === 'local' && markHuntFolder(engine, realpathSync(cwd));
+  if (there) mark();
   await ensureHuntFolder(m, cwd, { inScope, outOfScope }).catch((err: Error) => {
     throw bad(`Could not set up the folder: ${err.message}`);
   });
+  mark();
   return store.create({ name, device, cwd, brief });
 }
 
