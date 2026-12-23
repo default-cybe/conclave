@@ -1587,7 +1587,7 @@ final class ScreenshotTests: XCTestCase {
 
     @MainActor
     private func bugs(_ name: String, _ appearance: String, _ args: [String] = [], ready: (XCUIApplication) -> XCUIElement) throws {
-        try page(name, appearance, ["-openPage", "bugs"] + args, ready: ready)
+        try page(name, appearance, ["-sideMode", "security", "-openPage", "bugs"] + args, ready: ready)
     }
 
     @MainActor
