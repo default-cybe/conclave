@@ -175,6 +175,8 @@ export async function startTestEngine(opts: TestEngineOptions): Promise<TestEngi
   const mock = Bun.serve({
     port: 0,
     async fetch(req) {
+      // a model list read (Z.ai's joins its set list): this mock has none
+      if (req.method === 'GET') return new Response('not found', { status: 404 });
       const text = await req.text();
       const body = JSON.parse(text) as RequestBody;
       const failWith = (status: number, message = `scripted ${status}`, type = status === 400 ? 'invalid_request_error' : 'api_error') =>
