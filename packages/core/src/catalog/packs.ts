@@ -1,7 +1,8 @@
 /**
- * Extension packs for setup's "Make Conclave better" step: named sets of
- * RECOMMENDED ids the owner installs in one go. Data only; the web app runs
- * each id through the same preview and install routes as Discover.
+ * Extension packs for setup's "Make Conclave better" step and Discover's
+ * "Recommended by the developer": named sets of RECOMMENDED ids the owner
+ * installs in one go. Data only; the web app runs each id through the same
+ * preview and install routes as Discover.
  *
  * Left out because the hub cannot get what they need by itself
  * (catalog/hub-setup.ts installs only user-level programs):
@@ -55,10 +56,17 @@ export const EXTENSION_PACKS: ExtensionPack[] = [
   },
   {
     id: 'ui',
-    name: 'UI design',
-    line: 'Skills that pick styles, colors and fonts from data, catch generic AI design defaults and write spec-style UI prompts.',
+    name: 'Web dev and design',
+    line: 'Styles, colors and fonts from data, a check for generic AI design, and skills for React, Vue, Next.js, motion, accessibility, tests and APIs.',
     defaultOn: true,
-    items: ['skill:design-slop', 'skill:ui-ux-pro-max'],
+    items: ['skill:design-slop', 'skill:ui-ux-pro-max', 'skill:ecc-web'],
+  },
+  {
+    id: 'coding',
+    name: 'Coding skills',
+    line: 'Two large sets for engineering work: test-first development, debugging, specs, reviews, and most languages and frameworks.',
+    defaultOn: false,
+    items: ['plugin:mattpocock-skills', 'plugin:ecc'],
   },
   {
     id: 'homelab',

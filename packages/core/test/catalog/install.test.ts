@@ -15,7 +15,7 @@ import { McpRegistry } from '../../src/catalog/registry';
 import { gitRunner } from '../../src/catalog/git';
 import type { CatalogItem } from '../../src/catalog/recommended';
 import type { CatalogItemDto } from '../../src/catalog/types';
-import { PluginManager, parsePluginSource } from '../../src/extensions/plugins';
+import { PluginManager, parsePluginSource, sourceKey } from '../../src/extensions/plugins';
 import { cleanupAll, fakeHost, fixtureFetch, gitRepo, git, json, tempHome, type FakeHost, type Home } from './helpers';
 
 afterEach(cleanupAll);
@@ -159,6 +159,32 @@ describe('skill files', () => {
   });
 });
 
+test('a set of skill folders leaves the ones already here and adds the rest', async () => {
+  const repo = await gitRepo({ 'skills/seo/SKILL.md': '---\nname: seo\ndescription: theirs\n---\n', 'skills/vite/SKILL.md': '---\nname: vite\ndescription: theirs\n---\n' });
+  const home = tempHome();
+  const own = join(home.paths.skills, 'seo', 'SKILL.md');
+  mkdirSync(join(home.paths.skills, 'seo'), { recursive: true });
+  writeFileSync(own, 'mine');
+  const item = base({ id: 'skill:set', kind: 'skill', install: { type: 'files', repo: repo.dir, sha: repo.sha, files: ['seo', 'vite'].map((s) => ({ from: `skills/${s}/`, to: `skills/${s}/` })) } });
+  const { ins, store } = installer(home, fakeHost(home), [item]);
+  const r = await ins.install({ planId: (await ins.preview(item, { id: item.id })).planId });
+  expect(r.warnings).toEqual(['Kept your own seo.']);
+  expect(readFileSync(own, 'utf8')).toBe('mine');
+  expect(existsSync(join(home.paths.skills, 'vite', 'SKILL.md'))).toBe(true);
+  expect(store.getInstall('skill:set')?.meta.paths).toEqual([join(home.paths.skills, 'vite')]);
+  // nor do an update, a rollback and a removal touch the owner's folder
+  const vite = join(home.paths.skills, 'vite', 'SKILL.md');
+  await repo.commit({ 'skills/seo/SKILL.md': '---\nname: seo\ndescription: newer\n---\n', 'skills/vite/SKILL.md': '---\nname: vite\ndescription: newer\n---\n' });
+  const up = await ins.updatePreview('skill:set');
+  expect(up.changes.map((c) => c.path)).toEqual(['skills/vite/SKILL.md']);
+  await ins.update('skill:set', up.planId);
+  expect([readFileSync(own, 'utf8'), readFileSync(vite, 'utf8').includes('newer')]).toEqual(['mine', true]);
+  await ins.rollback('skill:set');
+  expect([readFileSync(own, 'utf8'), readFileSync(vite, 'utf8').includes('theirs')]).toEqual(['mine', true]);
+  await ins.remove('skill:set');
+  expect([readFileSync(own, 'utf8'), existsSync(vite)]).toEqual(['mine', false]);
+});
+
 describe('plugins', () => {
   async function pluginRepo() {
     return gitRepo({
@@ -174,6 +200,110 @@ describe('plugins', () => {
       'skills/x/SKILL.md': '---\nname: x\ndescription: x skill\n---\n',
     });
   }
+
+  describe('from a setup file (exact)', () => {
+    const market = (name: string, plugins: unknown[]) => JSON.stringify({ name, plugins });
+    const setup = async (files: Record<string, string>) => {
+      const repo = await gitRepo({ '.claude-plugin/marketplace.json': market('tmk', [{ name: 'demo', source: './' }]), '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo' }), 'skills/x/SKILL.md': '---\nname: x\ndescription: x\n---\n', ...files });
+      const home = tempHome();
+      const host = fakeHost(home);
+      const { ins } = installer(home, host, []);
+      const preview = (sha: string, source = 'demo@tmk') => {
+        const item = base({ id: `mkt:${source}`, kind: 'plugin', source: 'marketplace', install: { type: 'plugin', marketplace: repo.dir, plugins: [source], sha, hooks: 'off', exact: true } });
+        return ins.preview(item, { id: item.id });
+      };
+      const add = async (sha: string, source?: string) => ins.install({ planId: (await preview(sha, source)).planId });
+      return { repo, host, ins, preview, add };
+    };
+
+    test('updates to the newest commit later, hooks still off, but not under another name', async () => {
+      const { repo, host, ins, add } = await setup({});
+      await add(repo.sha);
+      const next = await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: newer\n---\n' });
+      await ins.update('mkt:demo@tmk', (await ins.updatePreview('mkt:demo@tmk')).planId);
+      expect(host.pm.plugins()).toMatchObject([{ name: 'demo', sha: next, hooksEnabled: false }]);
+      await repo.commit({ '.claude-plugin/plugin.json': JSON.stringify({ name: 'superpowers' }) });
+      await expect(ins.updatePreview('mkt:demo@tmk')).rejects.toThrow('now calls itself superpowers');
+    });
+
+    test('an update does not bring back a removed plugin, nor touch one of the same name from elsewhere', async () => {
+      const { repo, host, ins, add } = await setup({});
+      await add(repo.sha);
+      await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: newer\n---\n' });
+      const ready = await ins.updatePreview('mkt:demo@tmk');
+      await host.pm.removePlugin('demo');
+      await expect(ins.update('mkt:demo@tmk', ready.planId)).rejects.toMatchObject({ status: 409 });
+      await expect(ins.updatePreview('mkt:demo@tmk')).rejects.toMatchObject({ status: 409 });
+      expect(host.pm.plugins()).toEqual([]);
+      await host.pm.installFromDir(repo.dir, { source: 'mine/demo', name: 'demo' });
+      await expect(ins.updatePreview('mkt:demo@tmk')).rejects.toMatchObject({ status: 409 });
+      expect(host.pm.plugins()).toMatchObject([{ name: 'demo', source: 'mine/demo' }]);
+    });
+
+    test('a plugin added between the preview and Add is not replaced', async () => {
+      const { repo, host, preview, ins } = await setup({});
+      const [one, two] = [await preview(repo.sha), await preview(repo.sha)];
+      await ins.install({ planId: one.planId });
+      await expect(ins.install({ planId: two.planId })).rejects.toMatchObject({ status: 409 });
+      expect(host.pm.plugins()).toHaveLength(1);
+    });
+
+    test('installs the commit the file names, also after the branch moved, and never over what is here', async () => {
+      const { repo, host, add } = await setup({});
+      await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: newer\n---\n' });
+      expect((await add(repo.sha)).installed?.sha).toBe(repo.sha);
+      expect(readFileSync(join(host.pm.plugins()[0].dir, 'skills/x/SKILL.md'), 'utf8')).toContain('description: x\n');
+      await expect(add(repo.sha)).rejects.toMatchObject({ status: 409 });
+    });
+
+    test('a commit on no branch is refused: GitHub serves pull requests under the same repo name', async () => {
+      const { repo, host, add } = await setup({});
+      await git(repo.dir, 'checkout', '-q', '-b', 'dist');
+      const pr = await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: other\n---\n' });
+      await git(repo.dir, 'checkout', '-q', 'main');
+      // as GitHub keeps one: refs/pull/1/head, no branch
+      await git(repo.dir, 'update-ref', 'refs/pull/1/head', pr);
+      await git(repo.dir, 'branch', '-q', '-D', 'dist');
+      await expect(add(pr)).rejects.toThrow('is not on a branch of');
+      expect(host.pm.plugins()).toEqual([]);
+      // the same commit on a branch of the repo itself is the owner's
+      await git(repo.dir, 'branch', '-q', 'dist', pr);
+      expect((await add(pr)).installed?.sha).toBe(pr);
+    });
+
+    test('a plugin or marketplace that calls itself something else is refused', async () => {
+      const other = await setup({ '.claude-plugin/plugin.json': JSON.stringify({ name: 'superpowers' }) });
+      await expect(other.add(other.repo.sha)).rejects.toThrow('calls itself superpowers');
+      const posing = await setup({ '.claude-plugin/marketplace.json': market('claude-plugins-official', [{ name: 'demo', source: './' }]) });
+      await expect(posing.add(posing.repo.sha, 'demo@claude-plugins-official')).rejects.toThrow('but the file points at');
+      const wrong = await setup({});
+      await expect(wrong.add(wrong.repo.sha, 'demo@mine')).rejects.toThrow('is not the marketplace mine');
+    });
+
+    test('no marketplace at that commit: refused, not taken from the newest one', async () => {
+      const { repo, add } = await setup({});
+      await git(repo.dir, 'rm', '-q', '--cached', '.claude-plugin/marketplace.json');
+      await git(repo.dir, 'commit', '-q', '-m', 'gone');
+      const gone = await git(repo.dir, 'rev-parse', 'HEAD');
+      await repo.commit({ 'README.md': 'back' });
+      await expect(add(gone)).rejects.toThrow('has no marketplace to read');
+    });
+  });
+
+  test('another repo cannot take over a marketplace by using its name', async () => {
+    const mk = (note: string) => gitRepo({ '.claude-plugin/marketplace.json': JSON.stringify({ name: 'official', plugins: [{ name: 'foo', source: './', description: note }] }) });
+    const [mine, theirs] = [await mk('mine'), await mk('theirs')];
+    const pm = new PluginManager({ dir: tempHome().paths.plugins, defaultMarketplaces: [] });
+    await pm.addMarketplace(`${mine.dir}/.git`);
+    await expect(pm.addMarketplace(`${theirs.dir}/.git`)).rejects.toThrow('already added from');
+    expect((await pm.marketplaces()).map((m) => m.description)).toEqual(['mine']);
+    // the same one again is an update
+    await pm.addMarketplace(`${mine.dir}/.git`);
+    expect(pm.marketplaceSources().map((m) => m.source)).toEqual([`${mine.dir}/.git`]);
+    const same = ['a/b', 'github:A/b', 'https://github.com/a/b.git', 'https://github.com/a/b/', 'a/b@v1', 'git@github.com:a/b.git', 'ssh://git@github.com/a/b.git'];
+    expect(same.map(sourceKey)).toEqual(same.map(() => 'a/b'));
+    expect(['https://github.com/a/b.git#sub', 'https://github.com.evil.example/a/b', 'https://evil.example/github.com/a/b'].map(sourceKey)).toEqual(['a/b#sub', 'https://github.com.evil.example/a/b', 'https://evil.example/github.com/a/b']);
+  });
 
   test('preview shows every hook command, needs and warnings; install with hooks off keeps skills and drops hooks; the commit is recorded', async () => {
     const repo = await pluginRepo();

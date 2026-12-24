@@ -54,21 +54,21 @@ describe('Security role routing (SECURITY-MODE.md 1.4)', () => {
     const coder = { name: 'coder', model: 'fast' };
     expect(roleDef(host({ coder: { model: 'x/y' } }), coder)).toBe(coder);
   });
-  test('a "newest" model is the highest version offered now, then the one before it; other names stay as they are', () => {
+  test('a "newest" model is the highest version offered now, never an older one; other names stay as they are', () => {
     const cliproxy = ['claude-opus-4-5-20251101', 'claude-opus-4-20250514', 'claude-opus-5', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-opus-5-9-high', 'claude-3-7-sonnet-20250219', 'claude-sonnet-5-6', 'gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-6.4-sol', 'neu/claude-opus-5-7'];
     const zai = ['glm-4.7', 'glm-5.4', 'glm-5.3', 'glm-5.9-flash', 'glm-4.5-air'];
     const h = (offer: Record<string, string[]>) => ({ config: { get: () => ({ providers: {} }) as unknown as ConclaveConfig }, providers: { offered: (p: string) => offer[p] ?? [] } });
     const now = h({ cliproxy, zai });
-    expect(roleModels(now, ['cliproxy/claude-opus-latest'])).toEqual(['cliproxy/claude-opus-5-6', 'cliproxy/claude-opus-5-5']);
-    expect(roleModels(now, ['cliproxy/claude-sonnet-latest'])).toEqual(['cliproxy/claude-sonnet-5-6', 'cliproxy/claude-3-7-sonnet-20250219']);
-    expect(roleModels(now, ['cliproxy/gpt-astra-latest', 'zai/glm-latest'])).toEqual(['cliproxy/gpt-6.3-astra', 'cliproxy/gpt-6.2-astra', 'zai/glm-5.4', 'zai/glm-5.3']);
+    expect(roleModels(now, ['cliproxy/claude-opus-latest'])).toEqual(['cliproxy/claude-opus-5-6']);
+    expect(roleModels(now, ['cliproxy/claude-sonnet-latest'])).toEqual(['cliproxy/claude-sonnet-5-6']);
+    expect(roleModels(now, ['cliproxy/gpt-astra-latest', 'zai/glm-latest'])).toEqual(['cliproxy/gpt-6.3-astra', 'zai/glm-5.4']);
     expect(roleModels(now, ['cliproxy/neu/claude-opus-latest'])).toEqual(['cliproxy/neu/claude-opus-5-7']);
     // a new version needs no change here; 5.10 is newer than 5.9
-    expect(roleModels(h({ cliproxy: [...cliproxy, 'claude-opus-5-9', 'claude-opus-5-10'] }), ['cliproxy/claude-opus-latest'])[0]).toBe('cliproxy/claude-opus-5-10');
-    // one version under two spellings counts once
-    expect(roleModels(h({ cliproxy: ['claude-opus-4.8', 'claude-opus-4-8', 'claude-opus-4-7'] }), ['cliproxy/claude-opus-latest'])).toEqual(['cliproxy/claude-opus-4-8', 'cliproxy/claude-opus-4-7']);
+    expect(roleModels(h({ cliproxy: [...cliproxy, 'claude-opus-5-9', 'claude-opus-5-10'] }), ['cliproxy/claude-opus-latest'])).toEqual(['cliproxy/claude-opus-5-10']);
+    // one version under two spellings: the vendor's own id
+    expect(roleModels(h({ cliproxy: ['claude-opus-4.8', 'claude-opus-4-8', 'claude-opus-4-7'] }), ['cliproxy/claude-opus-latest'])).toEqual(['cliproxy/claude-opus-4-8']);
     // a member gets the newest one they may use, not the hub's
-    expect(roleModels(now, ['cliproxy/claude-opus-latest', 'zai/glm-latest'], (m) => /opus-5$|opus-4-5/.test(m))).toEqual(['cliproxy/claude-opus-5', 'cliproxy/claude-opus-4-5-20251101']);
+    expect(roleModels(now, ['cliproxy/claude-opus-latest', 'zai/glm-latest'], (m) => /opus-5$|opus-4-5/.test(m))).toEqual(['cliproxy/claude-opus-5']);
     // a family nobody offers drops out; a model's own name, Daybreak and an id that ends in -latest stay
     const named = ['cliproxy/claude-opus-5-5', 'cliproxy/personal-gpt/gpt-daybreak-blue-latest', 'x/chat-latest'];
     expect(roleModels(h({ x: ['chat-latest'] }), ['cliproxy/claude-opus-latest', ...named, undefined])).toEqual(named);

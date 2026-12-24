@@ -158,6 +158,8 @@ export interface PluginInstall {
   sha?: string;
   /** Default for the preview's "Hooks" switch. Off installs skills, commands and agents only. */
   hooks?: 'on' | 'off';
+  /** From a setup file: only at `sha` on one of the repo's branches, only under the name and marketplace it gives, never over a plugin that is here. */
+  exact?: true;
 }
 
 export interface FilesInstall {
@@ -274,7 +276,18 @@ export const PINS = {
   mengtoSkills: 'e822e1e038c94172ed35ecf986c81249795bb7a8',
   /** v2.15.0, checked 2026-12-24: the ui-ux-pro-max skill's scripts use the Python standard library only and open no connection. */
   uiUxProMax: '96cb393334889490f551333ebbc0257852df712e',
+  /** v2.2.3, checked 2026-12-24: 311 skills; its 28 hook entries, several on every tool call, stay off here. */
+  ecc: '90606c8315ee09cafc303515c5f33024db6b9882',
 } as const;
+
+/** ECC's web skills. Each folder stands alone: Markdown, and one read-only check script in frontend-design-direction. */
+const ECC_WEB_SKILLS = [
+  'frontend-design-direction', 'design-system', 'make-interfaces-feel-better', 'motion-foundations', 'motion-patterns', 'motion-advanced',
+  'frontend-patterns', 'frontend-a11y', 'accessibility', 'react-patterns', 'react-performance', 'react-testing', 'nextjs-turbopack',
+  'vue-patterns', 'nuxt4-patterns', 'angular-developer', 'vite-patterns', 'e2e-testing', 'browser-qa', 'click-path-audit', 'seo', 'benchmark',
+  'api-design', 'backend-patterns', 'contract-first', 'bun-runtime', 'nestjs-patterns', 'fastapi-patterns', 'postgres-patterns',
+  'prisma-patterns', 'redis-patterns', 'error-handling',
+];
 
 /** MengTo/Skills UI skills: Markdown files and the MIT LICENSE only; no demo HTML, images or Codex yaml. */
 const MENGTO_UI_FILES: Record<string, string[]> = {
@@ -1476,6 +1489,54 @@ export const RECOMMENDED: CatalogItem[] = [
     warnings: ['Only the main skill. The repo\'s six others (design, brand, slides, banner-design, design-system, ui-styling) are left out; design calls paid image APIs.'],
   },
   {
+    id: 'skill:ecc-web',
+    kind: 'skill',
+    name: 'web dev skills (ECC)',
+    repo: 'affaan-m/ECC',
+    stars: 327539,
+    starsAt: '2026-12-24',
+    description: '32 web skills from ECC: design direction, motion, React, Next.js, Vue, Nuxt, Angular, Vite, accessibility, browser tests, SEO, API design, and the common backends and databases.',
+    category: 'dev',
+    tags: ['web', 'react', 'vue', 'frontend', 'backend', 'no hooks'],
+    license: 'MIT',
+    updatedAt: '2026-10-20',
+    install: {
+      type: 'files',
+      repo: 'affaan-m/ECC',
+      sha: PINS.ecc,
+      files: ECC_WEB_SKILLS.map((s) => ({ from: `skills/${s}/`, to: `skills/${s}/` })),
+    },
+    touches: ['files'],
+    recommended: false,
+    source: 'recommended',
+    verified: true,
+    fit: 'The web part of ECC, without its hooks and its other 279 skills.',
+    risk: 'Markdown and one read-only check script. The full ecc plugin has the same skills, so add one or the other.',
+    overlaps: ['plugin:ecc'],
+  },
+  {
+    id: 'plugin:ecc',
+    kind: 'plugin',
+    name: 'ecc',
+    repo: 'affaan-m/ECC',
+    stars: 327539,
+    starsAt: '2026-12-24',
+    description: '311 skills, 71 agents and 97 commands for engineering work: languages, frameworks, testing, security, data, research, video and operations.',
+    category: 'workflow',
+    tags: ['skills', 'agents', 'engineering'],
+    license: 'MIT',
+    updatedAt: '2026-10-20',
+    install: { type: 'plugin', marketplace: 'affaan-m/ECC', plugins: ['ecc@ecc'], sha: PINS.ecc, hooks: 'off' },
+    touches: ['files', 'shell', 'hub-code'],
+    recommended: false,
+    source: 'recommended',
+    verified: true,
+    fit: 'The widest skill set in the list, for a hub that does many kinds of work.',
+    risk: 'Large: most of its skills show by name only in the prompt, so agents find them by search. It also starts an MCP server, chrome-devtools-mcp, through npx on the hub.',
+    warnings: ['Its hooks start off. On, they run on every tool call and one refuses the first edit of each file until the agent explains it.'],
+    overlaps: ['skill:ecc-web', 'plugin:superpowers', 'plugin:mattpocock-skills'],
+  },
+  {
     id: 'mcp:agentic-tools',
     kind: 'mcp',
     name: 'agentic-tools-mcp',
@@ -1772,6 +1833,7 @@ export const KNOWN_MARKETPLACES: Array<{ source: string; name: string; note: str
   { source: 'VoltAgent/awesome-claude-code-subagents', name: 'voltagent-subagents', note: '10 subagent packs.' },
   { source: 'anthropics/skills', name: 'anthropic-agent-skills', note: 'strict:false entries; Conclave installs their folders as skills.' },
   { source: 'conorbronsdon/avoid-ai-writing', name: 'conorbronsdon-skills', note: 'avoid-ai-writing.' },
+  { source: 'affaan-m/ECC', name: 'ecc', note: 'The ecc plugin.' },
   { source: 'karanb192/claude-code-hooks', name: 'claude-code-hooks', note: '22 small node hook plugins, including guard-pack and context-hogs.' },
 ];
 

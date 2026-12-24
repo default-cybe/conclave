@@ -38,7 +38,7 @@ import { callReadOnly, checkPermission, dangerousCommand, machineShell } from '.
 import { ReadTool } from '../tools/read';
 import { maybeCompact, estimateRequestTokens, meteredTokens, partHash, type TokenMeter } from './compaction';
 import { applyClearing } from './context-edit';
-import { afterWokenTurn, handleLimit, limitFallback, nextAccount, switchBack, switchBackModel } from './limits';
+import { afterWokenTurn, handleLimit, limitAgent, limitFallback, nextAccount, switchBack, switchBackModel } from './limits';
 import { chainFor, checkChain, limitText, recordAutoSwitch } from './limit-tree';
 import { OWNER_ID, isMember, runAs } from '../people/context';
 import { accountNextOn } from '../config/next';
@@ -938,7 +938,7 @@ export class SessionRunner {
             // a model the owner hid or turned off fails on purpose: it says so and never moves on its own
             // an answer that began was sent again once in the call already: the Retry button, not another model on its own
             const from = canRetry && !next.inference && !this.inferenceError?.afterOutput && this.inferenceModel && !this.engine.harnessOff(this.inferenceModel) ? this.inferenceModel : undefined;
-            const to = from ? limitFallback(this.engine, this.session.accountId, from, [from, ...this.inferenceLimited], this.engine.agentFor(this.session)) : undefined;
+            const to = from ? limitFallback(this.engine, this.session.accountId, from, [from, ...this.inferenceLimited], limitAgent(this.engine, this.session)) : undefined;
             if (from && to) {
               this.engine.notice(this.id, `${this.engine.displayModel(from)} failed (${oneLine(msg, 160)}). Retrying on ${this.engine.displayModel(to)}.`, 'warning', undefined, { type: 'provider_retry', from, to });
               retry = { input: { text: '', model: to }, auto: true, inference: true, autoSwitchFrom: from };

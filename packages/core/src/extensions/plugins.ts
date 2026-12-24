@@ -500,6 +500,12 @@ export class PluginManager {
   async addMarketplace(source: string): Promise<void> {
     const { dir, manifest } = await this.fetchMarketplace(source);
     const name = (manifest.name as string) || basename(dir);
+    const have = Object.hasOwn(this.state.marketplaces, name) ? this.state.marketplaces[name] : undefined;
+    // the name is the repo's own claim: another repo never takes over one that is here
+    if (have && sourceKey(have.source) !== sourceKey(source)) {
+      if (within(this.marketplacesDir, dir) && !Object.values(this.state.marketplaces).some((m) => within(dir, m.dir))) rmSync(dir, { recursive: true, force: true });
+      throw new Error(`a marketplace named ${name} is already added from ${have.source}. Remove that one first`);
+    }
     this.state.marketplaces[name] = { source, dir };
     this.writeState();
   }
@@ -634,6 +640,8 @@ export class PluginManager {
     } else {
       const slug = source.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || `mk-${Date.now().toString(36)}`;
       dir = join(this.marketplacesDir, slug);
+      // a-b/c and a/b-c give one slug: never clone over another marketplace's folder
+      if (Object.values(this.state.marketplaces).some((m) => sourceKey(m.source) !== sourceKey(source) && within(dir, m.dir))) dir += `-${createHash('sha256').update(source).digest('hex').slice(0, 8)}`;
       rmSync(dir, { recursive: true, force: true });
       await this.gitClone(parsed.url, dir, parsed.ref);
       if (parsed.subdir) dir = join(dir, parsed.subdir);
@@ -684,6 +692,11 @@ export class PluginManager {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** One key for the ways to write a GitHub repo (owner/repo, owner/repo@ref, its URL); any other source as it is. */
+export function sourceKey(source: string): string {
+  return source.trim().toLowerCase().replace(/^(github:|(https|ssh):\/\/([^@/]*@)?github\.com\/|git@github\.com:)/, '').replace(/^([\w.-]+\/[\w.-]+)@[^#]*/, '$1').replace(/(\.git)?\/*(?=#|$)/, '');
+}
 
 /** p is root or below it (no ".." escape). Paths in a marketplace.json are someone else's input. */
 function within(root: string, p: string): boolean {

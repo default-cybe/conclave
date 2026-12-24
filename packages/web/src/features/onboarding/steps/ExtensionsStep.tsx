@@ -14,24 +14,13 @@ import { cn } from '@/lib/text';
 import { reloadConfig, useHub } from '@/store/store';
 import { Checkbox, Field, Input, SECRET_FIELD } from '@/components/ui/Field';
 import { SectionHeading } from '@/components/ui/Section';
-import { StateWord, type StateTone } from '@/components/ui/List';
+import { StateWord } from '@/components/ui/List';
+import { loadEntries } from '@/features/extensions/discover/setup';
 import { StepFrame } from '../StepLayout';
 import { errText, LINK } from '../parts';
-import { installAll, keyFields, packIds, type Row } from '../packs';
+import { installAll, keyFields, packIds, ROW_TONE, ROW_WORD, type Row } from '../packs';
 
 type Phase = 'pick' | 'keys' | 'install' | 'finished';
-
-/** Every pack entry as the hub describes it, with installed and ready. */
-async function loadEntries(ids: string[]): Promise<Record<string, CatalogItemDto>> {
-  const out: Record<string, CatalogItemDto> = {};
-  let cursor: string | undefined;
-  do {
-    const page = await api().catalog({ limit: 200, ...(cursor ? { cursor } : {}) });
-    for (const it of page.items) if (ids.includes(it.id)) out[it.id] = it;
-    cursor = page.next;
-  } while (cursor && Object.keys(out).length < ids.length);
-  return out;
-}
 
 const ALL_IDS = packIds(EXTENSION_PACKS.map((p) => p.id));
 
@@ -69,9 +58,6 @@ function PackCard({ pack, on, onChange, entries }: { pack: ExtensionPack; on: bo
   );
 }
 
-const TONE: Record<Row['state'], StateTone> = { waiting: 'dim', installing: 'signal', done: 'ok', skipped: 'dim', failed: 'fault' };
-const WORD: Record<Row['state'], string> = { waiting: 'Waiting', installing: 'Installing', done: 'Done', skipped: 'Skipped', failed: 'Failed' };
-
 export function ExtensionsStep() {
   const saved = useHub((s) => s.secrets?.values) ?? [];
   const [chosen, setChosen] = useState<string[]>(EXTENSION_PACKS.filter((p) => p.defaultOn).map((p) => p.id));
@@ -82,7 +68,7 @@ export function ExtensionsStep() {
   const [rows, setRows] = useState<Record<string, Row>>({});
 
   useEffect(() => {
-    loadEntries(ALL_IDS)
+    loadEntries(api(), ALL_IDS)
       .then(setEntries)
       .catch((e) => setError(errText(e)));
   }, []);
@@ -209,8 +195,8 @@ export function ExtensionsStep() {
                     <p className="m-0 text-[14px] text-fg phone:text-[15px]">{it.name}</p>
                     {why && <p className={cn('m-0 mt-0.5 text-[12px] leading-[1.45] phone:text-[13px]', r.state === 'failed' ? 'text-fault' : 'text-fg-3')}>{why}</p>}
                   </div>
-                  <StateWord tone={TONE[r.state]} live={r.state === 'installing'} className="shrink-0">
-                    {WORD[r.state]}
+                  <StateWord tone={ROW_TONE[r.state]} live={r.state === 'installing'} className="shrink-0">
+                    {ROW_WORD[r.state]}
                   </StateWord>
                 </div>
               );

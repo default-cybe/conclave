@@ -70,7 +70,14 @@ describe('MengTo UI design skills', () => {
   test('the ui pack offers it with ui-ux-pro-max, on by default', () => {
     const ui = EXTENSION_PACKS.find((p) => p.id === 'ui')!;
     expect(ui.defaultOn).toBe(true);
-    expect(ui.items).toEqual(['skill:design-slop', 'skill:ui-ux-pro-max']);
+    expect(ui.items).toEqual(['skill:design-slop', 'skill:ui-ux-pro-max', 'skill:ecc-web']);
+  });
+
+  test('ecc: both entries at one commit, the plugin with its hooks off', () => {
+    const web = item('skill:ecc-web').install as FilesInstall;
+    expect(item('plugin:ecc').install).toEqual({ type: 'plugin', marketplace: 'affaan-m/ECC', plugins: ['ecc@ecc'], sha: web.sha, hooks: 'off' });
+    expect(web.files).toHaveLength(32);
+    expect(web.files.every((f) => /^skills\/[a-z0-9-]+\/$/.test(f.from) && f.to === f.from)).toBe(true);
   });
 
   test('ui-ux-pro-max is pinned and copies the main skill only, without its tests', () => {

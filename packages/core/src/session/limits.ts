@@ -1,6 +1,7 @@
 import type { ProviderError } from '../providers/types';
 import type { Engine } from '../engine/engine';
 import type { SessionRunner } from './runner';
+import type { Session } from '../types';
 import { keepTurnBase } from './checkpoints';
 import { checkFallback } from './limit-tree';
 import { activeMessages, storedAssistantText } from './transcript';
@@ -22,6 +23,8 @@ import type { AccountDto } from '../client/accounts';
 import { modelPin } from './model-pin';
 import { mayOverflow, modelName, pickOverflow, overflowNotice, type ModelSource } from '../limits/overflow';
 import { tierOf } from '../extensions/model-ref';
+import { isModelDead } from '../extensions/agent-model';
+import { accountRole } from '../security/roles';
 import { hardwareKeySkipWords, retiredAlias } from '../providers/access-programs';
 
 const log = logger('limits');
@@ -118,9 +121,39 @@ export function nextAccount(engine: Engine, sessionId: string, modelRef: string,
   return undefined;
 }
 
+type LimitAgent = Pick<AgentDef, 'refusalFallback'> & Partial<Pick<AgentDef, 'name' | 'group' | 'model' | 'fallback'>>;
+
+/** The session's agent for limitFallback and roleFallback. Its own list does not count when the model was named for it, or is the chat's (Same model for all work). */
+export function limitAgent(engine: Engine, session: Session): LimitAgent {
+  const def = engine.agentFor(session);
+  const source = session.meta?.modelSource as ModelSource | undefined;
+  const named = session.chat?.sameModel || session.meta?.pinnedModel === true || source === 'explicit' || source === 'pin';
+  return named ? { refusalFallback: def.refusalFallback } : def;
+}
+
 /**
- * Another model to run after `modelRef` hit its limit: the owner's
- * limits.fallbacks for it first, else the first entry of the owner's
+ * The next model of a security role's own list (security/roles.ts) after the
+ * tried ones: usable, not answering 404, and on a plan or key that is ready.
+ * Undefined for any other agent, or when the list has none left.
+ */
+export function roleFallback(engine: Engine, accountId: string | undefined, tried: readonly string[], agent: LimitAgent | undefined, blocked: (ref: string) => boolean = (ref) => !!engine.hardwareKeyBlocked?.(ref)): string | undefined {
+  if (agent?.group !== 'security' || !agent.name) return undefined;
+  const acct = accountId ?? OWNER_ID;
+  const route = accountRole(engine, { name: agent.name, group: agent.group, model: agent.model, fallback: agent.fallback }, acct);
+  const skip = new Set(tried.map((r) => bareOf(engine, r, acct)));
+  const accounts = isMember(acct) ? undefined : accountsOf(engine);
+  return [route.model, ...(route.fallback ?? [])].find((ref) => {
+    // accountRole left a member only models they can call
+    if (!ref || isModelDead(engine, ref) || !(isMember(acct) || engine.isUsable(ref)) || blocked(ref)) return false;
+    const bare = bareOf(engine, ref, acct);
+    return !!bare && !skip.has(bare) && (!accounts?.routeOf(bare) || accounts.readyAccounts(bare).length > 0);
+  });
+}
+
+/**
+ * Another model to run after `modelRef` hit its limit: a security role's own
+ * list first (roleFallback), then the owner's
+ * limits.fallbacks for it, else the first entry of the owner's
  * refusal fallback list (models.refusalFallback) that the hub can call now,
  * is another model than the one at its limit, was not tried this turn, and
  * whose plan or key is not paused or at a limit. The list is the one
@@ -136,7 +169,7 @@ export function nextAccount(engine: Engine, sessionId: string, modelRef: string,
  * A Daybreak entry on a plan that needs a hardware-key sign-in is passed
  * over; `onSkip` gets the one-line notice naming the model used instead.
  */
-export function limitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[] = [], agent?: Pick<AgentDef, 'refusalFallback'>, onSkip?: (notice: string) => void): string | undefined {
+export function limitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[] = [], agent?: LimitAgent, onSkip?: (notice: string) => void): string | undefined {
   const skipped: Array<{ plan: string; ref: string }> = [];
   const out = pickLimitFallback(engine, accountId, modelRef, tried, agent, (ref) => {
     const plan = engine.hardwareKeyBlocked?.(ref);
@@ -147,7 +180,9 @@ export function limitFallback(engine: Engine, accountId: string | undefined, mod
   return out;
 }
 
-function pickLimitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[], agent: Pick<AgentDef, 'refusalFallback'> | undefined, blocked: (ref: string) => boolean): string | undefined {
+function pickLimitFallback(engine: Engine, accountId: string | undefined, modelRef: string, tried: readonly string[], agent: LimitAgent | undefined, blocked: (ref: string) => boolean): string | undefined {
+  const role = roleFallback(engine, accountId, [modelRef, ...tried], agent, blocked);
+  if (role) return role;
   const cfg = engine.config.get();
   const member = isMember(accountId) ? accountId! : undefined;
   let resolved;
@@ -395,7 +430,7 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   }
 
   const fallback = pinned ? undefined : (() => {
-    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? engine.agentFor(session) : undefined, (n) => engine.notice(sessionId, n, 'warning'));
+    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? limitAgent(engine, session) : undefined, (n) => engine.notice(sessionId, n, 'warning'));
     if (!f) return undefined;
     const check = checkFallback(engine, session, f, chatTokens(), undefined, true);
     if (!check.ok) {

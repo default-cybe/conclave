@@ -274,6 +274,7 @@ export const ROUTE_POLICY: Record<string, Rule> = {
   'GET /api/commands': 'self',
   // each account's own learned skills: a member's under <home>/accounts/<id>/learned-skills
   'GET /api/skills/learned': 'self',
+  'POST /api/skills/learned': 'self',
   'GET /api/skills/learned/:name': 'self',
   'PATCH /api/skills/learned/:name': 'self',
   'DELETE /api/skills/learned/:name': 'self',

@@ -24,6 +24,7 @@ import { GithubClient, ghRepoToItem, kindFromRepo, type GithubRateState } from '
 import { McpRegistry, registryToItem } from './registry';
 import { awesomeItems, marketplaceItems, parseStarIndex, readMarketplace } from './feeds';
 import { CatalogInstaller, CatalogError, type CatalogHost } from './install';
+import { setupPluginProblem, type SetupPlugin } from './setup-file';
 import { gitRunner, type GitRun } from './git';
 import { TailLines, hubSetupBins, hubSetupOffer, type HubFacts, type HubSetupOffer, type HubSetupTarget } from './hub-setup';
 import type {
@@ -555,8 +556,27 @@ export class CatalogService {
     return d;
   }
 
+  /** A setup file's plugin as an item: someone else's choice, so not a curated one, and hooks off. */
+  private setupItem(p: SetupPlugin): CatalogItem {
+    const problem = setupPluginProblem(p);
+    if (problem) throw new CatalogError(400, problem);
+    return {
+      id: `mkt:${p.source}`,
+      kind: 'plugin',
+      name: p.source.split('@')[0],
+      repo: p.marketplace,
+      description: '',
+      category: 'workflow',
+      tags: [],
+      install: { type: 'plugin', marketplace: p.marketplace, plugins: [p.source], sha: p.sha, hooks: 'off', exact: true },
+      touches: [],
+      recommended: false,
+      source: 'marketplace',
+    };
+  }
+
   async preview(req: CatalogPreviewRequest): Promise<InstallPreview> {
-    const item = this.itemFor(req.id);
+    const item = req.plugin ? this.setupItem(req.plugin) : this.itemFor(req.id);
     if (!item) throw new CatalogError(404, `unknown catalog item ${req.id}`);
     // what "Install on the hub" asks about (uv, curl, a step's program), before the preview shapes the item
     await Promise.all(hubSetupBins(this.shippedDef(item) ?? item).map((b) => this.checkBin(b)));

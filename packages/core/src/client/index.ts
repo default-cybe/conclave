@@ -2154,6 +2154,8 @@ export class ConclaveClient {
   /** Skills agents wrote, on and off. */
   learnedSkills = () => this.request<LearnedSkillDto[]>('GET', '/api/skills/learned');
   learnedSkill = (name: string) => this.request<LearnedSkillDto>('GET', `/api/skills/learned/${encodeURIComponent(name)}`);
+  /** Save a skill from a setup file (catalog/setup-file.ts). 409 when the name is taken. */
+  addLearnedSkill = (skill: { name: string; description: string; body: string }) => this.request<LearnedSkillDto>('POST', '/api/skills/learned', skill);
   /** Edit the description or the Markdown, or turn it on or off. */
   updateLearnedSkill = (name: string, patch: { description?: string; body?: string; enabled?: boolean }) => this.request<LearnedSkillDto>('PATCH', `/api/skills/learned/${encodeURIComponent(name)}`, patch);
   deleteLearnedSkill = (name: string) => this.request<{ ok: true }>('DELETE', `/api/skills/learned/${encodeURIComponent(name)}`);

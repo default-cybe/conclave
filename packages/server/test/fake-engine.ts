@@ -301,6 +301,7 @@ export function createFakeEngine(overrides: Partial<ConclaveConfig> = {}): FakeE
     agentsFor: (acct) => (isMember(acct) ? extensions.agents().filter((a) => a.source === 'builtin' || a.source === 'plugin') : extensions.agents()),
     skillsFor: (acct) => (isMember(acct) ? extensions.skills().filter((a) => a.source === 'builtin' || a.source === 'plugin') : extensions.skills()),
     commandsFor: (acct) => (isMember(acct) ? extensions.commands().filter((a) => a.source === 'builtin' || a.source === 'plugin') : extensions.commands()),
+    skillNamed: (name) => (name === 'web-studio' ? { name, description: 'Built in.', body: '', source: 'builtin' } as never : undefined),
     learnedSkillsFor: (acct) => new LearnedSkills(isMember(acct) ? join(config.paths.home, 'accounts', acct) : config.paths.home, repos.kv),
     diskRefusal: () => undefined,
     diskUse: () => ({ usedBytes: 0, limitBytes: 5 * 1024 ** 3 }),

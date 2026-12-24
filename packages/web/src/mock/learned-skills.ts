@@ -86,6 +86,14 @@ export function registerLearnedSkills(ctx: MockCtx) {
 
   on('GET', '/api/skills/learned/:name', ({ params }) => dto(get(params[0]), true));
 
+  on('POST', '/api/skills/learned', async ({ body }) => {
+    if (skills.has(body.name)) ctx.fail(409, `A learned skill named ${body.name} exists. Patch it instead.`);
+    await ctx.sleep(250);
+    const s: LearnedSkillDto = { name: body.name, description: body.description, body: body.body, enabled: true, created: day(0), updated: day(0), path: `${DIR}/${body.name}/SKILL.md` };
+    skills.set(s.name, s);
+    return dto(s, true);
+  });
+
   on('PATCH', '/api/skills/learned/:name', async ({ params, body }) => {
     const cur = get(params[0]);
     await ctx.sleep(250);

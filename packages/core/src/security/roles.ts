@@ -16,8 +16,8 @@
  *
  * A "newest" ref ("cliproxy/claude-opus-latest", providers/model-id.ts
  * newestOf) becomes the newest version the provider offers when the role
- * starts, then the one before it, for a new model that answers 404. The
- * session keeps the version it started on.
+ * starts, never an older one: when it cannot run, the next in the role's list
+ * does. The session keeps the version it started on.
  */
 import type { ConclaveConfig } from '../config/schema';
 import type { AgentDef } from '../extensions/types';
@@ -38,7 +38,7 @@ export interface RoleHost {
   providers?: { offered?(providerId: string): string[] };
 }
 
-/** A role's models with each "newest" ref replaced by the two newest versions offered; one that matches nothing drops out. `canUse` keeps a member to their own. */
+/** A role's models with each "newest" ref replaced by the newest version offered; one that matches nothing drops out. `canUse` keeps a member to their own. */
 export function roleModels(host: RoleHost, refs: Array<string | undefined>, canUse?: (ref: string) => boolean): string[] {
   const ok = (m: string) => !canUse || (m.includes('/') && canUse(m));
   const out = refs.flatMap((ref) => {
@@ -46,7 +46,7 @@ export function roleModels(host: RoleHost, refs: Array<string | undefined>, canU
     if (!ref || retiredAlias(ref)) return ref ? [ref] : [];
     const provider = ref.slice(0, ref.indexOf('/'));
     const ids = host.providers?.offered?.(provider) ?? host.config.get().providers?.[provider]?.models ?? [];
-    return newestOf(ref, ids)?.filter(ok).slice(0, 2) ?? [ref];
+    return newestOf(ref, ids)?.filter(ok).slice(0, 1) ?? [ref];
   });
   return [...new Set(out)].filter(ok);
 }

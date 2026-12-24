@@ -16,14 +16,14 @@ import { randomUUID } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import type { HooksConfig, McpServerConfig } from '../config/schema';
 import type { InstalledPlugin, PluginManifest } from '../extensions/types';
-import { entryManifest, sensitiveHash, isSensitivePath, type PluginInstallOptions } from '../extensions/plugins';
+import { entryManifest, sensitiveHash, isSensitivePath, sourceKey, type PluginInstallOptions } from '../extensions/plugins';
 import { HOOK_RECIPES } from '../extensions/hook-recipes';
 import { hookGroupsOf } from '../extensions/hook-shape';
 import type { McpTestResult } from '../client';
 import type { CatalogHttp } from './http';
 import type { GithubClient } from './github';
 import { McpRegistry, namespaceMatches, repoFromUrl } from './registry';
-import { copyTree, fetchCommit, isFullSha, listTree, lsRemote, repoUrl, resolveRef, walkFiles, type GitRun } from './git';
+import { copyTree, fetchCommit, isFullSha, listTree, lsRemote, onBranch, repoUrl, resolveRef, walkFiles, type GitRun } from './git';
 import { readMarketplace, resolveEntrySource, safeGitUrl, type MarketplaceJson } from './feeds';
 import { detectKinds, deriveMcpFromRepo } from './detect';
 import {
@@ -710,12 +710,18 @@ export class CatalogInstaller {
         const entry = mk?.plugins?.find((e) => e.name === at[1]);
         if (!entry) throw new CatalogError(502, `Failed. ${at[1]} is not in the marketplace ${mkRepo}${mkSha ? ` at ${short(mkSha)}` : ''}.`);
         description = entry.description;
+        if (spec.exact) {
+          const known = [...this.host.plugins.marketplaces(), ...KNOWN_MARKETPLACES].find((k) => k.name === at[2]);
+          if (known && sourceKey(known.source) !== sourceKey(mkRepo)) throw new CatalogError(422, `Failed. The marketplace ${at[2]} is ${known.source}, but the file points at ${mkRepo}.`);
+          if (mk?.name !== at[2]) throw new CatalogError(422, `Failed. ${mkRepo} is not the marketplace ${at[2]}.`);
+        }
         const src = resolveEntrySource(entry, mkRepo, mk?.metadata?.pluginRoot);
+        if (spec.exact && src.local && mkSha !== spec.sha) throw new CatalogError(422, `Failed. ${mkRepo} has no marketplace to read at ${short(spec.sha)}.`);
         if (!src.local && !safeGitUrl(src.url)) throw new CatalogError(422, `Failed. ${at[1]} in ${mkRepo} points at ${src.url.slice(0, 120)}, which Conclave does not fetch. Only https and ssh git URLs are allowed.`);
         url = src.local ? repoUrl(mkRepo) : src.url;
         path = src.path;
         if (src.local) sha = mkSha ?? (await resolveRef(this.o.git, url));
-        else if (spec.sha && spec.sha !== mkSha) sha = spec.sha;
+        else if (spec.exact || (spec.sha && spec.sha !== mkSha)) sha = spec.sha;
         else sha = isFullSha(src.sha) ? src.sha : await resolveRef(this.o.git, url, src.ref);
         if (entry.strict === false) manifest = entryManifest(entry as unknown as Record<string, unknown>);
       } else {
@@ -731,6 +737,12 @@ export class CatalogInstaller {
         continue;
       }
       const clone = join(plan.stage, `p${i++}`);
+      if (spec.exact) {
+        const ours = await onBranch(this.o.git, url, sha!, `${clone}-history`).catch((err) => {
+          throw new CatalogError(502, `Failed. Could not check ${short(sha)} in ${url}: ${(err as Error).message}`);
+        });
+        if (!ours) throw new CatalogError(422, `Failed. ${short(sha)} is not on a branch of ${url}. It may come from a fork or a pull request.`);
+      }
       try {
         await fetchCommit(this.o.git, url, sha!, clone, path ? [`${path}/`] : []);
       } catch (err) {
@@ -740,6 +752,10 @@ export class CatalogInstaller {
       if (!inside(clone, dir) || !existsSync(dir)) throw new CatalogError(502, `Failed. ${path} is not in ${url} at ${short(sha)}.`);
       const own = readPluginManifest(dir, name);
       const finalName = manifest?.name ?? own.name ?? name;
+      if (spec.exact) {
+        if (finalName !== name) throw new CatalogError(422, `Failed. The file calls this plugin ${name}, but it calls itself ${finalName}.`);
+        this.refuseReplace(finalName);
+      }
       staged.push({ source, name: finalName, dir, sha, manifest: manifest ?? undefined, description, marketplace, selected });
     }
     plan.plugins = staged;
@@ -1070,9 +1086,16 @@ export class CatalogInstaller {
     return { ok: true, installed: ref, test, warnings, next };
   }
 
+  private refuseReplace(name: string): void {
+    const have = this.host.plugins.list().find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (have) throw new CatalogError(409, `A plugin named ${have.name} is already installed from ${have.source}.`);
+  }
+
   private async installPlugins(plan: Plan, spec: PluginInstall, req: CatalogInstallRequest): Promise<CatalogInstallResult> {
     const chosen = (plan.plugins ?? []).filter((s) => s.selected);
     if (!chosen.length) throw new CatalogError(400, 'Pick at least one plugin.');
+    // again here and below: one may have been added since the preview
+    if (spec.exact) for (const s of chosen) this.refuseReplace(s.name);
     const warnings: string[] = [];
     const known = new Set(this.host.plugins.marketplaces().map((m) => m.source.toLowerCase()));
     const addedMarketplaces: string[] = [];
@@ -1088,6 +1111,7 @@ export class CatalogInstaller {
     const hooks = plan.options.hooks ?? spec.hooks !== 'off';
     const installed: InstalledPlugin[] = [];
     for (const s of chosen) {
+      if (spec.exact) this.refuseReplace(s.name);
       // owner/repo sources are recorded at their commit, so a later update knows where it came from
       const source = /^[\w.-]+\/[\w.-]+$/.test(s.source) && s.sha ? `${s.source}@${s.sha}` : s.source;
       installed.push(
@@ -1156,12 +1180,16 @@ export class CatalogInstaller {
   }
 
   private async installFiles(plan: Plan, req: CatalogInstallRequest): Promise<CatalogInstallResult> {
-    const files = plan.files ?? [];
+    let files = plan.files ?? [];
     const home = this.o.paths.home;
-    for (const f of files) {
-      const owner = ownedBy(home, f.to);
-      if (existsSync(f.to) && owner !== plan.item.id) throw new CatalogError(409, `${f.to} already exists${owner ? ` (added from ${owner})` : ''}. Remove it first.`);
+    const taken = files.filter((f) => existsSync(f.to) && ownedBy(home, f.to) !== plan.item.id);
+    // a set of whole skill folders: the ones already here stay as they are, the rest is added
+    const keep = taken.length < files.length && files.every((f) => f.dir) ? taken : [];
+    if (taken.length && !keep.length) {
+      const owner = ownedBy(home, taken[0].to);
+      throw new CatalogError(409, `${taken[0].to} already exists${owner ? ` (added from ${owner})` : ''}. Remove it first.`);
     }
+    files = files.filter((f) => !keep.includes(f));
     const now = this.now();
     const idx = readIndex(home);
     const written: string[] = [];
@@ -1175,7 +1203,7 @@ export class CatalogInstaller {
     });
     writeIndex(home, idx);
     await this.host.reloadExtensions();
-    const warnings: string[] = [];
+    const warnings: string[] = keep.length ? [`Kept your own ${keep.map((f) => basename(f.to)).join(', ')}.`] : [];
     if (req.syncClis && this.host.syncClis) {
       try {
         const out = await this.host.syncClis(req.syncClis.device, req.syncClis.clis);
@@ -1357,6 +1385,19 @@ export class CatalogInstaller {
     return row;
   }
 
+  /** The files of an update this install wrote itself: a folder the owner kept, or put in its place since, is not touched. */
+  private ours(row: InstallRow, files: StagedFile[]): StagedFile[] {
+    return files.filter((f) => (existsSync(f.to) ? ownedBy(this.o.paths.home, f.to) === row.id : !!row.meta.paths?.includes(f.to)));
+  }
+
+  /** False for a plugin of this install that was removed since, or that another source put in its place: an update leaves it alone. */
+  private stillOurs(row: InstallRow, s: { name: string; source: string }): boolean {
+    if (!row.meta.plugins?.includes(s.name)) return true;
+    const cur = this.host.plugins.list().find((p) => p.name === s.name);
+    // an owner/repo source is recorded with its commit
+    return !!cur && (cur.source === s.source || cur.source.startsWith(`${s.source}@`));
+  }
+
   async updatePreview(id: string): Promise<UpdatePreview> {
     const row = this.requireRow(id);
     const spec = row.meta.spec;
@@ -1393,9 +1434,18 @@ export class CatalogInstaller {
     // git items: preview the latest commit, then diff it against what is installed
     let next: InstallSpec;
     if (spec.type === 'files') next = { ...spec, sha: upstream };
-    else next = { ...(spec as PluginInstall), sha: undefined };
+    // exact holds a setup file to its commit; an update takes the repo's newest one
+    else next = { ...(spec as PluginInstall), sha: undefined, exact: undefined };
     const preview = await this.preview({ ...item, install: next, variants: undefined }, { id, options: { hooks: true, plugins: spec.type === 'plugin' ? spec.plugins : undefined } }, { update: true });
     const plan = this.plans.get(preview.planId)!;
+    if (spec.type === 'files') plan.files = this.ours(row, plan.files ?? []);
+    // an update must not bring the plugin in under another name, over a plugin that has it
+    const renamed = spec.type === 'plugin' && spec.exact ? plan.plugins?.find((s) => s.selected && !row.meta.plugins?.includes(s.name)) : undefined;
+    if (renamed) throw new CatalogError(422, `Failed. ${row.ref} now calls itself ${renamed.name}. Remove it and add it again.`);
+    if (spec.type === 'plugin') {
+      plan.plugins = (plan.plugins ?? []).filter((s) => !s.selected || this.stillOurs(row, s));
+      if (!plan.plugins.some((s) => s.selected)) throw new CatalogError(409, `${row.ref} is no longer installed from here. Add it again.`);
+    }
     const pairs: Array<{ oldDir: string; newDir: string; label: string }> = [];
     if (spec.type === 'files') {
       for (const f of plan.files ?? []) pairs.push({ oldDir: f.dir ? f.to : dirname(f.to), newDir: f.dir ? f.from : dirname(f.from), label: relative(this.o.paths.home, f.to) });
@@ -1463,7 +1513,9 @@ export class CatalogInstaller {
         const current = new Map(this.host.plugins.list().map((p) => [p.name, p]));
         const prevPairs: Array<{ prev: string; dest: string }> = [];
         let sha: string | undefined;
-        for (const s of (plan.plugins ?? []).filter((x) => x.selected)) {
+        const chosen = (plan.plugins ?? []).filter((x) => x.selected && this.stillOurs(row, x));
+        if (!chosen.length) throw new CatalogError(409, `${row.ref} is no longer installed from here. Add it again.`);
+        for (const s of chosen) {
           const cur = current.get(s.name);
           if (cur && existsSync(cur.dir)) {
             const prev = this.prevPath(cur.dir);
@@ -1473,14 +1525,14 @@ export class CatalogInstaller {
             prevPairs.push({ prev, dest: cur.dir });
           }
           const source = cur?.source ?? s.source;
-          const p = await this.host.plugins.installFrom(s.dir, { source, sha: s.sha, hooks: cur?.hooksEnabled !== false, enabled: cur?.enabled ?? true, manifest: s.manifest, name: s.name, copyRoot: plan.stage });
+          const p = await this.host.plugins.installFrom(s.dir, { source, sha: s.sha, hooks: cur ? cur.hooksEnabled !== false : spec.hooks !== 'off', enabled: cur?.enabled ?? true, manifest: s.manifest, name: s.name, copyRoot: plan.stage });
           sha ??= p.sha;
         }
         await this.host.reloadExtensions();
         this.o.store.putInstall({ ...row, sha, updatedAt: this.now(), previous, upstreamSha: sha, meta: { ...row.meta, prevPaths: undefined, prevPairs } });
       } else if (spec.type === 'files') {
         const idx = readIndex(this.o.paths.home);
-        const prevPairs = this.writeFiles(plan.files ?? [], plan.stage, (f) => {
+        const prevPairs = this.writeFiles(this.ours(row, plan.files ?? []), plan.stage, (f) => {
           if (f.dir) writeFileSync(join(f.to, MARKER), JSON.stringify({ id, repo: spec.repo, sha: plan.sha, installedAt: this.now(), files: walkFiles(f.to) }, null, 2) + '\n');
           else idx[resolve(f.to)] = { id, repo: spec.repo, sha: plan.sha, installedAt: this.now() };
         });
