@@ -695,7 +695,7 @@ export class PluginManager {
 
 /** One key for the ways to write a GitHub repo (owner/repo, owner/repo@ref, its URL); any other source as it is. */
 export function sourceKey(source: string): string {
-  return source.trim().toLowerCase().replace(/^(github:|https:\/\/github\.com\/|git@github\.com:)/, '').replace(/^([\w.-]+\/[\w.-]+)@[^#]*/, '$1').replace(/\.git$/, '');
+  return source.trim().toLowerCase().replace(/^(github:|(https|ssh):\/\/([^@/]*@)?github\.com\/|git@github\.com:)/, '').replace(/^([\w.-]+\/[\w.-]+)@[^#]*/, '$1').replace(/(\.git)?\/*(?=#|$)/, '');
 }
 
 /** p is root or below it (no ".." escape). Paths in a marketplace.json are someone else's input. */

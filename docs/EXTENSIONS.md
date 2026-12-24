@@ -67,7 +67,7 @@ Extensions > Discover lists MCP servers, skills, plugins, subagents, commands, h
 
 **Share my setup** saves what you tick to `conclave-setup-<date>.json`, and **Add from a file** on another hub (0.4.164 or later) shows its contents before anything is added:
 
-- Extensions from Conclave's own list go by id. Other plugins go by marketplace and commit, start unticked, and are added at that commit with their hooks off. The hub refuses one whose commit is not on the repo's default branch, whose name or marketplace is not what the file says, or that would replace a plugin you have.
+- Extensions from Conclave's own list go by id. Other plugins go by marketplace and commit, start unticked, and are added at that commit with their hooks off. The hub refuses one whose commit is not on a branch of the repo (a pull request or a fork), whose name or marketplace is not what the file says, or that would replace a plugin you have.
 - Skills your agents wrote go as text and start unticked: they can name your machines, paths and projects. On the other hub they keep the rules for agent-written skills, and never replace one with the same name.
 - Settings: default models and tiers, and the Security role models. Nothing else in the file is read, also when it was edited by hand.
 - Left out: keys, sign-ins, permissions, hooks, plugins without a public source, and skills and MCP servers you added by hand.

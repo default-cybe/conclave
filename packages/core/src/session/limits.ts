@@ -1,6 +1,7 @@
 import type { ProviderError } from '../providers/types';
 import type { Engine } from '../engine/engine';
 import type { SessionRunner } from './runner';
+import type { Session } from '../types';
 import { keepTurnBase } from './checkpoints';
 import { checkFallback } from './limit-tree';
 import { activeMessages, storedAssistantText } from './transcript';
@@ -121,6 +122,14 @@ export function nextAccount(engine: Engine, sessionId: string, modelRef: string,
 }
 
 type LimitAgent = Pick<AgentDef, 'refusalFallback'> & Partial<Pick<AgentDef, 'name' | 'group' | 'model' | 'fallback'>>;
+
+/** The session's agent for limitFallback and roleFallback. Its own list does not count when the model was named for it, or is the chat's (Same model for all work). */
+export function limitAgent(engine: Engine, session: Session): LimitAgent {
+  const def = engine.agentFor(session);
+  const source = session.meta?.modelSource as ModelSource | undefined;
+  const named = session.chat?.sameModel || session.meta?.pinnedModel === true || source === 'explicit' || source === 'pin';
+  return named ? { refusalFallback: def.refusalFallback } : def;
+}
 
 /**
  * The next model of a security role's own list (security/roles.ts) after the
@@ -421,7 +430,7 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   }
 
   const fallback = pinned ? undefined : (() => {
-    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? engine.agentFor(session) : undefined, (n) => engine.notice(sessionId, n, 'warning'));
+    const f = limitFallback(engine, session?.accountId, modelRef, tried, session ? limitAgent(engine, session) : undefined, (n) => engine.notice(sessionId, n, 'warning'));
     if (!f) return undefined;
     const check = checkFallback(engine, session, f, chatTokens(), undefined, true);
     if (!check.ok) {

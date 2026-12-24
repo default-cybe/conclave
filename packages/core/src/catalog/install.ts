@@ -23,7 +23,7 @@ import type { McpTestResult } from '../client';
 import type { CatalogHttp } from './http';
 import type { GithubClient } from './github';
 import { McpRegistry, namespaceMatches, repoFromUrl } from './registry';
-import { copyTree, fetchCommit, isFullSha, listTree, lsRemote, onDefaultBranch, repoUrl, resolveRef, walkFiles, type GitRun } from './git';
+import { copyTree, fetchCommit, isFullSha, listTree, lsRemote, onBranch, repoUrl, resolveRef, walkFiles, type GitRun } from './git';
 import { readMarketplace, resolveEntrySource, safeGitUrl, type MarketplaceJson } from './feeds';
 import { detectKinds, deriveMcpFromRepo } from './detect';
 import {
@@ -738,10 +738,10 @@ export class CatalogInstaller {
       }
       const clone = join(plan.stage, `p${i++}`);
       if (spec.exact) {
-        const ours = await onDefaultBranch(this.o.git, url, sha!, `${clone}-history`).catch((err) => {
+        const ours = await onBranch(this.o.git, url, sha!, `${clone}-history`).catch((err) => {
           throw new CatalogError(502, `Failed. Could not check ${short(sha)} in ${url}: ${(err as Error).message}`);
         });
-        if (!ours) throw new CatalogError(422, `Failed. ${short(sha)} is not on the default branch of ${url}. It may come from a fork or a pull request.`);
+        if (!ours) throw new CatalogError(422, `Failed. ${short(sha)} is not on a branch of ${url}. It may come from a fork or a pull request.`);
       }
       try {
         await fetchCommit(this.o.git, url, sha!, clone, path ? [`${path}/`] : []);
@@ -754,8 +754,7 @@ export class CatalogInstaller {
       const finalName = manifest?.name ?? own.name ?? name;
       if (spec.exact) {
         if (finalName !== name) throw new CatalogError(422, `Failed. The file calls this plugin ${name}, but it calls itself ${finalName}.`);
-        const have = this.host.plugins.list().find((x) => x.name.toLowerCase() === finalName.toLowerCase());
-        if (have) throw new CatalogError(409, `A plugin named ${finalName} is already installed from ${have.source}.`);
+        this.refuseReplace(finalName);
       }
       staged.push({ source, name: finalName, dir, sha, manifest: manifest ?? undefined, description, marketplace, selected });
     }
@@ -1087,9 +1086,16 @@ export class CatalogInstaller {
     return { ok: true, installed: ref, test, warnings, next };
   }
 
+  private refuseReplace(name: string): void {
+    const have = this.host.plugins.list().find((x) => x.name.toLowerCase() === name.toLowerCase());
+    if (have) throw new CatalogError(409, `A plugin named ${have.name} is already installed from ${have.source}.`);
+  }
+
   private async installPlugins(plan: Plan, spec: PluginInstall, req: CatalogInstallRequest): Promise<CatalogInstallResult> {
     const chosen = (plan.plugins ?? []).filter((s) => s.selected);
     if (!chosen.length) throw new CatalogError(400, 'Pick at least one plugin.');
+    // again here and below: one may have been added since the preview
+    if (spec.exact) for (const s of chosen) this.refuseReplace(s.name);
     const warnings: string[] = [];
     const known = new Set(this.host.plugins.marketplaces().map((m) => m.source.toLowerCase()));
     const addedMarketplaces: string[] = [];
@@ -1105,6 +1111,7 @@ export class CatalogInstaller {
     const hooks = plan.options.hooks ?? spec.hooks !== 'off';
     const installed: InstalledPlugin[] = [];
     for (const s of chosen) {
+      if (spec.exact) this.refuseReplace(s.name);
       // owner/repo sources are recorded at their commit, so a later update knows where it came from
       const source = /^[\w.-]+\/[\w.-]+$/.test(s.source) && s.sha ? `${s.source}@${s.sha}` : s.source;
       installed.push(
@@ -1378,6 +1385,11 @@ export class CatalogInstaller {
     return row;
   }
 
+  /** The files of an update this install wrote itself: a folder the owner kept, or put in its place since, is not touched. */
+  private ours(row: InstallRow, files: StagedFile[]): StagedFile[] {
+    return files.filter((f) => (existsSync(f.to) ? ownedBy(this.o.paths.home, f.to) === row.id : !!row.meta.paths?.includes(f.to)));
+  }
+
   async updatePreview(id: string): Promise<UpdatePreview> {
     const row = this.requireRow(id);
     const spec = row.meta.spec;
@@ -1414,9 +1426,14 @@ export class CatalogInstaller {
     // git items: preview the latest commit, then diff it against what is installed
     let next: InstallSpec;
     if (spec.type === 'files') next = { ...spec, sha: upstream };
-    else next = { ...(spec as PluginInstall), sha: undefined };
+    // exact holds a setup file to its commit; an update takes the repo's newest one
+    else next = { ...(spec as PluginInstall), sha: undefined, exact: undefined };
     const preview = await this.preview({ ...item, install: next, variants: undefined }, { id, options: { hooks: true, plugins: spec.type === 'plugin' ? spec.plugins : undefined } }, { update: true });
     const plan = this.plans.get(preview.planId)!;
+    if (spec.type === 'files') plan.files = this.ours(row, plan.files ?? []);
+    // an update must not bring the plugin in under another name, over a plugin that has it
+    const renamed = spec.type === 'plugin' && spec.exact ? plan.plugins?.find((s) => s.selected && !row.meta.plugins?.includes(s.name)) : undefined;
+    if (renamed) throw new CatalogError(422, `Failed. ${row.ref} now calls itself ${renamed.name}. Remove it and add it again.`);
     const pairs: Array<{ oldDir: string; newDir: string; label: string }> = [];
     if (spec.type === 'files') {
       for (const f of plan.files ?? []) pairs.push({ oldDir: f.dir ? f.to : dirname(f.to), newDir: f.dir ? f.from : dirname(f.from), label: relative(this.o.paths.home, f.to) });
@@ -1501,7 +1518,7 @@ export class CatalogInstaller {
         this.o.store.putInstall({ ...row, sha, updatedAt: this.now(), previous, upstreamSha: sha, meta: { ...row.meta, prevPaths: undefined, prevPairs } });
       } else if (spec.type === 'files') {
         const idx = readIndex(this.o.paths.home);
-        const prevPairs = this.writeFiles(plan.files ?? [], plan.stage, (f) => {
+        const prevPairs = this.writeFiles(this.ours(row, plan.files ?? []), plan.stage, (f) => {
           if (f.dir) writeFileSync(join(f.to, MARKER), JSON.stringify({ id, repo: spec.repo, sha: plan.sha, installedAt: this.now(), files: walkFiles(f.to) }, null, 2) + '\n');
           else idx[resolve(f.to)] = { id, repo: spec.repo, sha: plan.sha, installedAt: this.now() };
         });

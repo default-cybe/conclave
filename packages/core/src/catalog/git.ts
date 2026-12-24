@@ -144,16 +144,22 @@ export async function fetchCommit(git: GitRun, url: string, sha: string, dest: s
 }
 
 /**
- * Whether a commit is in the history of the remote's default branch. GitHub
- * also serves the commits of pull requests and forks under the parent repo's
- * name, so being fetched from owner/repo does not make a commit the owner's.
- * Clones the commits only (no trees, no files) into `dest` and removes it.
+ * Whether a commit is in the history of one of the remote's own branches,
+ * which only people with write access to the repo can push. GitHub also
+ * serves the commits of pull requests and forks under the parent repo's name,
+ * so being fetched from owner/repo does not make a commit the owner's.
+ * Clones the commits only (no trees, no files) into `dest` and removes it:
+ * the default branch, then the others when it is not there.
  */
-export async function onDefaultBranch(git: GitRun, url: string, sha: string, dest: string): Promise<boolean> {
+export async function onBranch(git: GitRun, url: string, sha: string, dest: string): Promise<boolean> {
   try {
     const r = await git(['clone', '-q', '--bare', '--single-branch', '--no-tags', '--filter=tree:0', '--', url, dest], { timeoutMs: 300_000 });
     if (r.code !== 0) throw new Error(`git clone failed: ${r.stderr.trim() || `exit ${r.code}`}`);
-    return (await git(['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: dest })).code === 0;
+    if ((await git(['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: dest })).code === 0) return true;
+    const all = await git(['fetch', '-q', '--no-tags', '--filter=tree:0', 'origin', '+refs/heads/*:refs/heads/*'], { cwd: dest, timeoutMs: 300_000 });
+    if (all.code !== 0) throw new Error(`git fetch failed: ${all.stderr.trim() || `exit ${all.code}`}`);
+    const on = await git(['for-each-ref', '--count=1', '--contains', sha, 'refs/heads/'], { cwd: dest });
+    return on.code === 0 && on.stdout.trim() !== '';
   } finally {
     rmSync(dest, { recursive: true, force: true });
   }

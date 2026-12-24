@@ -158,7 +158,7 @@ export interface PluginInstall {
   sha?: string;
   /** Default for the preview's "Hooks" switch. Off installs skills, commands and agents only. */
   hooks?: 'on' | 'off';
-  /** From a setup file: only at `sha` on the default branch, only under the name and marketplace it gives, never over a plugin that is here. */
+  /** From a setup file: only at `sha` on one of the repo's branches, only under the name and marketplace it gives, never over a plugin that is here. */
   exact?: true;
 }
 

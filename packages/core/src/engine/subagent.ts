@@ -11,7 +11,7 @@ import { defuseFrameworkTags } from '../session/untrusted';
 import { markModelDead, subagentModel } from '../extensions/agent-model';
 import { modelPin } from '../session/model-pin';
 import { accountRole } from '../security/roles';
-import { roleFallback } from '../session/limits';
+import { limitAgent, roleFallback } from '../session/limits';
 import { memberCanUse } from '../session/member-fallbacks';
 import { isMember } from '../people/context';
 import { checkFallback } from '../session/limit-tree';
@@ -491,16 +491,14 @@ function modelFallback(engine: Engine, session: Session, tried: string[], parent
 }
 
 /**
- * The model a subagent retries on: the next in a security role's own list, else, once, the
- * parent's, else the hub default. Undefined when that is the same model, or a harness where
- * the child was not set up for one (or the other way round).
+ * The model a subagent retries on: the next in a security role's own list, else the parent's,
+ * else the hub default, each once. Undefined when all were tried, or for a harness where the
+ * child was not set up for one (or the other way round).
  */
 function fallbackModel(engine: Engine, session: Session, tried: string[], parent: Session | undefined): string | undefined {
-  const model = tried[tried.length - 1];
-  const own = session.chat?.sameModel ? undefined : roleFallback(engine, session.accountId, tried, engine.agentFor(session));
-  const to = own ?? (tried.length > 1 ? undefined : (parent?.model ?? engine.config.get().defaultModel));
-  if (!to || to === model || isHarnessModel(engine, to) !== isHarnessModel(engine, model)) return undefined;
-  return to;
+  const harness = isHarnessModel(engine, tried[tried.length - 1]);
+  const own = roleFallback(engine, session.accountId, tried, limitAgent(engine, session));
+  return [own, parent?.model ?? engine.config.get().defaultModel].find((m) => !!m && !tried.includes(m) && isHarnessModel(engine, m) === harness);
 }
 
 const STOP_NOTES: Partial<Record<NonNullable<SessionRunner['lastStop']>, string>> = {

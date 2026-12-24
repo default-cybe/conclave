@@ -370,9 +370,9 @@ async function summaryCandidates(engine: Engine, modelRef: string, session: Sess
   add(cfg.smallModel);
   add(modelRef);
   // limits imports regionTokens from this module; load its policy after module initialization.
-  const { limitFallback } = await import('./limits');
+  const { limitAgent, limitFallback } = await import('./limits');
   const tried = [...out];
-  const agent = engine.agentFor(session);
+  const agent = limitAgent(engine, session);
   for (;;) {
     const next = limitFallback(engine, accountId, modelRef, tried, agent);
     if (!next || tried.includes(next)) break;

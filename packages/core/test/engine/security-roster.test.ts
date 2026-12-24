@@ -87,6 +87,44 @@ describe('Security roster', () => {
     } finally { await t.close(); }
   });
 
+  test("the whole list gone: the chat's model still runs it; a model named for the job, or the chat's, never moves to the role's list", async () => {
+    const gone = new Set(['zai', 'other']);
+    const asked: string[] = [];
+    const t = await startTestEngine({
+      models: ['claude-sonnet-5-5'],
+      extraProviders: { zai: ['glm-5.4'], other: ['m1'] },
+      script: [[{ text: 'ok' }]],
+      route: (_b, _t, provider) => {
+        asked.push(provider);
+        return gone.has(provider) ? { status: 404, type: 'not_found_error', error: 'model: not here' } : [{ text: `ON ${provider}` }];
+      },
+    });
+    try {
+      t.engine.config.update({ security: { roles: { 'sec-recon': { model: 'zai/glm-5.4', fallback: ['other/m1'] } } } } as never);
+      const chat = await t.engine.createSession({ title: 's', cwd: t.cwd, kind: 'chat' });
+      await t.engine.updateSession(chat.id, { chat: { security: true } });
+      const run = (model?: string) => runSubagent(t.engine, { parentSessionId: chat.id, agent: 'sec-recon', prompt: 'map it', description: 'recon', ...(model ? { model } : {}) });
+      expect((await run()).text).toContain('ON mock');
+      expect([...new Set(asked)]).toEqual(['zai', 'other', 'mock']);
+
+      const later = async (sessionId: string, provider: string) => {
+        gone.clear();
+        gone.add(provider);
+        asked.length = 0;
+        await t.run(sessionId, 'go on').catch(() => undefined);
+        return [...new Set(asked)];
+      };
+      gone.clear();
+      const zai = await run('zai/glm-5.4');
+      expect(await later(zai.sessionId, 'zai')).toEqual(['zai']);
+      gone.clear();
+      await t.engine.updateSession(chat.id, { chat: { security: true, sameModel: true } });
+      const same = await run();
+      expect(same.text).toContain('ON mock');
+      expect(await later(same.sessionId, 'mock')).toEqual(['mock']);
+    } finally { await t.close(); }
+  });
+
   test("a member's role runs on the member's chat model, never a role model their account may not use", async () => {
     const t = await startTestEngine({ models: ['claude-sonnet-5-5'], extraProviders: { zai: ['glm-5.3'] }, script: [[{ text: 'ok' }]], route: () => [{ text: 'DONE' }] });
     try {

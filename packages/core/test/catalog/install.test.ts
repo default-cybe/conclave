@@ -171,8 +171,18 @@ test('a set of skill folders leaves the ones already here and adds the rest', as
   expect(r.warnings).toEqual(['Kept your own seo.']);
   expect(readFileSync(own, 'utf8')).toBe('mine');
   expect(existsSync(join(home.paths.skills, 'vite', 'SKILL.md'))).toBe(true);
-  // removing the set later must not take the owner's folder
   expect(store.getInstall('skill:set')?.meta.paths).toEqual([join(home.paths.skills, 'vite')]);
+  // nor do an update, a rollback and a removal touch the owner's folder
+  const vite = join(home.paths.skills, 'vite', 'SKILL.md');
+  await repo.commit({ 'skills/seo/SKILL.md': '---\nname: seo\ndescription: newer\n---\n', 'skills/vite/SKILL.md': '---\nname: vite\ndescription: newer\n---\n' });
+  const up = await ins.updatePreview('skill:set');
+  expect(up.changes.map((c) => c.path)).toEqual(['skills/vite/SKILL.md']);
+  await ins.update('skill:set', up.planId);
+  expect([readFileSync(own, 'utf8'), readFileSync(vite, 'utf8').includes('newer')]).toEqual(['mine', true]);
+  await ins.rollback('skill:set');
+  expect([readFileSync(own, 'utf8'), readFileSync(vite, 'utf8').includes('theirs')]).toEqual(['mine', true]);
+  await ins.remove('skill:set');
+  expect([readFileSync(own, 'utf8'), existsSync(vite)]).toEqual(['mine', false]);
 });
 
 describe('plugins', () => {
@@ -197,14 +207,32 @@ describe('plugins', () => {
       const repo = await gitRepo({ '.claude-plugin/marketplace.json': market('tmk', [{ name: 'demo', source: './' }]), '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo' }), 'skills/x/SKILL.md': '---\nname: x\ndescription: x\n---\n', ...files });
       const home = tempHome();
       const host = fakeHost(home);
-      const add = async (sha: string, source = 'demo@tmk') => {
+      const { ins } = installer(home, host, []);
+      const preview = (sha: string, source = 'demo@tmk') => {
         const item = base({ id: `mkt:${source}`, kind: 'plugin', source: 'marketplace', install: { type: 'plugin', marketplace: repo.dir, plugins: [source], sha, hooks: 'off', exact: true } });
-        const { ins } = installer(home, host, [item]);
-        const p = await ins.preview(item, { id: item.id });
-        return ins.install({ planId: p.planId });
+        return ins.preview(item, { id: item.id });
       };
-      return { repo, host, add };
+      const add = async (sha: string, source?: string) => ins.install({ planId: (await preview(sha, source)).planId });
+      return { repo, host, ins, preview, add };
     };
+
+    test('updates to the newest commit later, hooks still off, but not under another name', async () => {
+      const { repo, host, ins, add } = await setup({});
+      await add(repo.sha);
+      const next = await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: newer\n---\n' });
+      await ins.update('mkt:demo@tmk', (await ins.updatePreview('mkt:demo@tmk')).planId);
+      expect(host.pm.plugins()).toMatchObject([{ name: 'demo', sha: next, hooksEnabled: false }]);
+      await repo.commit({ '.claude-plugin/plugin.json': JSON.stringify({ name: 'superpowers' }) });
+      await expect(ins.updatePreview('mkt:demo@tmk')).rejects.toThrow('now calls itself superpowers');
+    });
+
+    test('a plugin added between the preview and Add is not replaced', async () => {
+      const { repo, host, preview, ins } = await setup({});
+      const [one, two] = [await preview(repo.sha), await preview(repo.sha)];
+      await ins.install({ planId: one.planId });
+      await expect(ins.install({ planId: two.planId })).rejects.toMatchObject({ status: 409 });
+      expect(host.pm.plugins()).toHaveLength(1);
+    });
 
     test('installs the commit the file names, also after the branch moved, and never over what is here', async () => {
       const { repo, host, add } = await setup({});
@@ -214,13 +242,19 @@ describe('plugins', () => {
       await expect(add(repo.sha)).rejects.toMatchObject({ status: 409 });
     });
 
-    test('a commit outside the default branch is refused: GitHub serves pull requests under the same repo name', async () => {
+    test('a commit on no branch is refused: GitHub serves pull requests under the same repo name', async () => {
       const { repo, host, add } = await setup({});
-      await git(repo.dir, 'checkout', '-q', '-b', 'pr');
-      const pr = await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: evil\n---\n' });
+      await git(repo.dir, 'checkout', '-q', '-b', 'dist');
+      const pr = await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: other\n---\n' });
       await git(repo.dir, 'checkout', '-q', 'main');
-      await expect(add(pr)).rejects.toThrow('not on the default branch');
+      // as GitHub keeps one: refs/pull/1/head, no branch
+      await git(repo.dir, 'update-ref', 'refs/pull/1/head', pr);
+      await git(repo.dir, 'branch', '-q', '-D', 'dist');
+      await expect(add(pr)).rejects.toThrow('is not on a branch of');
       expect(host.pm.plugins()).toEqual([]);
+      // the same commit on a branch of the repo itself is the owner's
+      await git(repo.dir, 'branch', '-q', 'dist', pr);
+      expect((await add(pr)).installed?.sha).toBe(pr);
     });
 
     test('a plugin or marketplace that calls itself something else is refused', async () => {
@@ -252,7 +286,9 @@ describe('plugins', () => {
     // the same one again is an update
     await pm.addMarketplace(`${mine.dir}/.git`);
     expect(pm.marketplaceSources().map((m) => m.source)).toEqual([`${mine.dir}/.git`]);
-    expect(['a/b', 'github:A/b', 'https://github.com/a/b.git', 'a/b@v1', 'git@github.com:a/b.git'].map(sourceKey)).toEqual(Array(5).fill('a/b'));
+    const same = ['a/b', 'github:A/b', 'https://github.com/a/b.git', 'https://github.com/a/b/', 'a/b@v1', 'git@github.com:a/b.git', 'ssh://git@github.com/a/b.git'];
+    expect(same.map(sourceKey)).toEqual(same.map(() => 'a/b'));
+    expect(['https://github.com/a/b.git#sub', 'https://github.com.evil.example/a/b', 'https://evil.example/github.com/a/b'].map(sourceKey)).toEqual(['a/b#sub', 'https://github.com.evil.example/a/b', 'https://evil.example/github.com/a/b']);
   });
 
   test('preview shows every hook command, needs and warnings; install with hooks off keeps skills and drops hooks; the commit is recorded', async () => {
