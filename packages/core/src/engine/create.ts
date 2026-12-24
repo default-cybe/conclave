@@ -316,6 +316,9 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   const accounts = new AccountsService({ config, repos, bus, notify: (title, body) => engine.notifyEvent('limitReset', { title, body, level: 'warning', link: '/settings/accounts' }), readKeyPlan: () => usage.refreshZai() });
   setAccounts(engine, accounts);
   providers.setRouting(accounts);
+  // plans people on this hub lend each other (accounts/share.ts), the owner's and the ones lent to the owner
+  engine.access.setOwnerLending((borrower) => accounts.lentTo(borrower));
+  providers.setOverlay(engine.access.sharedOverlay(OWNER_ID));
   // the window starter (accounts/starter.ts): one tiny request right after a plan's 5 hour window resets, off until the owner turns it on
   const starter = new WindowStarter({
     facts: () => accounts.starterFacts(),

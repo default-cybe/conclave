@@ -157,7 +157,7 @@ import { SharedChatTurns } from '../people/seat-turns';
 import { hasPeople } from '../people/shared-chats';
 import { AccountSecrets } from '../people/secrets';
 import { ProviderAccess } from '../people/access';
-import { PLAN_PROVIDER } from '../people/plans';
+import { PLAN_PROVIDER, SHARED_PREFIX, isShared } from '../people/plans';
 import { eventAccount } from '../people/events';
 import { RefusedMachine, MachineRefused, HUB_REFUSED, DEVICE_REFUSED, CODE_NEEDS_DEVICE } from '../people/guard';
 import { accountConfigView } from '../people/config-view';
@@ -3163,6 +3163,7 @@ export class Engine implements EngineApi {
     }
   }
   providerLabel(id: string): string {
+    if (isShared(id)) return `${this.people.get(id.slice(SHARED_PREFIX.length))?.name ?? 'Someone'}'s plans`;
     return this.config.get().providers[id]?.name ?? id;
   }
 

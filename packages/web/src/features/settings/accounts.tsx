@@ -38,6 +38,7 @@ import { TextAction } from '@/components/ui/Section';
 import { LoadingRows } from '@/components/ui/EmptyState';
 import { agoWords, errText, Group } from './parts';
 import { ShortNameField, ShortNameRow, UnnamedPlans } from './shortname';
+import { ShareRow } from './share';
 import { StarterRow } from './starter';
 
 type Busy = { id: string; what: 'up' | 'down' | 'pause' | 'try' | 'refresh' } | null;
@@ -514,6 +515,7 @@ export function AccountRow({
         )}
         {sub && management && a.credential && <ShortNameRow a={a} all={all} suggestion={suggestion} onSaved={onSaved} />}
         {!memberNow() && <RefusalRow a={a} management={management} onSaved={onSaved} />}
+        <ShareRow a={a} onSaved={onSaved} />
         {(sub || a.subscription) && !memberNow() && <StarterRow a={a} now={now} noted={noted} onSaved={onSaved} />}
       </div>
     </div>

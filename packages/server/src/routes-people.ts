@@ -206,6 +206,7 @@ export function registerPeopleRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
     const who = c.get('auth');
     const a = people.get(who.accountId);
     if (!a) throw notFound('This account is gone.');
+    const sharing = engine.access.sharesWith(a.id);
     const me: MeDto = {
       ...ref(a),
       ...(a.email ? { email: a.email } : {}),
@@ -229,6 +230,7 @@ export function registerPeopleRoutes(app: Hono<HonoEnv>, ctx: ServerContext): vo
         modes: { ...a.settings.modes, meetings: meetingsOf(engine)?.enabled(a.id) ?? a.settings.modes?.meetings ?? false },
       },
       ...(nextOn(engine, c) ? { next: true as const } : {}),
+      ...(sharing.length ? { planSharing: sharing } : {}),
       ...(isMember(a.id) ? { allow: engine.repos.kv.get<string[]>(accountKey(a.id, MEMBER_ALLOW_KEY), []), disk: engine.diskUse(a.id) } : {}),
     };
     return c.json(me);

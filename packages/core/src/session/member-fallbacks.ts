@@ -18,7 +18,7 @@ import type { Engine } from '../engine/engine';
 import type { AgentDef } from '../extensions/types';
 import type { LimitFallbackConfig, RefusalFallbackConfig } from '../config/schema';
 import { isMember } from '../people/context';
-import { PLAN_PROVIDER, entryServes } from '../people/plans';
+import { PLAN_PROVIDER, entryServes, isShared } from '../people/plans';
 import { PeopleError } from '../people/store';
 import { splitAccount } from '../providers/split';
 import { bareModel, ownModel } from '../accounts/policy';
@@ -35,6 +35,7 @@ export function memberCanUse(engine: Engine, accountId: string, ref: string): bo
   try {
     const r = engine.providersFor(accountId).resolve(ref);
     if (r.acp) return false;
+    if (isShared(r.provider) && !engine.access.lentPlan(accountId, r.provider, r.model)?.open) return false;
     if (r.provider === PLAN_PROVIDER && splitAccount(r.model).account && !entryServes(engine.access.plans?.entry(accountId), r.model)) return false;
   } catch {
     return false;

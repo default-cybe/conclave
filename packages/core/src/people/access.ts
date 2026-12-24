@@ -16,9 +16,17 @@ import { OWNER_ID } from './context';
 import type { PeopleStore } from './store';
 import type { AccountUsage } from '../client/people';
 import type { AccountSecrets } from './secrets';
-import { MemberPlanProvider, PLAN_PROVIDER, entryServes, memberPlanConfig, type MemberPlans } from './plans';
+import { MemberPlanProvider, PLAN_PROVIDER, SHARED_PREFIX, SharedPlanProvider, entryServes, isShared, memberPlanConfig, type LentPlan, type MemberPlanEntry, type MemberPlans } from './plans';
+import { ProviderError } from '../providers/types';
 
 export type KeySource = 'hub' | 'own' | 'none';
+
+interface Lender {
+  id: string;
+  name: string;
+  entry: MemberPlanEntry;
+  plans: LentPlan[];
+}
 
 export interface ProviderAccessInfo {
   provider: string;
@@ -41,7 +49,8 @@ export interface ProviderAccessInfo {
 
 export class AccessError extends Error {
   constructor(
-    readonly kind: 'no_access' | 'budget',
+    /** closed: a lent plan whose rule is shut now; the call goes on as at a usage limit. */
+    readonly kind: 'no_access' | 'budget' | 'closed',
     message: string,
     readonly resetAt?: number,
   ) {
@@ -79,6 +88,8 @@ export class ProviderAccess {
   /** Members' own signed in plans (people/plans.ts), when the server runs them. */
   private memberPlans?: MemberPlans;
   private offPlans?: () => void;
+  private ownerLending?: (borrower: string) => LentPlan[];
+  private readonly lentCache = new Map<string, { at: number; lenders: Map<string, Lender> }>();
   private readonly planListeners = new Set<(accountId: string) => void>();
 
   constructor(
@@ -151,6 +162,119 @@ export class ProviderAccess {
     return model === undefined ? !!entry : entryServes(entry, model);
   }
 
+  // -------------------------------------------------------------------------
+  // Plans people on this hub lend each other (accounts/share.ts)
+  // -------------------------------------------------------------------------
+
+  /** The owner's side of lentTo (the hub's AccountsService). */
+  setOwnerLending(fn: (borrower: string) => LentPlan[]): void {
+    this.ownerLending = fn;
+  }
+
+  /** The people this account may share plans with: the owner and the members models.planSharing names, when it is one of them. Empty everywhere else. */
+  sharesWith(accountId: string): Array<{ id: string; name: string }> {
+    const named = this.deps.config.get().models?.planSharing;
+    if (!Array.isArray(named) || !named.length) return [];
+    // by id only: a member can rename themselves to a name that is listed
+    const circle = this.deps.people.list().filter((p) => !p.disabled && (p.id === OWNER_ID || named.includes(p.id)));
+    return circle.some((p) => p.id === accountId) ? circle.filter((p) => p.id !== accountId).map((p) => ({ id: p.id, name: p.name })) : [];
+  }
+
+  /** Who lends this account plans, by provider id, with where their CLIProxyAPI answers. */
+  private lenders(borrower: string): Map<string, Lender> {
+    const hit = this.lentCache.get(borrower);
+    // read several times per call: a second old is fine for lists, and lentPlan reads the rule itself
+    if (hit && Date.now() - hit.at < 1000) return hit.lenders;
+    const out = new Map<string, Lender>();
+    for (const p of this.sharesWith(borrower)) {
+      const plans = this.lentFrom(p.id, borrower);
+      const entry = plans.length ? this.lenderEntry(p.id) : undefined;
+      if (entry) out.set(`${SHARED_PREFIX}${p.id}`, { id: p.id, name: p.name, entry, plans });
+    }
+    this.lentCache.set(borrower, { at: Date.now(), lenders: out });
+    return out;
+  }
+
+  private lentFrom(lender: string, borrower: string): LentPlan[] {
+    return (lender === OWNER_ID ? this.ownerLending?.(borrower) : this.memberPlans?.lentTo?.(lender, borrower)) ?? [];
+  }
+
+  private lenderEntry(lender: string): MemberPlanEntry | undefined {
+    if (lender !== OWNER_ID) return this.memberPlans?.entry(lender);
+    const { config } = this.deps;
+    const cfg = config.get().providers[PLAN_PROVIDER];
+    if (!cfg || !this.hubHas(PLAN_PROVIDER)) return undefined;
+    const at = <T extends { baseUrl?: string }>(w: T | undefined): T | undefined => (w?.baseUrl ? { ...w, baseUrl: config.expand(w.baseUrl) } : w);
+    return { config: { ...at(cfg)!, anthropicWire: at(cfg.anthropicWire), geminiWire: at(cfg.geminiWire) }, apiKey: config.apiKey(PLAN_PROVIDER) ?? '' };
+  }
+
+  /** The lent plan a call on a shared provider goes to, open or not, read now; undefined when none lends this model. */
+  lentPlan(borrower: string, provider: string, model: string): (LentPlan & { lender: string }) | undefined {
+    if (!isShared(provider)) return undefined;
+    const lender = provider.slice(SHARED_PREFIX.length);
+    if (!this.sharesWith(borrower).some((p) => p.id === lender)) return undefined;
+    const plan = this.lentFrom(lender, borrower).find((p) => p.models.includes(model));
+    return plan && { ...plan, open: plan.open && !plan.limited?.includes(model), lender };
+  }
+
+  /** Refs of a model on the plans lent to this account that are open now. */
+  lentRefs(borrower: string, model: string): Array<{ ref: string; label: string }> {
+    return [...this.lenders(borrower)].flatMap(([provider, l]) =>
+      this.lentFrom(l.id, borrower)
+        .filter((p) => p.open && p.models.includes(`${p.prefix}/${model}`) && !p.limited?.includes(`${p.prefix}/${model}`))
+        .map((p) => ({ ref: `${provider}/${p.prefix}/${model}`, label: `${l.name}'s plan` })),
+    );
+  }
+
+  /** A lent plan hit its limit: its lender's accounts say so, so it closes. */
+  noteLentLimit(borrower: string, provider: string, model: string, resetAt: number | undefined, ownerLimit: () => void): void {
+    const plan = this.lentPlan(borrower, provider, model);
+    if (plan?.lender === OWNER_ID) ownerLimit();
+    else if (plan) this.memberPlans?.noteLimit?.(plan.lender, { model, resetAt });
+  }
+
+  /** The lenders' plans as providers of this account's registry: the open ones' models only. */
+  sharedOverlay(borrower: string): RegistryOverlay {
+    return {
+      configs: () =>
+        Object.fromEntries(
+          [...this.lenders(borrower)].map(([id, l]) => {
+            const listed = l.entry.config.models;
+            const models = l.plans.filter((p) => p.open).flatMap((p) => p.models).filter((m) => !listed?.length || listed.includes(m));
+            return [id, { ...l.entry.config, name: `${l.name}'s plans`, models, enabled: true }];
+          }),
+        ),
+      make: (provider, cfg) => {
+        const any = (): Provider => {
+          const l = this.lenders(borrower).get(provider);
+          const p = l && createPlanProvider(provider, { ...(this.sharedOverlay(borrower).configs()[provider] ?? cfg) }, l.entry.apiKey);
+          if (!p) throw new ProviderError('quota', NOT_SHARED, { provider, code: 'access' });
+          return p;
+        };
+        return new SharedPlanProvider(
+          provider,
+          (model) => {
+            this.checkLent(borrower, provider, model);
+            return any();
+          },
+          any,
+          () => this.sharedOverlay(borrower).configs()[provider]?.models ?? [],
+        );
+      },
+    };
+  }
+
+  /** Throw unless the lender's rule lets this call through now. */
+  private checkLent(borrower: string, provider: string, model?: string): void {
+    if (model === undefined) {
+      if (!this.lenders(borrower).has(provider)) throw new AccessError('no_access', NOT_SHARED);
+      return;
+    }
+    const plan = this.lentPlan(borrower, provider, model);
+    if (!plan) throw new AccessError('no_access', NOT_SHARED);
+    if (!plan.open) throw new AccessError('closed', `${this.deps.people.get(plan.lender)?.name ?? 'The lender'}'s plan is not shared right now.`);
+  }
+
   /** The owner lets this member use the hub's own entry of a provider (a grant, and the hub has something to share). */
   private hubGranted(accountId: string, provider: string): boolean {
     return accountId === OWNER_ID || (!!this.deps.people.get(accountId)?.settings.providers?.[provider] && this.hubHas(provider));
@@ -161,17 +285,20 @@ export class ProviderAccess {
    * and their own plans over the hub's `cliproxy` (people/plans.ts).
    */
   registryKeys(accountId: string): { apiKey: (provider: string) => string | undefined; allowed: (provider: string) => boolean; overlay: RegistryOverlay } {
+    const lent = this.sharedOverlay(accountId);
     return {
       apiKey: (provider) => this.apiKey(accountId, provider),
       allowed: (provider) => this.source(accountId, provider) !== 'none',
       overlay: {
         configs: (): Record<string, ProviderConfig> => {
+          const shared = lent.configs();
           const entry = this.memberPlans?.entry(accountId);
-          if (!entry) return {};
+          if (!entry) return shared;
           const hub = this.deps.config.get().providers[PLAN_PROVIDER];
-          return { [PLAN_PROVIDER]: memberPlanConfig(entry, hub, this.hubGranted(accountId, PLAN_PROVIDER)) };
+          return { ...shared, [PLAN_PROVIDER]: memberPlanConfig(entry, hub, this.hubGranted(accountId, PLAN_PROVIDER)) };
         },
         make: (provider, cfg, hub) => {
+          if (isShared(provider)) return lent.make(provider, cfg, undefined);
           const entry = this.memberPlans?.entry(accountId);
           if (!entry || provider !== PLAN_PROVIDER) return undefined;
           // the member's own CLIProxyAPI, on its own key; the overlay entry's address is the member's
@@ -189,6 +316,8 @@ export class ProviderAccess {
 
   /** Whose key a call by this account to this provider uses now. With a model, a member's own plan that lists it counts as their own. */
   source(accountId: string, provider: string, model?: string): KeySource {
+    // a lent plan is not the hub's money: no budget, no hub limits, for the owner too
+    if (isShared(provider)) return this.lenders(accountId).has(provider) ? 'own' : 'none';
     if (accountId === OWNER_ID || this.keyless(provider)) return 'hub';
     if (this.ownPlan(accountId, provider, model)) return 'own';
     if (this.deps.secrets.providerKey(accountId, provider)) return 'own';
@@ -198,6 +327,7 @@ export class ProviderAccess {
 
   /** The API key this account's call uses, or undefined (no access, or the provider needs none). */
   apiKey(accountId: string, provider: string): string | undefined {
+    if (isShared(provider)) return this.lenders(accountId).get(provider)?.entry.apiKey;
     const src = this.source(accountId, provider);
     if (src === 'own') return this.ownPlan(accountId, provider) ? this.memberPlans?.entry(accountId)?.apiKey : this.deps.secrets.providerKey(accountId, provider);
     if (src === 'hub') return this.deps.config.apiKey(provider);
@@ -272,6 +402,10 @@ export class ProviderAccess {
   check(accountId: string, provider: string, model?: string): KeySource {
     // a disabled account's routines, watches and queued turns stop at their next model call
     if (accountId !== OWNER_ID && this.deps.people.get(accountId)?.disabled) throw new AccessError('no_access', 'This account is disabled. Ask the owner of the hub.');
+    if (isShared(provider)) {
+      this.checkLent(accountId, provider, model);
+      return 'own';
+    }
     const src = this.source(accountId, provider, model);
     if (src === 'none') throw new AccessError('no_access', noAccess(this.label(provider)));
     if (src === 'own' || accountId === OWNER_ID) return src;
@@ -292,6 +426,8 @@ export class ProviderAccess {
     return src;
   }
 }
+
+const NOT_SHARED = 'That plan is not shared with you any more. Pick another model.';
 
 /** What a call says when this account may not use a provider. */
 function noAccess(label: string): string {

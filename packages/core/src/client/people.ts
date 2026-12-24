@@ -250,6 +250,8 @@ export interface MeDto extends AccountRef {
   disk?: { usedBytes: number; limitBytes: number };
   /** The Next look is open to this person (the owner, on a hub with ui.next). Missing otherwise. */
   next?: true;
+  /** The people this person may share plans with (models.planSharing, set by hand). Missing for everyone else. */
+  planSharing?: Array<{ id: string; name: string }>;
 }
 
 /** A member's own memory switches (Settings > Defaults, Memory); a key left out follows the hub's memory.*. */

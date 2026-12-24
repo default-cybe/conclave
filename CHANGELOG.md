@@ -7,7 +7,7 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
-## [Unreleased]
+## [0.4.165] - 2026-12-24
 
 ### Added
 - Security: Hunt in chat, in Options on the start screen and in a session with Security on. The agent hunts in the conversation from the catalogues in your hunt folder, with no hunt workflow and no recon pass. Scope checks stay on. It is off by default, and the start screen remembers it.

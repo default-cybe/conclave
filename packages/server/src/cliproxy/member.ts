@@ -273,8 +273,10 @@ export class MemberPlansManager implements MemberPlans {
     return () => this.listeners.delete(fn);
   }
 
-  noteLimit(accountId: string): void {
+  noteLimit(accountId: string, lent?: { model: string; resetAt?: number }): void {
     const r = this.runs.get(accountId);
+    // someone they lend it to hit it: closed at once, not after the next read
+    if (r?.attached && lent) r.accounts.noteLimit(PROVIDER_ID, lent.model, { resetAt: lent.resetAt });
     // a burst of 429s reads the plans once
     if (!r?.attached || Date.now() - r.lastRead < 30_000) return;
     r.lastRead = Date.now();
@@ -292,6 +294,16 @@ export class MemberPlansManager implements MemberPlans {
     // the member's own AccountsService only: never the hub's plans
     const r = this.runs.get(accountId);
     return r?.attached ? r.accounts.readyAccounts(model) : [];
+  }
+
+  nextReset(accountId: string, model: string, prefix?: string) {
+    const r = this.runs.get(accountId);
+    return r?.attached ? r.accounts.nextReset(model, prefix) : undefined;
+  }
+
+  lentTo(lender: string, borrower: string) {
+    const r = this.runs.get(lender);
+    return r?.attached ? r.accounts.lentTo(borrower) : [];
   }
 
   // ----- for the routes (routes-subscriptions.ts, routes-accounts.ts) -----

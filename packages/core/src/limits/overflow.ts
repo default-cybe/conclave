@@ -14,6 +14,7 @@ import { tierOf } from '../extensions/model-ref';
 import { findCatalogEntry } from '../providers/catalog';
 import { variantBase } from '../providers/model-id';
 import { isMember } from '../people/context';
+import { isShared } from '../people/plans';
 import { memberCanUse } from '../session/member-fallbacks';
 import { modelPin } from '../session/model-pin';
 import { checkFallback } from '../session/limit-tree';
@@ -108,7 +109,8 @@ export async function tierCandidates(engine: Engine, parentSessionId: string | u
   if (!pick.note && can(pick.model) && fresh(pick.model)) out.push(pick.model);
   const groups = await engine.listModels(acct).catch(() => []);
   const rest = groups
-    .filter((g) => g.configured && g.enabled && g.type !== 'acp')
+    // a plan someone lends is only for a chat at its own limit, or picked by hand
+    .filter((g) => g.configured && g.enabled && g.type !== 'acp' && !isShared(g.provider))
     .flatMap((g) => g.models)
     .filter((m) => !m.sameAs && (m.tier ?? findCatalogEntry(variantBase(bareModel(m.id)))?.tier) === t && can(m.ref) && fresh(m.ref));
   const maker = (ref: string) => findCatalogEntry(variantBase(bareModel(ref)))?.family ?? ref.split('/')[0];
