@@ -127,6 +127,16 @@ export interface AccountStarter {
   tz?: string;
 }
 
+/** A signed in plan lent to other people on this hub, and when (accounts/share.ts). */
+export interface PlanShare {
+  /** Account ids of the people who may use it. */
+  with: string[];
+  /** end: only in the last `days` before the weekly reset, while the week is under `percent`. open: all week, but not while the week is at `percent` or more with over `days` left. */
+  mode: 'end' | 'open';
+  percent: number;
+  days: number;
+}
+
 /** One account the hub may use for a vendor's models: a signed in plan or an API key. */
 export interface AccountConfig {
   /** Stable id, kept on usage rows. */
@@ -151,6 +161,8 @@ export interface AccountConfig {
    * before the Refusal fallback list (session/refusal-fallback.ts). Off by default.
    */
   refusal?: boolean;
+  /** subscription: lent to other people on this hub. Off unless set. */
+  share?: PlanShare;
 }
 
 /** The owner's order of accounts for a vendor, or for the models a match picks. */
@@ -707,6 +719,8 @@ export interface ConclaveConfig {
     cliproxy?: CliproxyConfig;
     /** Accounts and their order (Settings > Models > Accounts, accounts/service.ts). Accounts the hub finds and that are not listed join with defaults. */
     accounts?: AccountConfig[];
+    /** Members (name or account id) who may lend plans to the owner and each other, and borrow theirs (accounts/share.ts). Set by hand; without it plan sharing does not exist on this hub. */
+    planSharing?: string[];
     /** Order per vendor, optionally per model match. */
     routes?: AccountRoute[];
     /** Refusal fallback, the owner's "safety priority" (Settings > Models > Refusal fallback). Off and empty unless set. */

@@ -9,6 +9,7 @@ import { logger } from '../util/log';
 import { guardTranscript } from './pairing';
 import { hiddenWords } from '../config/hidden';
 import { OWNER_ID, currentAccount, isMember } from '../people/context';
+import { PLAN_PROVIDER, isShared } from '../people/plans';
 import { AccessError } from '../people/access';
 import { catalogCost } from '../usage/value';
 import { checkFallback, recordAutoSwitch, reserveFallback } from './limit-tree';
@@ -238,10 +239,13 @@ async function streamCall(
   if (resolved.acp) throw new ProviderError('bad_request', `${modelRef} is an agent harness, not a model API`);
   /** Whose key pays: the hub's, or the member's own (a key, or a plan of theirs that lists the model). Throws when the member may not call this provider now. */
   const payer = (provider: string): 'hub' | 'own' => {
-    if (!member) return 'hub';
+    // a plan someone lends is checked for the owner as well (accounts/share.ts)
+    if (!member && !isShared(provider)) return 'hub';
     try {
       return engine.access.check(accountId, provider, resolved.model) === 'own' ? 'own' : 'hub';
     } catch (err) {
+      // the lender's rule closed: go on as at a usage limit (session/limits.ts)
+      if (err instanceof AccessError && err.kind === 'closed') throw new ProviderError('quota', err.message, { provider, code: 'plan_closed' });
       if (err instanceof AccessError) throw new ProviderError('auth', err.message, { provider, code: err.kind === 'budget' ? 'budget' : 'access', ...(err.resetAt ? { resetAt: err.resetAt } : {}) });
       throw err;
     }
@@ -614,7 +618,7 @@ async function streamCall(
       }
       // a per-minute limit (providers/errors.ts): retried here for about three minutes, never parked for the plan's window.
       // Through CLIProxyAPI (the hub's, or a member's own): its request-retry already retried it (cliproxy/config.ts), so the hub tries once more only
-      const viaCpa = accounts ? resolved.provider === accounts.gateway : paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider);
+      const viaCpa = accounts ? resolved.provider === accounts.gateway : paidBy === 'own' && (isShared(resolved.provider) || engine.access.ownPlan(accountId, resolved.provider));
       let shortWait: number | undefined;
       const shortAcct = e.code === 'short_limit' && accounts && paidBy === 'hub' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts.accountFor(resolved.provider, resolved.model, target.sessionId)) : undefined;
       // shortcut: a bare id on several plans clears only the account the hub inferred; CLIProxyAPI rotates to the others itself
@@ -677,7 +681,7 @@ async function streamCall(
           if (msg) engine.bus.emit({ type: 'message.updated', message: { ...msg, content: [] } });
         }
         await sleep(wait, req.signal);
-        if (member) {
+        if (member || isShared(resolved.provider)) {
           // a member's call pays on one side: a plan signed out (or in) since the last attempt refuses the retry instead of paying on the wrong side
           held.release?.();
           held.release = undefined;
@@ -729,6 +733,11 @@ async function streamCall(
       }
       // a member's own plan at its limit: their CLIProxyAPI is read again soon, so their Accounts page shows why
       if ((e.kind === 'rate_limit' || e.kind === 'quota') && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model)) engine.access.plans?.noteLimit?.(accountId);
+      // a lent plan at its limit: its lender's accounts know, so it closes for everyone
+      if (e.kind === 'rate_limit' || e.kind === 'quota') {
+        const resetAt = e.resetAt ?? (e.retryAfterMs ? Date.now() + e.retryAfterMs : undefined);
+        engine.access.noteLentLimit(accountId, resolved.provider, resolved.model, (m) => accountsOf(engine)?.noteLimit(PLAN_PROVIDER, m, { resetAt }));
+      }
       // a member's own key at its limit is the member's business: the hub's limits stay as they are
       if ((e.kind === 'rate_limit' || e.kind === 'quota') && paidBy === 'hub') {
         const resetAt = e.resetAt ?? (e.retryAfterMs ? Date.now() + e.retryAfterMs : undefined);
@@ -780,7 +789,7 @@ async function streamCall(
     const account = (target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts?.accountFor(resolved.provider, resolved.model, target.sessionId);
     if (account && session && !member) keepBound(engine, session.id, modelRef, account);
     // a member's own plan bills nothing per token, as the hub's plans: its row shows what the call is worth at API prices
-    const ownPlan = member && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model);
+    const ownPlan = isShared(resolved.provider) || (member && paidBy === 'own' && engine.access.ownPlan(accountId, resolved.provider, resolved.model));
     let row: ReturnType<Engine['usage']['record']> = undefined;
     let recorded = false;
     try {

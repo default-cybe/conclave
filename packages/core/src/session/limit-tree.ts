@@ -28,6 +28,7 @@ import { underParent } from './delegated';
 import { accountsOf } from '../accounts/attached';
 import { outputCap } from './stream';
 import { isPlanCall } from '../usage/value';
+import { isShared } from '../people/plans';
 
 export type { LimitSpec };
 export type LimitKind = 'tokens' | 'costUsd' | 'turns' | 'minutes';
@@ -253,6 +254,8 @@ export function fallbackPolicyFor(engine: Engine, session: PolicySession): Fallb
 
 /** Whether a call bills per token from the hub's own keys: a provider with signed in plans, or marked a subscription, does not, unless a price override names the model (the bill, as costOf). */
 function paidProvider(engine: Engine, provider: string, model: string): boolean {
+  // a plan someone lends bills nothing per token
+  if (isShared(provider)) return false;
   const config = engine.config.get();
   if (config.providers[provider]?.subscription) return !isPlanCall(config, { provider, model });
   try {

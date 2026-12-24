@@ -294,6 +294,11 @@ export class MemberPlansManager implements MemberPlans {
     return r?.attached ? r.accounts.readyAccounts(model) : [];
   }
 
+  lentTo(lender: string, borrower: string) {
+    const r = this.runs.get(lender);
+    return r?.attached ? r.accounts.lentTo(borrower) : [];
+  }
+
   // ----- for the routes (routes-subscriptions.ts, routes-accounts.ts) -----
 
   status(accountId: string): SubscriptionsStatus {

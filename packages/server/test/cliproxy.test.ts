@@ -1946,6 +1946,38 @@ describe("two members' own plans", () => {
   test('a member cannot mark her plan for refusals', async () => {
     expect((await as(alice, `/api/accounts/${encodeURIComponent(alice.account)}`, { method: 'PATCH', json: { refusal: true } })).status).toBe(400);
   });
+
+  test('lending a plan: refused and unseen until models.planSharing names both, then to those people only', async () => {
+    const share = (who: string[], more: Record<string, unknown> = {}) => as(alice, `/api/accounts/${encodeURIComponent(alice.account)}`, { method: 'PATCH', json: { share: { with: who, mode: 'end', percent: 75, days: 2, ...more } } });
+    const seen = async (w: Who) => (await as(w, '/api/me')).body.planSharing;
+    const lentToBob = () => hub.engine.access.plans!.lentTo!(alice.id, bob.id);
+    expect((await share([bob.id])).status).toBe(403);
+    expect([await seen(alice), await seen(bob)]).toEqual([undefined, undefined]);
+    hub.engine.config.update({ models: { planSharing: ['alice'] } } as never);
+    // bob is not named: alice may lend to the owner, not to him
+    expect((await seen(alice)).map((p: { id: string }) => p.id)).toEqual(['owner']);
+    expect((await share([bob.id])).status).toBe(403);
+    expect(await seen(bob)).toBeUndefined();
+    hub.engine.config.update({ models: { planSharing: ['alice', bob.id] } } as never);
+    try {
+      expect((await share([alice.id])).status).toBe(403);
+      expect((await share([bob.id], { percent: 99 })).status).toBe(400);
+      expect(lentToBob()).toEqual([]);
+      const on = await share([bob.id]);
+      expect(on.status).toBe(200);
+      const row = on.body.accounts.find((a: { id: string }) => a.id === alice.account);
+      expect(row.share).toMatchObject({ with: [bob.id], mode: 'end', percent: 75, days: 2 });
+      // a lent plan is reached by its short name alone
+      expect(row.prefix).toBeTruthy();
+      const [plan] = lentToBob();
+      expect(plan.models.length).toBeGreaterThan(0);
+      expect(plan.models.every((m) => m.startsWith(`${row.prefix}/`))).toBe(true);
+      expect((await as(alice, `/api/accounts/${encodeURIComponent(alice.account)}`, { method: 'PATCH', json: { share: null } })).status).toBe(200);
+      expect(lentToBob()).toEqual([]);
+    } finally {
+      hub.engine.config.update({ models: { planSharing: null } } as never);
+    }
+  });
 });
 
 void OWNER;

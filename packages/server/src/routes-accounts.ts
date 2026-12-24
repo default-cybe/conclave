@@ -21,6 +21,7 @@ import type { Context, Hono } from 'hono';
 import type { AccountOrderInput, AccountPatch, AccountPrefixInput, AccountResetInput } from '@conclave/core/client/index.ts';
 import type { HonoEnv, ServerContext } from './context';
 import { suggestPrefixes } from '@conclave/core/accounts/prefix.ts';
+import { checkShare } from '@conclave/core/accounts/share.ts';
 import { summaryOf } from '@conclave/core/accounts/health.ts';
 import { providerKeyPools } from '@conclave/core/providers/pooled.ts';
 import type { AccountsOverview } from '@conclave/core/client/index.ts';
@@ -97,8 +98,15 @@ export function registerAccountRoutes(app: Hono<HonoEnv>, ctx: ServerContext): v
     if (body.refusal !== undefined && typeof body.refusal !== 'boolean') throw new HttpError(400, 'refusal must be true or false');
     // a marked plan must be reachable alone: one without a short name gets the suggested one now, so the owner never names it
     let named: string | undefined;
-    if (body.refusal === true && before?.kind === 'subscription' && !before.prefix) {
-      if (!accounts.status().management || !accounts.credentialOf(id)) throw new HttpError(409, REFUSAL_NEEDS_MANAGEMENT);
+    if (body.share) {
+      const share = checkShare(body.share);
+      if (typeof share === 'string') throw new HttpError(400, share);
+      const allowed = ctx.engine.access.sharesWith(accountOf(c)).map((p) => p.id);
+      if (share.with.some((who) => !allowed.includes(who))) throw new HttpError(403, 'Plan sharing is not set up with that person on this hub.');
+      if (before?.refusal) throw new HttpError(400, 'A plan used when a model refuses is not shared: its approval is for you alone.');
+    }
+    if ((body.refusal === true || body.share) && before?.kind === 'subscription' && !before.prefix) {
+      if (!accounts.status().management || !accounts.credentialOf(id)) throw new HttpError(409, body.share ? 'Sharing one plan needs a short name for it, and CLIProxyAPI does not take one now.' : REFUSAL_NEEDS_MANAGEMENT);
       const taken = accounts
         .status()
         .accounts.filter((a) => a.id !== id && a.prefix)
@@ -122,7 +130,10 @@ export function registerAccountRoutes(app: Hono<HonoEnv>, ctx: ServerContext): v
       body.starter === null ? 'window starter removed' : body.starter && typeof body.starter.enabled === 'boolean' ? `window starter ${body.starter.enabled ? 'on' : 'off'}` : body.starter && 'window starter settings',
       named && `short name ${named}`,
       typeof body.refusal === 'boolean' && (body.refusal ? 'used when a model refuses' : 'not used when a model refuses'),
+      body.share === null ? 'not shared' : body.share && `shared with ${body.share.with.map((who) => ctx.engine.people.get(who)?.name ?? who).join(', ')}`,
     ].filter(Boolean);
+    // the borrowers' pickers show or drop its models
+    if (body.share !== undefined) ctx.engine.bus.emit({ type: 'models.updated' });
     if (parts.length) audit(c, 'accounts.update', `${name(id)}: ${parts.join(', ')}`);
     return c.json(accounts.status());
   });

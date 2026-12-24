@@ -644,7 +644,7 @@ on('PUT', '/api/me/secrets', ({ body }) => {
 registerNextFolders(ctx, NEXT_GRANTED);
 // theme packs for the Next look (owner with ?next=1 only); &pack=<id> starts on one
 registerNextThemes(ctx, NEXT_GRANTED);
-on('GET', '/api/me', () => (MEMBER ? { id: 'acc_nihir', name: 'nihir', displayName: 'Nihir', role: 'member', avatarVersion: 1, people: true, hubMachine: false, passwordSet: true, providers: [], preferences: { ...memberPrefs } } : { id: 'owner', name: 'owner', role: 'owner', people: false, hubMachine: true, passwordSet: false, providers: [], preferences: { ...mePrefs, ...(NEXT_GRANTED ? { next: { ...mockNext } } : {}) }, ...(NEXT_GRANTED ? { next: true } : {}) }));
+on('GET', '/api/me', () => (MEMBER ? { id: 'acc_nihir', name: 'nihir', displayName: 'Nihir', role: 'member', avatarVersion: 1, people: true, hubMachine: false, passwordSet: true, providers: [], preferences: { ...memberPrefs } } : { id: 'owner', name: 'owner', role: 'owner', people: false, hubMachine: true, passwordSet: false, providers: [], planSharing: [{ id: 'acc_nihir', name: 'Nihir' }], preferences: { ...mePrefs, ...(NEXT_GRANTED ? { next: { ...mockNext } } : {}) }, ...(NEXT_GRANTED ? { next: true } : {}) }));
 // Next look Usage > Speed (server routes-next-speed.ts): 404 without the grant, like the hub
 on('GET', '/api/next/model-speed', ({ query }) => {
   if (!NEXT_GRANTED) throw new HttpError(404, 'Not found');

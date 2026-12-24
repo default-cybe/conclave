@@ -5,12 +5,12 @@
  * credential priorities. Keys and tokens never appear here.
  * Only type declarations live here (see client/index.ts).
  */
-import type { AccountBudget, AccountStarter } from '../config/schema';
+import type { AccountBudget, AccountStarter, PlanShare } from '../config/schema';
 import type { LimitWindow } from '../types';
 import type { CpaUpdateState, SubscriptionsMode, SubscriptionsState } from './subscriptions';
 import type { GatewayKeyDto } from './index';
 
-export type { AccountBudget, AccountStarter };
+export type { AccountBudget, AccountStarter, PlanShare };
 
 /**
  * What the window starter of a plan is doing (core/src/accounts/starter.ts).
@@ -96,6 +96,8 @@ export interface AccountDto {
   prefix?: string;
   /** "Use when a model refuses": a refused reply is tried again on this plan or key first, same model (session/refusal-fallback.ts). */
   refusal?: boolean;
+  /** Lent to other people on this hub: the rule, whether it is open now, and why (accounts/share.ts). */
+  share?: PlanShare & { open: boolean; why: string };
   /** A ChatGPT plan whose sign-in did not use the account's hardware key: Daybreak on it is skipped until it is signed in again. */
   hardwareKey?: boolean;
   /** subscription: the priority CLIProxyAPI has for it (higher is used first). */
@@ -256,6 +258,8 @@ export interface AccountPatch {
    * needs CLIProxyAPI's management key.
    */
   refusal?: boolean;
+  /** Lend a signed in plan to other people on this hub; null stops it. Needs a short name, as refusal does, and is refused on a plan with refusal on. */
+  share?: PlanShare | null;
 }
 
 /**

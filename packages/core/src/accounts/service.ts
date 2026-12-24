@@ -32,7 +32,9 @@ import type { EventBus } from '../util/bus';
 import { catalogEntries, familyForProvider, lookupModel } from '../providers/catalog';
 import { budgetPeriod, hubZone, validZone, type Period } from './period';
 import { assess, bareModel, orderIds, ownModel, pickAccount, priorities, reaches, routeFor, usable, type AccountView, type Verdict } from './policy';
+import { checkShare, shareState } from './share';
 import { credentialVendor, vendorName, vendorOfModel } from './vendors';
+import type { LentPlan } from '../people/plans';
 import { splitAccount } from '../providers/split';
 import { DEFAULT_END, DEFAULT_START, type StarterFacts } from './starter';
 import { annotateWindow, CODEX_CREDITS, limitKey, mergeWindows, MODEL_SCOPES, modelFamily, windowApplies, windowOrder } from './windows';
@@ -386,6 +388,7 @@ export class AccountsService {
       ...(f?.modelError ? { modelError: f.modelError } : {}),
       ...(f?.prefix ? { prefix: f.prefix } : {}),
       ...(a.cfg.refusal ? { refusal: true } : {}),
+      ...(a.cfg.share ? { share: { ...a.cfg.share, ...this.shareNow(a, view, now) } } : {}),
       ...(f?.hardwareKey ? { hardwareKey: true } : {}),
       ...(f?.priority !== undefined ? { priority: f.priority } : {}),
       ...(b ? { budget: { usd: b.usd, period: b.period, resetDay: b.resetDay, resetHour: b.resetHour, tz: b.tz, warnAt: b.warnAt, hardStop: b.hardStop, spentUsd: Math.round(b.spentUsd * 1e4) / 1e4, periodStart: b.span.start, periodEnd: b.span.end } as AccountDto['budget'] } : {}),
@@ -570,6 +573,22 @@ export class AccountsService {
    */
   refusalAccounts(model: string): AccountDto[] {
     return this.readyAccounts(model).filter((a) => a.refusal);
+  }
+
+  private shareNow(a: Acct, view: AccountView, now: number): { open: boolean; why: string } {
+    const ready = view.enabled && !view.error && usable(assess(view, now));
+    return shareState(a.cfg.share!, { ready, refusal: a.cfg.refusal, windows: view.windows }, now);
+  }
+
+  /** The signed in plans lent to this person, open now or not (accounts/share.ts). One without a short name cannot be reached alone, so it is not lent. */
+  lentTo(borrower: string): LentPlan[] {
+    const now = this.now();
+    const all = this.accts();
+    return all.flatMap((a) => {
+      const prefix = a.facts?.prefix;
+      if (a.cfg.kind !== 'subscription' || !prefix || !a.cfg.share?.with.includes(borrower)) return [];
+      return [{ account: a.cfg.id, label: this.label(a, all), prefix, models: this.models(a).map((m) => `${prefix}/${bareModel(m.id)}`), ...this.shareNow(a, this.view(a, now), now) }];
+    });
   }
 
   /**
@@ -930,6 +949,8 @@ export class AccountsService {
     if (p.refusal !== undefined && typeof p.refusal !== 'boolean') throw new AccountsError(400, 'refusal must be true or false');
     const budget = p.budget === undefined || p.budget === null ? p.budget : checkBudget(p.budget);
     const starter = p.starter === undefined || p.starter === null ? p.starter : checkStarter(p.starter);
+    const share = p.share === undefined || p.share === null ? p.share : checkShare(p.share);
+    if (typeof share === 'string') throw new AccountsError(400, share);
     let starterOn = false;
     this.save((accounts) => {
       const a = accounts.find((x) => x.id === id)!;
@@ -946,6 +967,12 @@ export class AccountsService {
         if (p.refusal) a.refusal = true;
         else delete a.refusal;
       }
+      if (share === null) delete a.share;
+      else if (share) {
+        if (a.kind !== 'subscription') throw new AccountsError(400, 'Only signed in plans are shared. Give a person an API key with a budget in Settings > People.');
+        a.share = share;
+      }
+      if (a.share && a.refusal) throw new AccountsError(400, 'A plan used when a model refuses is not shared: its approval is for you alone. Turn one of the two off.');
       if (budget === null) delete a.budget;
       else if (budget) {
         if (a.kind !== 'api') throw new AccountsError(400, 'Budgets are for API keys. A plan has its own limits.');

@@ -16,6 +16,7 @@ import {
 import type { ProviderOptions } from './common';
 import { EFFORTS, modelEffort, type Effort, type EffortWire } from './effort';
 import { retiredAlias } from './access-programs';
+import { isShared } from '../people/plans';
 import { GeminiProvider } from './gemini';
 import { hostOf, withTimeout, type FetchFn } from './http';
 import { OpenAIProvider } from './openai';
@@ -158,6 +159,12 @@ export class ProviderRegistry {
 
   dispose(): void {
     this.unsubscribe();
+  }
+
+  /** Plans members lend the owner, in the owner's own registry (people/access.ts sharedOverlay). */
+  setOverlay(overlay: RegistryOverlay): void {
+    this.opts.overlay = overlay;
+    this.invalidate();
   }
 
   /** Follow the owner's account order: subscription first, API key last (accounts/service.ts). */
@@ -392,7 +399,9 @@ export class ProviderRegistry {
       model = `${i < 0 ? '' : model.slice(0, i + 1)}${alias.model}`;
       if (!provider) return this.searchBare(model);
     }
-    if (provider && this.providerConfigs()[provider]) return this.make(this.routed(model, provider) ?? provider, model);
+    if (provider && this.providerConfigs()[provider]) return this.make(isShared(provider) ? provider : (this.routed(model, provider) ?? provider), model);
+    // never on to a paid router: the lender stopped sharing
+    if (isShared(ref)) throw new Error('That plan is not shared with you any more. Pick another model.');
     return this.searchBare(ref);
   }
 
@@ -509,7 +518,7 @@ export class ProviderRegistry {
     if (serving) return this.make(serving, id);
 
     if (id.includes('/')) {
-      const [router] = this.ranked((pid, cfg) => this.family(cfg) === 'any' && this.usable(pid));
+      const [router] = this.ranked((pid, cfg) => !isShared(pid) && this.family(cfg) === 'any' && this.usable(pid));
       if (router) return this.make(router, id);
     }
 
@@ -533,7 +542,8 @@ export class ProviderRegistry {
   private listModels(providerId: string, p: Provider): Promise<ModelInfo[]> {
     const hit = this.listings.get(providerId);
     const ttl = this.opts.modelsTtlMs ?? 600_000;
-    if (hit && Date.now() - hit.at < ttl) return Promise.resolve(hit.models);
+    // a lent plan opens and closes by its rule, and its list costs no request
+    if (hit && !isShared(providerId) && Date.now() - hit.at < ttl) return Promise.resolve(hit.models);
     const running = this.inflight.get(providerId);
     if (running) return running;
     const run = this.fetchListing(providerId, p, this.generation).finally(() => {

@@ -17,7 +17,7 @@ import { memberCanUse, memberRoute, refusalPlanFor, usageListFor } from './membe
 import { bareModel, ownModel } from '../accounts/policy';
 import { variantBase } from '../providers/model-id';
 import { forgetFallbackNotice } from './stream';
-import { PLAN_PROVIDER, entryServes } from '../people/plans';
+import { PLAN_PROVIDER, entryServes, isShared } from '../people/plans';
 import type { AgentDef } from '../extensions/types';
 import type { AccountDto } from '../client/accounts';
 import { modelPin } from './model-pin';
@@ -64,7 +64,36 @@ export interface LimitOutcome {
  * moves to the model itself on the owner's other plans, unless exact: the
  * refusal walk passes it, as the model's other plans may be the one that refused.
  */
-export function nextAccount(engine: Engine, sessionId: string, modelRef: string, opts: { exact?: boolean } = {}): { ref: string; account: string; from: string; to: string } | undefined {
+export function nextAccount(engine: Engine, sessionId: string, modelRef: string, opts: { exact?: boolean } = {}): NextAccount | undefined {
+  // a refusal (exact) never goes to a lent plan: only a limit does
+  return nextOwnAccount(engine, sessionId, modelRef, opts) ?? (opts.exact ? undefined : nextLentPlan(engine, sessionId, modelRef));
+}
+
+interface NextAccount {
+  ref: string;
+  account: string;
+  from: string;
+  to: string;
+}
+
+/** With no plan of their own left for this model: the same model on a plan someone on this hub lends them, open now (accounts/share.ts). */
+function nextLentPlan(engine: Engine, sessionId: string, modelRef: string): NextAccount | undefined {
+  const session = engine.repos.sessions.get(sessionId);
+  if (!session) return undefined;
+  try {
+    const r = engine.registryFor(session).resolve(modelRef);
+    if (r.provider !== PLAN_PROVIDER && !isShared(r.provider)) return undefined;
+    const name = shortModelName(r.info.name);
+    const lent = engine.access
+      .lentRefs(session.accountId ?? OWNER_ID, variantBase(splitAccount(r.model).model))
+      .find((l) => l.ref !== modelRef && usable(engine, session, { index: -1, entry: { model: l.ref }, ref: l.ref, label: '' }));
+    return lent && { ref: lent.ref, account: lent.ref.split('/')[0], from: name, to: `${name} (${lent.label})` };
+  } catch {
+    return undefined;
+  }
+}
+
+function nextOwnAccount(engine: Engine, sessionId: string, modelRef: string, opts: { exact?: boolean }): NextAccount | undefined {
   const session = engine.repos.sessions.get(sessionId);
   if (!session) return undefined;
   const member = isMember(session.accountId) ? session.accountId! : undefined;
@@ -370,8 +399,10 @@ function bareOf(engine: Engine, ref: string, accountId?: string): string {
 export async function handleLimit(engine: Engine, runner: SessionRunner, modelRef: string, err: ProviderError, tried: readonly string[] = [], opts: { sticky?: boolean } = {}): Promise<LimitOutcome> {
   const cfg = engine.config.get();
   const sessionId = runner.id;
-  const resetAt = err.resetAt ?? (err.retryAfterMs ? Date.now() + err.retryAfterMs : undefined);
   const session = engine.repos.sessions.get(sessionId);
+  // a lent plan that closed gives no time: the reset of the plan the session left is the one to wait for
+  const left = err.code === 'plan_closed' ? (session?.meta?.limitSwitch as LimitSwitch | undefined) : undefined;
+  const resetAt = err.resetAt ?? (err.retryAfterMs ? Date.now() + err.retryAfterMs : left?.to === modelRef ? left.until : undefined);
   // the chat the fallback would read again, for the cost ceiling's estimate
   const chatTokens = () => regionTokens(activeMessages(engine.repos.messages.list(sessionId)));
 
@@ -543,6 +574,7 @@ export function switchBack(engine: Engine, sessionId: string): string | undefine
   // the first plan's reset passed, or a while went by since the failover
   const t = Date.now();
   if (!((ls.until !== undefined && t >= ls.until) || t - (ls.at ?? 0) >= SWITCH_BACK_AFTER_MS)) return undefined;
+  if (isShared(session.model)) return leaveLentPlan(engine, session, ls);
   if (isMember(session.accountId)) return memberSwitchBack(engine, sessionId, session.accountId!, session.model, ls);
   const accounts = accountsOf(engine);
   if (!accounts) return undefined;
@@ -583,6 +615,29 @@ export function switchBack(engine: Engine, sessionId: string): string | undefine
     return ref;
   }
   return undefined;
+}
+
+/** switchBack for a session on a lent plan: the ref it left, once the plan behind that ref has room again. */
+function leaveLentPlan(engine: Engine, session: Session, ls: LimitSwitch): string | undefined {
+  const member = isMember(session.accountId) ? session.accountId! : undefined;
+  try {
+    const r = engine.registryFor(session).resolve(ls.from);
+    const { account: prefix, model } = splitAccount(r.model);
+    // a member's own plan, else the hub's the owner lets them use
+    const own = member && entryServes(engine.access.plans?.entry(member), r.model);
+    const ready = (own ? engine.access.plans?.readyAccounts?.(member, model) : accountsOf(engine)?.readyAccounts(model)) ?? [];
+    if (!ready.some((a) => a.kind === 'subscription' && (!prefix || a.prefix === prefix))) return undefined;
+    if (member && !memberCanUse(engine, member, ls.from)) return undefined;
+    engine.updateSession(session.id, { model: ls.from });
+  } catch (e) {
+    log.warn(`${session.id}: could not go back to ${ls.from}: ${(e as Error).message}`);
+    return undefined;
+  }
+  engine.patchMeta(session.id, { limitSwitch: undefined });
+  engine.notice(session.id, 'Back on your own plan, its limit reset.', 'info');
+  forgetFallbackNotice(session.id);
+  log.info(`${session.id}: back on ${ls.from} from ${session.model}`);
+  return ls.from;
 }
 
 /**
