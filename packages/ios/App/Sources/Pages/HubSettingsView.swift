@@ -310,7 +310,7 @@ struct HubSettingsSections: View {
         let row = ConfigPath.value(c, path)
         let picked = row?["model"]?.string
         let fallback = row?["fallback"]?.arrayStrings ?? []
-        let own = ([a.model].compactMap { $0 } + (a.fallback ?? [])).map(ModelRefs.displayName).joined(separator: ", then ")
+        let own = (a.resolved ?? [a.model].compactMap { $0 } + (a.fallback ?? [])).map(ModelRefs.displayName).joined(separator: ", then ")
         let write = { (model: String?, fb: [String]) in
             Task { await set(path, .object(["model": model.map(JSONValue.string) ?? .null, "fallback": .array(fb.map(JSONValue.string))])) }
         }

@@ -26,8 +26,8 @@ export function SecuritySection() {
   const write = (role: string, row: Row | null) => void save({ security: { roles: { [role]: row } } });
   return (
     <div className="space-y-9">
-      <p className="m-0 max-w-[64ch] text-[14px] leading-[1.5] text-fg-2 phone:text-[15px]">{ROLES_ORDER_LINE}</p>
-      <Group title="Roles" count={roles.length || undefined} help="Empty uses the role's own model and fallback. The fallback runs when the model is out or answered 404 lately.">
+      <p className="max-w-[64ch] text-[14px] leading-[1.5] text-fg-2 phone:text-[15px]">{ROLES_ORDER_LINE}</p>
+      <Group title="Roles" count={roles.length || undefined} help="Empty uses the role's own models, which follow the newest version your plans offer; the validator stays on versions measured as a judge. A model you pick here stays until you change it. The fallback runs when the model is out or answered 404 lately.">
         {roles.length === 0 ? (
           <p className="m-0 py-3.5 text-[13px] text-fg-3 phone:text-[14px]">No sec-* roles are installed.</p>
         ) : (
@@ -35,11 +35,13 @@ export function SecuritySection() {
             const row = table[a.name] ?? undefined;
             const model = row?.model ?? undefined;
             const fallback = row?.fallback?.[0];
-            const own = [a.model, ...(a.fallback ?? [])].filter(Boolean).map((m) => modelName(m!)).join(', then ');
+            // resolved: the versions its "newest" models mean now
+            const refs = a.resolved ?? [a.model, ...(a.fallback ?? [])].filter((m) => !!m);
+            const own = refs.map(modelName).join(', then ');
             return (
               <SettingRow key={a.name} top label={a.name.replace(/^sec-/, '')} help={own ? `Its own: ${own}` : undefined}>
                 <div className="flex flex-wrap items-center gap-2 md:justify-end">
-                  <ModelPicker look="field" harnesses={false} label={`${a.name} model`} placeholder={a.model ? `${modelName(a.model)} (its own)` : 'Its own'} value={model} onChange={(m) => write(a.name, { model: m, fallback: row?.fallback ?? [] })} className="w-[200px] phone:w-full" />
+                  <ModelPicker look="field" harnesses={false} label={`${a.name} model`} placeholder={refs[0] ? `${modelName(refs[0])} (its own)` : 'Its own'} value={model} onChange={(m) => write(a.name, { model: m, fallback: row?.fallback ?? [] })} className="w-[200px] phone:w-full" />
                   <ModelPicker look="field" harnesses={false} label={`${a.name} fallback`} placeholder="No fallback" value={fallback} onChange={(m) => write(a.name, { model: model ?? null, fallback: [m] })} className="w-[200px] phone:w-full" />
                   {row && (
                     <Button variant="ghost" size="sm" onClick={() => write(a.name, null)}>

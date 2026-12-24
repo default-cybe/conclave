@@ -36,6 +36,8 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
     public var group: String?
     /// Models to try when its own is out.
     public var fallback: [String]?
+    /// A security role's model and fallback as the versions they mean now ("newest" refs filled in by the hub).
+    public var resolved: [String]?
 
     public var id: String { name }
 
@@ -49,7 +51,7 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, description, prompt, model, tools, mode, permissionMode, icon, skills, memory, subagent, primary, untrusted, device, thinking, source, plugin, disallowedTools, mcpServers, platformCard, path, group, fallback
+        case name, description, prompt, model, tools, mode, permissionMode, icon, skills, memory, subagent, primary, untrusted, device, thinking, source, plugin, disallowedTools, mcpServers, platformCard, path, group, fallback, resolved
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,6 +79,7 @@ public struct AgentDef: Sendable, Hashable, Decodable, Identifiable {
         path = try c.opt(.path)
         group = try c.opt(.group)
         fallback = try? c.decodeIfPresent([String].self, forKey: .fallback)
+        resolved = try? c.decodeIfPresent([String].self, forKey: .resolved)
     }
 }
 

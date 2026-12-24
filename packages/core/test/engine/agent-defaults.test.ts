@@ -35,16 +35,16 @@ describe('built-in agents come from agents-defaults/*.md', () => {
     expect(roles).toHaveLength(10);
     expect(roles.every((a) => a.subagent && a.name.startsWith('sec-') && a.fallback?.length && a.recipes?.includes('scope-guard'))).toBe(true);
     expect(Object.fromEntries(roles.map((a) => [a.name, [a.model, ...(a.fallback ?? [])]]))).toEqual({
-      'sec-recon': ['zai/glm-5.3', 'cliproxy/claude-opus-5-5'],
-      'sec-hunter': ['cliproxy/claude-opus-5-5', 'zai/glm-5.3'],
-      'sec-tester': ['cliproxy/claude-opus-5-5', 'zai/glm-5.3'],
-      'sec-fuzzer': ['zai/glm-5.3', 'cliproxy/claude-opus-5-5'],
-      'sec-validator': ['zai/glm-5.3', 'cliproxy/personal-gpt/gpt-daybreak-blue-latest'],
-      'sec-exploiter': ['cliproxy/claude-opus-5-5', 'claude-mythos-5-2', 'claude-mythos-5-1', 'zai/glm-5.3'],
-      'sec-refuter': ['cliproxy/personal-gpt/gpt-daybreak-blue-latest', 'zai/glm-5.3'],
-      'sec-chainer': ['cliproxy/claude-opus-5-5', 'zai/glm-5.3'],
-      'sec-reporter': ['cliproxy/claude-opus-5-5', 'zai/glm-5.3'],
-      'sec-patcher': ['cliproxy/claude-opus-5-5', 'zai/glm-5.3'],
+      'sec-recon': ['zai/glm-latest', 'cliproxy/claude-sonnet-latest', 'cliproxy/claude-opus-latest'],
+      'sec-hunter': ['cliproxy/claude-opus-latest', 'cliproxy/gpt-astra-latest', 'zai/glm-latest'],
+      'sec-tester': ['cliproxy/claude-opus-latest', 'cliproxy/claude-sonnet-latest', 'zai/glm-latest'],
+      'sec-fuzzer': ['zai/glm-latest', 'cliproxy/claude-opus-latest'],
+      'sec-validator': ['cliproxy/claude-opus-5-5', 'cliproxy/claude-mythos-5-2', 'zai/glm-latest'],
+      'sec-exploiter': ['cliproxy/claude-mythos-latest', 'cliproxy/claude-opus-latest', 'zai/glm-latest'],
+      'sec-refuter': ['cliproxy/gpt-astra-latest', 'cliproxy/personal-gpt/gpt-daybreak-blue-latest', 'zai/glm-latest'],
+      'sec-chainer': ['cliproxy/claude-mythos-latest', 'cliproxy/claude-opus-latest', 'zai/glm-latest'],
+      'sec-reporter': ['cliproxy/claude-opus-latest', 'cliproxy/claude-sonnet-latest', 'zai/glm-latest'],
+      'sec-patcher': ['cliproxy/claude-opus-latest', 'cliproxy/gpt-astra-latest', 'zai/glm-latest'],
     });
     expect(BUILTIN_AGENTS.find((a) => a.name === 'security')?.mcpServers).toEqual(['caido', 'semgrep', 'rea']);
     // multi-line YAML descriptions fold to one line

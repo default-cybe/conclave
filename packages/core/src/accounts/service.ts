@@ -601,9 +601,12 @@ export class AccountsService {
    * exactly), else the plan's prefixed own id ("backup-gemini/claude-opus-5-5-high",
    * Antigravity lists only the -high variant). covers: every account that id
    * reaches, so the caller marks them tried. Undefined when the next ready
-   * account is a key, or no gateway plan is ready.
+   * account is a key, or no gateway plan is ready. approvedFirst (a Security
+   * chat): the plans marked "Use when a model refuses" go before the others,
+   * each by its own name, so the bare id does not land on another plan.
+   * daybreak: a marked plan that still needs its hardware key is not named.
    */
-  planWire(model: string, tried: ReadonlySet<string> = new Set()): { wire: string; account: string; label: string; covers: string[] } | undefined {
+  planWire(model: string, tried: ReadonlySet<string> = new Set(), approvedFirst = false, daybreak = false): { wire: string; account: string; label: string; covers: string[] } | undefined {
     if (!this.cliproxy || model.includes('/')) return undefined;
     const gw = this.cliproxy.provider;
     const vendor = vendorOfModel(model);
@@ -612,7 +615,9 @@ export class AccountsService {
     const all = this.accts();
     // as noteLimit: the bare id reaches the vendor's own plans and any plan that lists it exactly
     const bareReaches = (a: Acct) => a.cfg.kind === 'subscription' && a.provider === gw && (a.cfg.vendor === vendor ? reaches(this.view(a, now, model), model) : this.lists(a, model, true));
-    for (const a of this.ranked(model).ready) {
+    const { ready } = this.ranked(model);
+    const marked = approvedFirst ? ready.filter((a) => a.cfg.refusal && a.cfg.kind === 'subscription' && a.provider === gw && a.facts?.prefix && !(daybreak && a.facts.hardwareKey)) : [];
+    for (const a of [...marked, ...ready]) {
       if (tried.has(a.cfg.id)) continue;
       // the owner's order puts a key here: the key's turn comes first
       if (a.cfg.kind !== 'subscription' || a.provider !== gw) return undefined;
@@ -620,7 +625,7 @@ export class AccountsService {
       if (bareReaches(a)) {
         // a plan that cannot run it still has it in CLIProxyAPI's shared list: name this plan, so the bare id is not sent there
         const stray = all.some((x) => x.cfg.id !== a.cfg.id && x.provider === gw && x.facts?.notOn?.includes(bareModel(model)));
-        if (stray && a.facts?.prefix) return { wire: `${a.facts.prefix}/${bareModel(model)}`, account: a.cfg.id, label, covers: [a.cfg.id] };
+        if ((stray || marked.includes(a)) && a.facts?.prefix) return { wire: `${a.facts.prefix}/${bareModel(model)}`, account: a.cfg.id, label, covers: [a.cfg.id] };
         return { wire: model, account: a.cfg.id, label, covers: this.forVendor(vendor, model).filter(bareReaches).map((x) => x.cfg.id) };
       }
       const own = a.facts?.prefix && a.facts.models ? ownModel(a.facts.models.map((m) => m.id), model) : undefined;

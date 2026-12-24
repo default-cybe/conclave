@@ -148,7 +148,8 @@ import * as ext from './extensions-api';
 import type { BackupOptions, HubBackup, RestoreOptions, RestoreResult } from '../client';
 import type { ShareOptions } from '../client/share';
 import { createBackup, restoreBackup } from './backup';
-import { agentModelRef } from '../extensions/agent-model';
+import { agentModelRef, subagentModel } from '../extensions/agent-model';
+import { accountRole } from '../security/roles';
 import { agentHookConfig, wantsVerifyGate } from '../extensions/agent-hooks';
 import { OWNER_ID, currentAccount, isMember, runAs } from '../people/context';
 import { PeopleStore, accountKey, type HubAccount } from '../people/store';
@@ -659,7 +660,10 @@ export class Engine implements EngineApi {
     if (isMember(acct) && input.agent && !this.agentNamed(input.agent, undefined, acct)) throw new EngineError(404, `Agent ${input.agent} not found`);
     // an agent's tier word (fast, smart, deep) resolves against the default model (extensions/agent-model.ts)
     const defaultModel = prefs.defaultModel ?? cfg.defaultModel;
-    const model = input.model ?? (def?.model ? agentModelRef(this, def.model, defaultModel).model : defaultModel);
+    // a security role started by itself (a routine, the API) takes its model as under Task (security/roles.ts)
+    const role = def?.group === 'security' ? accountRole(this, def, acct) : undefined;
+    const own = role ? subagentModel(this, undefined, role.model, defaultModel, undefined, role.fallback) : def?.model ? agentModelRef(this, def.model, defaultModel).model : defaultModel;
+    const model = input.model ?? own;
     // a member pins only to a model their account may use, as updateSession checks (session/model-pin.ts)
     if (opts.byPerson && chat?.sameModel && isMember(acct) && !memberCanUse(this, acct, model)) throw new EngineError(400, `Same model for all work needs a model your account may use; ${model} is not one.`);
     // the hub's default device applies only while it is connected; otherwise the session runs on the hub (a member's never uses the owner's)

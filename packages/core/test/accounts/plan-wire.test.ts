@@ -6,7 +6,7 @@
  * then the key, Antigravity unlisted).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEngine } from '../../src/engine';
@@ -229,6 +229,48 @@ describe('a plan that lists only a variant', () => {
     // one for Antigravity, one for the key: each destination once
     expect(said.filter((n) => n.includes('Using backup-gemini') || n.includes('Using antigravity'))).toHaveLength(1);
     expect(said.filter((n) => n.includes('for this call'))).toHaveLength(2);
+  });
+
+  test('a Security chat starts on the plan marked "Use when a model refuses", then goes on in the order; other chats keep the order', async () => {
+    accountsOf(engine)!.setOrder({ vendor: 'anthropic', match: 'claude-sonnet-5-5', order: ['claude-one', 'claude-two', 'api-anthropic'] });
+    const approved = { ...claude('claude-two.json'), prefix: 'two' };
+    const fresh = () => accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() + 1, credentials: [claude('claude-one.json'), approved] });
+    fresh();
+    const cfg = engine.config.getUser() as { models: { accounts: Array<{ id: string }> } };
+    const accounts = structuredClone(cfg.models.accounts);
+    engine.config.update({ models: { accounts: accounts.map((a) => (a.id === 'claude-two' ? { ...a, refusal: true } : a)) } } as never);
+    try {
+      const hunt = join(home, 'hunts', 'acme');
+      mkdirSync(hunt, { recursive: true });
+      const s = await engine.createSession({ cwd: hunt, title: 'hunt', model: 'anthropic/claude-sonnet-5-5' } as never);
+      const run = async () => {
+        fresh();
+        sent.length = 0;
+        await streamCompletion(engine, 'anthropic/claude-sonnet-5-5', { system: [], messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }, { purpose: 'test', sessionId: s.id });
+        return [...sent];
+      };
+      refused = new Set();
+      expect(await run()).toEqual(['claude-sonnet-5-5']);
+      engine.updateSession(s.id, { chat: { security: true } });
+      expect(await run()).toEqual(['two/claude-sonnet-5-5']);
+      refused = new Set(['two/claude-sonnet-5-5']);
+      expect(await run()).toEqual(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      // a key after both plans waits for both; one the owner put between them has its turn there
+      const paid = apiCalls;
+      refused = new Set(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      expect(await run()).toEqual(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
+      expect(apiCalls).toBe(paid + 1);
+      accountsOf(engine)!.setOrder({ vendor: 'anthropic', match: 'claude-sonnet-5-5', order: ['claude-two', 'api-anthropic', 'claude-one'] });
+      expect(await run()).toEqual(['two/claude-sonnet-5-5']);
+      expect(apiCalls).toBe(paid + 2);
+      // a Daybreak call does not name a plan that needs its hardware key; other calls do
+      accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() + 1, credentials: [claude('claude-one.json'), { ...approved, hardwareKey: true }] });
+      const wire = (daybreak: boolean) => accountsOf(engine)!.planWire('claude-sonnet-5-5', new Set(), true, daybreak)?.wire;
+      expect([wire(false), wire(true)]).toEqual(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
+    } finally {
+      engine.config.update({ models: { accounts } } as never);
+      feed();
+    }
   });
 
   test('every plan refuses: the key takes the call once', async () => {

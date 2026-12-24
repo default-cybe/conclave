@@ -34,6 +34,44 @@ export function variantBase(id: string): string {
   return id.replace(MODEL_VARIANT, '');
 }
 
+/** "claude-opus-5-6" is family "claude-opus", version [5, 6]; "gpt-6.3-astra" is "gpt-astra", [6, 3]. */
+function familyOf(id: string): { family: string; version: number[] } {
+  const words: string[] = [];
+  const version: number[] = [];
+  for (const part of normalizeModelId(id).split('-')) {
+    if (/^v?\d+(\.\d+)*$/.test(part)) version.push(...part.replace('v', '').split('.').map(Number));
+    else words.push(part);
+  }
+  return { family: words.join('-'), version };
+}
+
+/**
+ * The models a "newest" ref stands for, newest first: of a provider's ids,
+ * "cliproxy/claude-opus-latest" is every Claude Opus version, and
+ * "zai/glm-latest" every plain GLM (glm-5.3-flash is a family of its own).
+ * Effort variants are left out. Undefined for a ref that names a model,
+ * also one whose own id ends in -latest.
+ */
+export function newestOf(ref: string, ids: readonly string[]): string[] | undefined {
+  const m = /^([^/]+)\/((?:.*\/)?)([^/]+)-latest$/.exec(ref);
+  if (!m || ids.includes(ref.slice(m[1].length + 1))) return undefined;
+  const [, provider, prefix, family] = m;
+  return ids
+    .filter((id) => id.startsWith(prefix) && !id.slice(prefix.length).includes('/') && !MODEL_VARIANT.test(id))
+    .map((id) => ({ id, ...familyOf(id) }))
+    .filter((x) => x.family === family && x.version.length > 0)
+    .sort((a, b) => {
+      for (let i = 0; i < Math.max(a.version.length, b.version.length); i++) {
+        const d = (b.version[i] ?? 0) - (a.version[i] ?? 0);
+        if (d) return d;
+      }
+      // Copilot's claude-opus-4.8 is claude-opus-4-8: one version, under the vendor's own id
+      return Number(normalizeModelId(b.id) === b.id) - Number(normalizeModelId(a.id) === a.id);
+    })
+    .filter((x, i, all) => i === 0 || x.version.join('.') !== all[i - 1].version.join('.'))
+    .map((x) => `${provider}/${x.id}`);
+}
+
 /** The hub's model a plan's own id stands for: variant dropped, and Kiro's dotted Claude version dashed ("claude-opus-5.5" -> "claude-opus-5-5"). */
 export function modelBase(id: string): string {
   const base = variantBase(id);

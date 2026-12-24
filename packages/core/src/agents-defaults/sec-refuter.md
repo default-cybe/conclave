@@ -6,9 +6,11 @@ description: "Security mode: one read-only refutation of a lead through three
   Any tested claim cites its command and output."
 subagent: true
 group: security
-model: cliproxy/personal-gpt/gpt-daybreak-blue-latest
+# another family than the hunter
+model: cliproxy/gpt-astra-latest
 fallback:
-  - zai/glm-5.3
+  - cliproxy/personal-gpt/gpt-daybreak-blue-latest
+  - zai/glm-latest
 tools:
   - Read
   - Grep

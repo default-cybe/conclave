@@ -805,7 +805,8 @@ two or more plans of one vendor have none, a line at the top asks for them.
 **Use when a model refuses** (off by default) sends a refused reply to this
 plan or key first, with the same model and the same messages, before the
 Refusal fallback list (below). Turn it on for a plan that refuses less, such
-as one verified for a cyber program. A plan without a short name gets the
+as one verified for a cyber program. A Security chat starts on these plans
+and goes on in your order when they are out. A plan without a short name gets the
 suggested one when you turn it on, so a refusal can reach it alone; that
 needs CLIProxyAPI's management key, like short names.
 **Pause** takes an account out of the order (CLIProxyAPI stops using it too),

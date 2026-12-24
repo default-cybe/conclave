@@ -4,7 +4,7 @@ import { imageLeftOutNote, imageSize, isModelImage, SNIFF_BYTES, sniffImageType 
 import { pdfLeftOutNote, pdfProblem } from '../attachments/pdf';
 import type { ProviderConfig } from '../config/schema';
 import { catalogEntries, familyForProvider, findCatalogEntry, lookupModel, normalizeModelId, type CatalogEntry } from './catalog';
-import { DEFAULT_IDLE_TIMEOUT_MS, type FetchFn, type HttpOptions } from './http';
+import { DEFAULT_IDLE_TIMEOUT_MS, withTimeout, type FetchFn, type HttpOptions } from './http';
 import type { Effort } from './effort';
 import { ProviderError, type ChatRequest, type ModelInfo, type Provider, type StreamEvent } from './types';
 
@@ -65,7 +65,13 @@ export abstract class BaseProvider implements Provider {
 
   /** Configured models win over the endpoint; otherwise the endpoint, falling back to the catalog. */
   protected async listWith(fetchIds: () => Promise<Array<string | ModelInfo>>): Promise<ModelInfo[]> {
-    if (this.opts.config.models?.length) return this.staticModels();
+    if (this.opts.config.models?.length) {
+      const own = this.staticModels();
+      if (this.opts.config.subscription !== 'zai-coding') return own;
+      // a GLM newer than the Coding Plan's list joins it; a failed or slow read changes nothing
+      const more = (await withTimeout(fetchIds(), 2000, 'Z.ai model listing').catch(() => [])).map((x) => (typeof x === 'string' ? this.model(x) : x));
+      return [...own, ...more.filter((m) => /^glm-\d/.test(m.id) && !own.some((o) => o.id === m.id))];
+    }
     try {
       const items = await fetchIds();
       if (!items.length) return this.staticModels();

@@ -367,6 +367,18 @@ describe('OpenAIProvider request mapping', () => {
     expect((compat().buildBody({ ...ask('x'), model: 'glm-5.3' }) as any).thinking).toBeUndefined();
   });
 
+  test('Z.ai Coding Plan: a newer GLM the plan lists joins the set list; a failed read changes nothing', async () => {
+    const list = async (answer: () => Response | Promise<Response>) => {
+      const fetch = (async () => answer()) as never;
+      const zai = new OpenAIProvider({ id: 'zai', config: { type: 'openai', baseUrl: 'https://api.z.ai/api/coding/paas/v4', subscription: 'zai-coding', models: ['glm-5.4', 'glm-5.3'] }, apiKey: 'k', fetch });
+      return (await zai.listModels()).map((m) => m.id);
+    };
+    expect(await list(() => Response.json({ data: [{ id: 'glm-5.5' }, { id: 'glm-5.4' }, { id: 'cogview-4' }] }))).toEqual(['glm-5.4', 'glm-5.3', 'glm-5.5']);
+    expect(await list(() => new Response('no', { status: 401 }))).toEqual(['glm-5.4', 'glm-5.3']);
+    // an endpoint that hangs gives the set list too, long before the registry's own 15 s
+    expect(await list(() => new Promise(() => {}))).toEqual(['glm-5.4', 'glm-5.3']);
+  }, 5_000);
+
   test('Z.ai structured output: json_object, schema in the system prompt', () => {
     const zai = new OpenAIProvider({ id: 'zai', config: { type: 'openai', baseUrl: 'https://api.z.ai/api/coding/paas/v4' }, apiKey: 'k' });
     const schema = { type: 'object', properties: { title: { type: 'string' } } };

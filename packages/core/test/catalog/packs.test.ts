@@ -16,8 +16,8 @@ describe('extension packs', () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
-  test('only Starter is on by default', () => {
-    expect(EXTENSION_PACKS.filter((p) => p.defaultOn).map((p) => p.id)).toEqual(['starter']);
+  test('only Starter and UI design are on by default', () => {
+    expect(EXTENSION_PACKS.filter((p) => p.defaultOn).map((p) => p.id)).toEqual(['starter', 'ui']);
   });
 
   test('presets name a tool preset the entry has', () => {

@@ -117,6 +117,14 @@ export async function postJson<T>(url: string, headers: Record<string, string>, 
   );
 }
 
+export function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const t = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms);
+  });
+  return Promise.race([p, t]).finally(() => clearTimeout(timer));
+}
+
 export function trimSlash(url: string): string {
   return url.replace(/\/+$/, '');
 }

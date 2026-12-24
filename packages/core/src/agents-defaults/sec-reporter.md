@@ -5,9 +5,10 @@ description: "Security mode: writes a REPORT.md draft for a confirmed finding,
   repro and an honest PoC. Never submits or contacts the vendor."
 subagent: true
 group: security
-model: cliproxy/claude-opus-5-5
+model: cliproxy/claude-opus-latest
 fallback:
-  - zai/glm-5.3
+  - cliproxy/claude-sonnet-latest
+  - zai/glm-latest
 tools:
   - Read
   - Grep

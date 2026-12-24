@@ -21,8 +21,9 @@ import type {
 import type { SessionFilter } from '@conclave/core/storage/repos.ts';
 import type { RoutineInput } from '@conclave/core/scheduler/types.ts';
 import type { AgentDef } from '@conclave/core/extensions/types.ts';
+import type { Engine } from '@conclave/core/engine/engine.ts';
 import { builtinCommands } from '@conclave/core/extensions/builtin-commands.ts';
-import { rolesProblem } from '@conclave/core/security/roles.ts';
+import { ownRoleModels, rolesProblem } from '@conclave/core/security/roles.ts';
 import type { MemoryInput } from '@conclave/core/memory/types.ts';
 import { deepMerge, SECRET_NAME, workflowsProblem, configPatchProblem } from '@conclave/core/config/index.ts';
 import { browserConfigProblems } from '@conclave/core/browser/engine.ts';
@@ -839,7 +840,7 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
   app.post('/api/providers/probe', async (c) => c.json(await probeModels(await readJson(c))));
   app.post('/api/providers/probe-model', async (c) => c.json(await probeModel(await readJson(c))));
 
-  app.get('/api/agents', (c) => c.json(engine.agentsFor(accountOf(c))));
+  app.get('/api/agents', (c) => c.json(engine.agentsFor(accountOf(c)).map((a) => (a.group === 'security' ? { ...a, resolved: ownRoleModels(engine as unknown as Engine, a, accountOf(c)) } : a))));
 
   app.put('/api/agents/:name', async (c) => {
     const name = c.req.param('name');
