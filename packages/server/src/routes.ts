@@ -895,7 +895,10 @@ export function registerRoutes(app: Hono<HonoEnv>, ctx: ServerContext): void {
     return c.json([...builtins, ...custom.filter((x) => !taken.has(x.name))]);
   });
   app.get('/api/mcp', (c) => c.json(engine.mcpStatus()));
-  app.get('/api/plugins', (c) => c.json(engine.extensions.plugins()));
+  app.get('/api/plugins', (c) => {
+    const from = new Map((engine.extensions.marketplaceSources?.() ?? []).map((m) => [m.name, m.source]));
+    return c.json(engine.extensions.plugins().map((p) => ({ ...p, marketplaceRepo: from.get(p.source.split('@')[1]) })));
+  });
 
   app.post('/api/plugins', async (c) => {
     const { source } = await readJson<{ source?: unknown }>(c);

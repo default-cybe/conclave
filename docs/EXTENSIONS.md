@@ -63,7 +63,16 @@ Turn a switch on with `conclave config set compat.opencode true`. The Sources ta
 
 Extensions > Discover lists MCP servers, skills, plugins, subagents, commands, hook recipes and routines, with name, owner, stars, a short description and an Add button. "Find ... in Discover" under each tab's explainer opens it filtered to that kind.
 
-**Recommended first.** Conclave ships a picked list: 47 curated items (28 recommended), the 27 hook recipes and the 23 routine suggestions. ponytail (writes less code: reuse, stdlib, no extras) and caveman (terse replies that cut output tokens) come first. The rest cover token savers, memory (Basic Memory), security and CTF, the homelab (Proxmox), uni work and self-improvement, including `kayba-ai/recursive-improve`. `Pimzino/agentic-tools-mcp` is listed but not recommended; to bring its tasks and memories over, use `POST /api/tasks/import` instead.
+**Packs.** Recommended by the developer, at the top, adds a whole set in one go: Web dev and design, Security and CTF, Coding skills, Homelab and more (`packages/core/src/catalog/packs.ts`). The list opens first, so you can untick entries. An entry that needs a key or a program is skipped; add it by itself.
+
+**Share my setup** saves what you tick to `conclave-setup-<date>.json`, and **Add from a file** on another hub (0.4.164 or later) shows its contents before anything is added:
+
+- Extensions from Conclave's own list go by id. Other plugins go by marketplace and commit, and are added at that commit with their hooks off.
+- Skills your agents wrote go as text and start unticked: they can name your machines, paths and projects. On the other hub they keep the rules for agent-written skills, and never replace one with the same name.
+- Settings: default models and tiers, and the Security role models. Nothing else in the file is read, also when it was edited by hand.
+- Left out: keys, sign-ins, permissions, hooks, plugins without a public source, and skills and MCP servers you added by hand.
+
+**Recommended first.** Conclave ships a picked list: 50 curated items (28 recommended), the 27 hook recipes and the 23 routine suggestions. ponytail (writes less code: reuse, stdlib, no extras) and caveman (terse replies that cut output tokens) come first. The rest cover token savers, memory (Basic Memory), security and CTF, the homelab (Proxmox), uni work and self-improvement, including `kayba-ai/recursive-improve`. `Pimzino/agentic-tools-mcp` is listed but not recommended; to bring its tasks and memories over, use `POST /api/tasks/import` instead.
 
 **Listed for security work:** `skill:elastic-detection-rules-linux` copies Elastic's 376 Linux detection rules and 43 Linux hunts (`rules/linux/`, `hunting/linux/queries/`, `LICENSE.txt`, `NOTICE.txt`) at a pinned commit into one skill folder, with a SKILL.md Conclave writes itself: the agent greps the rules by process, path or ATT&CK id and turns their logic into read-only checks (journal, auth log, auditd, systemd units, crontabs, `authorized_keys`, `/etc/ld.so.preload`, PAM, udev). It never runs their EQL. The rules are under the Elastic License 2.0, which is not open source; the preview says so. The Persistence sweep routine uses it. `mcp:invisible-playwright` runs `uvx invisible-playwright-mcp`, a patched Firefox over Juggler for sites that block stock Chromium; it has no CDP, so it stays a separate MCP server, and its launch counter cannot be turned off from the server.
 

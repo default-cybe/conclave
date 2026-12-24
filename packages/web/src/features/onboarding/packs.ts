@@ -42,6 +42,9 @@ export function keyFields(items: CatalogItemDto[], saved: readonly string[]): Ke
 
 export type Row = { state: 'waiting' } | { state: 'installing' } | { state: 'done'; note?: string } | { state: 'skipped'; why: string } | { state: 'failed'; why: string };
 
+export const ROW_TONE = { waiting: 'dim', installing: 'signal', done: 'ok', skipped: 'dim', failed: 'fault' } as const satisfies Record<Row['state'], string>;
+export const ROW_WORD: Record<Row['state'], string> = { waiting: 'Waiting', installing: 'Installing', done: 'Done', skipped: 'Skipped', failed: 'Failed' };
+
 const hubBins = (needs: Array<{ bin: string; where: string }>) => needs.filter((n) => n.where === 'hub').map((n) => n.bin);
 
 /** Why an entry is skipped before anything is sent, or undefined to install it. */

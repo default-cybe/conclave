@@ -22,6 +22,7 @@ import { Field, Input, SECRET_FIELD } from '@/components/ui/Field';
 import { Dialog, Sheet } from '@/components/ui/Overlay';
 import { Notice, SectionHeading, TextAction } from '@/components/ui/Section';
 import { EmptyState, LoadingRows } from '@/components/ui/EmptyState';
+import { PacksSection } from './discover/Packs';
 import { DiscoverRow } from './discover/Row';
 import { PreviewSheet, type SheetTarget } from './discover/Preview';
 import { errText } from '@/features/settings/parts';
@@ -299,6 +300,7 @@ export function DiscoverTab() {
         />
       ) : (
         <>
+          {!kind && <PacksSection onDone={() => setTick((t) => t + 1)} />}
           <LoadingRows loading={loading && !page} rows={6} />
           {page && (
             <section aria-labelledby="disc-rec-h">

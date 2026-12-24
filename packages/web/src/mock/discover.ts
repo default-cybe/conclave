@@ -338,7 +338,7 @@ export function registerDiscover(ctx: MockCtx) {
       if (hit) return { id: it.id, kind: it.kind, ref: hit, href: `/extensions/plugins?plugin=${encodeURIComponent(hit)}`, matchedBy: 'name' };
     }
     if (spec.type === 'hook') {
-      const tagged = Object.values(cfg.hooks ?? {}).some((groups) => groups?.some((g) => g.hooks.some((h) => h.recipe === spec.recipe || h.command?.includes(`/recipes/${spec.recipe}.sh`))));
+      const tagged = Object.values(cfg.hooks ?? {}).some((groups) => groups?.some((g) => g.hooks?.some((h) => h.recipe === spec.recipe || h.command?.includes(`/recipes/${spec.recipe}.sh`))));
       if (tagged) return { id: it.id, kind: 'hook', ref: spec.recipe, href: `/extensions/hooks?event=${recipeEvent(spec.recipe)}`, matchedBy: 'record' };
     }
     if (spec.type === 'routine') {
@@ -652,7 +652,10 @@ export function registerDiscover(ctx: MockCtx) {
   };
 
   on('POST', '/api/catalog/preview', async ({ body }) => {
-    const it = find(String(body?.id ?? ''));
+    const p = body?.plugin;
+    const it = p
+      ? ({ id: `mkt:${p.source}`, kind: 'plugin', name: p.source.split('@')[0], repo: p.marketplace, description: '', category: 'workflow', tags: [], install: { type: 'plugin', marketplace: p.marketplace, plugins: [p.source], sha: p.sha, hooks: 'off' }, touches: [], recommended: false, source: 'marketplace' } as CatalogItem)
+      : find(String(body?.id ?? ''));
     if (!it) fail(404, `unknown catalog item ${body?.id}`);
     if (it!.install.type === 'routine') fail(400, 'Routines are added from the Routines tab.');
     await sleep(it!.install.type === 'mcp' ? 260 : 620);

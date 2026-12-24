@@ -1121,7 +1121,7 @@ export function registerExtensionRuntime(ctx: MockCtx) {
 
   const findPlugin = (name: string) => plugins.find((p) => p.name === name);
 
-  on('GET', '/api/plugins', () => plugins.map(installed));
+  on('GET', '/api/plugins', () => plugins.map((p) => ({ sha: '0123456789abcdef0123456789abcdef01234567', ...installed(p), marketplaceRepo: marketplaces.find((m) => m.name === p.source.split('@')[1])?.source })));
 
   on('GET', '/api/plugins/:name', ({ params }) => {
     const p = findPlugin(params[0]);

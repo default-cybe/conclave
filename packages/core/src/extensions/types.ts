@@ -189,6 +189,8 @@ export interface InstalledPlugin {
   enabled: boolean;
   /** git url, marketplace ref, or local path. */
   source: string;
+  /** GET /api/plugins only: where the marketplace in `source` comes from. */
+  marketplaceRepo?: string;
   installedAt: number;
   /** Commit the files came from, when installed from git. */
   sha?: string;

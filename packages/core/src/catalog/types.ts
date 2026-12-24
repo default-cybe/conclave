@@ -6,6 +6,7 @@ import type { CatalogCategory, CatalogInput, CatalogItem, CatalogKind, CatalogNe
 import type { McpServerConfig } from '../config/schema';
 import type { HookTraceDto, McpTestResult } from '../client';
 import type { HubSetupOffer } from './hub-setup';
+import type { SetupPlugin } from './setup-file';
 
 export type { CatalogCategory, CatalogInput, CatalogItem, CatalogKind, CatalogNeed, CatalogSource, HookSummary, InstallSpec, SetupStep, Touch } from './recommended';
 export type { HubByHand, HubSetupCommand, HubSetupOffer, HubSetupRefusal, HubSetupTarget } from './hub-setup';
@@ -107,6 +108,8 @@ export interface CatalogDetail extends CatalogItemDto {
 
 export interface CatalogPreviewRequest {
   id: string;
+  /** A plugin from a setup file (catalog/setup-file.ts) in place of a listed item; id is ignored. Its hooks stay off unless options.hooks is true. */
+  plugin?: SetupPlugin;
   /** Index into [install, ...variants]. Default 0. */
   variant?: number;
   /** For live gh: items with several kinds. */

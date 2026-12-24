@@ -256,7 +256,7 @@ export function registerCatalogRoutes(app: Hono<HonoEnv>, ctx: ServerContext, au
   app.post('/api/catalog/preview', (c) =>
     run(c, async () => {
       const body = await readJson<CatalogPreviewRequest>(c);
-      requireString(body.id, 'id');
+      if (body.plugin === undefined) requireString(body.id, 'id');
       if (body.variant !== undefined && (!Number.isInteger(body.variant) || body.variant < 0)) throw badRequest('variant must be a whole number');
       if (body.kind !== undefined) kindQ(body.kind);
       if (body.options !== undefined && (typeof body.options !== 'object' || body.options === null)) throw badRequest('options must be an object');
