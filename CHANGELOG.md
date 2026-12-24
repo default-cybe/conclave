@@ -15,8 +15,8 @@ like `## [0.4.16] - 2026-10-24`.
 - New in Discover: ui-ux-pro-max (searchable styles, palettes, fonts and UX rules), 32 web dev skills from ECC, and the full ecc plugin with its hooks off. The Web dev and design pack is ticked by default in setup.
 
 ### Changed
-- Security roles follow the newest version of their model family your plans offer, so a new Opus, Sonnet, Mythos, GPT Astra or GLM is used without an update. The validator stays on versions with a measured result as a judge. A model you picked in Settings > Security > Roles stays until you choose Use its own.
-- New models for the security roles, all on subscriptions: GLM for recon and fuzzing, Opus for hunting, testing, reports and patches, Mythos for exploits and chains, Opus 5.5 for validation, and GPT Astra with Daybreak Blue behind it for refuting.
+- Security roles follow the newest version of their model family your plans offer, so a new Opus, Sonnet, Mythos, GPT Astra or GLM is used without an update. A model you picked in Settings > Security > Roles stays until you choose Use its own.
+- New models for the security roles, all on subscriptions: GLM for recon and fuzzing, Opus for hunting, testing, validation, reports and patches, Mythos for exploits and chains, and GPT Astra with Daybreak Blue behind it for refuting.
 - Security chats start on the plans marked "Use when a model refuses", then go on in your account order. Other chats keep your order.
 - Z.ai Coding Plan: a new GLM the plan lists shows up by itself.
 

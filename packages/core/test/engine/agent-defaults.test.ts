@@ -39,7 +39,7 @@ describe('built-in agents come from agents-defaults/*.md', () => {
       'sec-hunter': ['cliproxy/claude-opus-latest', 'cliproxy/gpt-astra-latest', 'zai/glm-latest'],
       'sec-tester': ['cliproxy/claude-opus-latest', 'cliproxy/claude-sonnet-latest', 'zai/glm-latest'],
       'sec-fuzzer': ['zai/glm-latest', 'cliproxy/claude-opus-latest'],
-      'sec-validator': ['cliproxy/claude-opus-5-5', 'cliproxy/claude-mythos-5-2', 'zai/glm-latest'],
+      'sec-validator': ['cliproxy/claude-opus-latest', 'cliproxy/claude-mythos-latest', 'zai/glm-latest'],
       'sec-exploiter': ['cliproxy/claude-mythos-latest', 'cliproxy/claude-opus-latest', 'zai/glm-latest'],
       'sec-refuter': ['cliproxy/gpt-astra-latest', 'cliproxy/personal-gpt/gpt-daybreak-blue-latest', 'zai/glm-latest'],
       'sec-chainer': ['cliproxy/claude-mythos-latest', 'cliproxy/claude-opus-latest', 'zai/glm-latest'],

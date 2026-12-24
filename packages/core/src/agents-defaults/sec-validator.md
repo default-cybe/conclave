@@ -6,10 +6,9 @@ description: "Security mode: runs the lane's oracle on one lead and returns pass
   traffic to a target, and only inside a grant or a lab."
 subagent: true
 group: security
-# a judge stays on a version with a measured result, it does not follow the newest
-model: cliproxy/claude-opus-5-5
+model: cliproxy/claude-opus-latest
 fallback:
-  - cliproxy/claude-mythos-5-2
+  - cliproxy/claude-mythos-latest
   - zai/glm-latest
 tools:
   - Read

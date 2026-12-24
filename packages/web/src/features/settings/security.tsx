@@ -27,7 +27,7 @@ export function SecuritySection() {
   return (
     <div className="space-y-9">
       <p className="max-w-[64ch] text-[14px] leading-[1.5] text-fg-2 phone:text-[15px]">{ROLES_ORDER_LINE}</p>
-      <Group title="Roles" count={roles.length || undefined} help="Empty uses the role's own models, which follow the newest version your plans offer; the validator stays on versions measured as a judge. A model you pick here stays until you change it. The fallback runs when the model is out or answered 404 lately.">
+      <Group title="Roles" count={roles.length || undefined} help="Empty uses the role's own models, which follow the newest version your plans offer. A model you pick here stays until you change it. The fallback runs when the model is out or answered 404 lately.">
         {roles.length === 0 ? (
           <p className="m-0 py-3.5 text-[13px] text-fg-3 phone:text-[14px]">No sec-* roles are installed.</p>
         ) : (
