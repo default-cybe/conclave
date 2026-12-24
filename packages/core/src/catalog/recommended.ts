@@ -272,6 +272,8 @@ export const PINS = {
   elasticDetectionRules: 'c6d1199c90b1eb43aa4a00e728c51bef99918d3a',
   /** Checked 2026-12-22: the three agent-skills/ui folders used here are Markdown only, MIT. */
   mengtoSkills: 'e822e1e038c94172ed35ecf986c81249795bb7a8',
+  /** v2.15.0, checked 2026-12-24: the ui-ux-pro-max skill's scripts use the Python standard library only and open no connection. */
+  uiUxProMax: '96cb393334889490f551333ebbc0257852df712e',
 } as const;
 
 /** MengTo/Skills UI skills: Markdown files and the MIT LICENSE only; no demo HTML, images or Codex yaml. */
@@ -1439,6 +1441,39 @@ export const RECOMMENDED: CatalogItem[] = [
     fit: 'A review pass for web and app UI work that keeps the chosen art direction. Plain Markdown, so Sync can send it to every CLI.',
     risk: 'Markdown only. audit-ai-design-slop reads ../no-ai-design-slop/ARTICLE.md, so the three install together.',
     warnings: ['REFERENCES.md lists outside links (x.com, YouTube, design sites). Nothing fetches them unless the agent decides to.'],
+  },
+  {
+    id: 'skill:ui-ux-pro-max',
+    kind: 'skill',
+    name: 'ui-ux-pro-max',
+    repo: 'nextlevelbuilder/ui-ux-pro-max-skill',
+    stars: 168699,
+    starsAt: '2026-12-24',
+    description: 'Searchable UI and UX data for web, mobile and desktop: styles, color palettes, font pairings, UX guidelines, chart types and notes for 23 stacks. Writes a design system for a new project.',
+    category: 'dev',
+    tags: ['ui', 'ux', 'design', 'web', 'no hooks'],
+    license: 'MIT',
+    updatedAt: '2026-12-23',
+    install: {
+      type: 'files',
+      repo: 'nextlevelbuilder/ui-ux-pro-max-skill',
+      sha: PINS.uiUxProMax,
+      files: [
+        ...['SKILL.md', 'data/', 'references/', ...['core', 'design_system', 'preview', 'reasoning_contract', 'search', 'validate_data'].map((s) => `scripts/${s}.py`)].map((f) => ({
+          from: `.claude/skills/ui-ux-pro-max/${f}`,
+          to: `skills/ui-ux-pro-max/${f}`,
+        })),
+        { from: 'LICENSE', to: 'skills/ui-ux-pro-max/LICENSE' },
+      ],
+    },
+    touches: ['files', 'shell'],
+    needs: [{ bin: 'python3', where: 'device', why: 'Its search script runs on the session\'s device. Standard library only.' }],
+    recommended: false,
+    source: 'recommended',
+    verified: true,
+    fit: 'Picks colors, fonts and layout for a new site or app from data, and checks UI work against UX rules.',
+    risk: 'About 3.5 MB of data in one skill folder. With --persist it writes a design-system folder into the project.',
+    warnings: ['Only the main skill. The repo\'s six others (design, brand, slides, banner-design, design-system, ui-styling) are left out; design calls paid image APIs.'],
   },
   {
     id: 'mcp:agentic-tools',

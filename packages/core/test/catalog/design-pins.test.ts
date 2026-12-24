@@ -67,10 +67,19 @@ describe('MengTo UI design skills', () => {
     expect(spec.files.length).toBe(11);
   });
 
-  test('the ui pack offers it, off by default', () => {
+  test('the ui pack offers it with ui-ux-pro-max, on by default', () => {
     const ui = EXTENSION_PACKS.find((p) => p.id === 'ui')!;
-    expect(ui.defaultOn).toBe(false);
-    expect(ui.items).toEqual(['skill:design-slop']);
+    expect(ui.defaultOn).toBe(true);
+    expect(ui.items).toEqual(['skill:design-slop', 'skill:ui-ux-pro-max']);
+  });
+
+  test('ui-ux-pro-max is pinned and copies the main skill only, without its tests', () => {
+    const it = item('skill:ui-ux-pro-max');
+    const files = (it.install as FilesInstall).files;
+    expect((it.install as FilesInstall).sha).toBe('96cb393334889490f551333ebbc0257852df712e');
+    expect(it.hooks).toBeUndefined();
+    expect(files.every((f) => f.to.startsWith('skills/ui-ux-pro-max/') && (f.from === 'LICENSE' || f.from.startsWith('.claude/skills/ui-ux-pro-max/')))).toBe(true);
+    expect(files.some((f) => f.from.endsWith('/scripts/') || f.from.includes('tests'))).toBe(false);
   });
 
   test('offline search and the full list find it', async () => {

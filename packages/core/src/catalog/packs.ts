@@ -56,9 +56,9 @@ export const EXTENSION_PACKS: ExtensionPack[] = [
   {
     id: 'ui',
     name: 'UI design',
-    line: 'Markdown skills that catch generic AI design defaults and write spec-style UI prompts.',
-    defaultOn: false,
-    items: ['skill:design-slop'],
+    line: 'Skills that pick styles, colors and fonts from data, catch generic AI design defaults and write spec-style UI prompts.',
+    defaultOn: true,
+    items: ['skill:design-slop', 'skill:ui-ux-pro-max'],
   },
   {
     id: 'homelab',

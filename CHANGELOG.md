@@ -9,6 +9,9 @@ like `## [0.4.16] - 2026-10-24`.
 
 ## [Unreleased]
 
+### Added
+- ui-ux-pro-max in Extensions > Discover: searchable styles, palettes, font pairings and UX rules for UI work. The UI design pack in setup has it too, and is now ticked by default.
+
 ### Changed
 - Security roles follow the newest version of their model family your plans offer, so a new Opus, Sonnet, Mythos, GPT Astra or GLM is used without an update. The validator stays on versions with a measured result as a judge. A model you picked in Settings > Security > Roles stays until you choose Use its own.
 - New models for the security roles, all on subscriptions: GLM for recon and fuzzing, Opus for hunting, testing, reports and patches, Mythos for exploits and chains, Opus 5.5 for validation, and GPT Astra with Daybreak Blue behind it for refuting.
