@@ -1,5 +1,5 @@
 /**
- * When a plan is lent to someone else on this hub (people/sharing.ts): the
+ * When a plan is lent to someone else on this hub (people/access.ts): the
  * rule its owner set, read against its limit windows. Off unless set.
  *
  *   end   only in the last `days` before the weekly reset, while the week is under `percent`

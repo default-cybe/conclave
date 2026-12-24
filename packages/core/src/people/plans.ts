@@ -20,7 +20,8 @@ export const PLAN_PROVIDER = 'cliproxy';
 
 /** Plans someone else on this hub lends go by a provider of their own, one per lender: shared-<lender's account id>. */
 export const SHARED_PREFIX = 'shared-';
-export const isShared = (provider: string): boolean => provider.startsWith(SHARED_PREFIX);
+/** A provider id or model ref of a lent plan. By the whole account id: a provider the owner named "shared-ollama" is not one. */
+export const isShared = (ref: string): boolean => /^shared-(owner|acc_[0-9a-z]+)(\/|$)/.test(ref);
 
 /** A plan lent to one person (AccountsService.lentTo): its models by the plan's short name, and whether the rule lets them in now. */
 export interface LentPlan {
@@ -30,6 +31,8 @@ export interface LentPlan {
   prefix: string;
   /** Wire ids, "neu/claude-opus-5-6". */
   models: string[];
+  /** The ones of `models` whose own limit is reached (a full Opus week). */
+  limited?: string[];
   open: boolean;
   why: string;
 }
@@ -81,8 +84,10 @@ export interface MemberPlans {
   count(accountId: string): number;
   /** fn(accountId) after a member's entry changed: started, stopped, other models. Returns the unsubscribe. */
   onChange(fn: (accountId: string) => void): () => void;
-  /** A call on a member's own plan was refused for a limit: read their plans again soon. */
-  noteLimit?(accountId: string): void;
+  /** A call on a member's own plan was refused for a limit: read their plans again soon. `lent`: the call was someone's they lend it to. */
+  noteLimit?(accountId: string, lent?: { model: string; resetAt?: number }): void;
+  /** When the member's own plans can take this model again (AccountsService.nextReset). */
+  nextReset?(accountId: string, model: string, prefix?: string): number | undefined;
   /** Daybreak on the member's own plan failed for want of the account's hardware key: mark that plan of theirs. */
   noteHardwareKey?(accountId: string, model: string): void;
   /** The member's own plans that can take this model now, in their order (AccountsService.readyAccounts of their own CLIProxyAPI); [] when none runs. */

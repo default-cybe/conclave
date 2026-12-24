@@ -719,7 +719,7 @@ export interface ConclaveConfig {
     cliproxy?: CliproxyConfig;
     /** Accounts and their order (Settings > Models > Accounts, accounts/service.ts). Accounts the hub finds and that are not listed join with defaults. */
     accounts?: AccountConfig[];
-    /** Members (name or account id) who may lend plans to the owner and each other, and borrow theirs (accounts/share.ts). Set by hand; without it plan sharing does not exist on this hub. */
+    /** Members, by account id (`conclave people --json`), who may lend plans to the owner and each other, and borrow theirs (accounts/share.ts). Set by hand; without it plan sharing does not exist on this hub. */
     planSharing?: string[];
     /** Order per vendor, optionally per model match. */
     routes?: AccountRoute[];

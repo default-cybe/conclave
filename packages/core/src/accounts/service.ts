@@ -587,8 +587,23 @@ export class AccountsService {
     return all.flatMap((a) => {
       const prefix = a.facts?.prefix;
       if (a.cfg.kind !== 'subscription' || !prefix || !a.cfg.share?.with.includes(borrower)) return [];
-      return [{ account: a.cfg.id, label: this.label(a, all), prefix, models: this.models(a).map((m) => `${prefix}/${bareModel(m.id)}`), ...this.shareNow(a, this.view(a, now), now) }];
+      const models = this.models(a).map((m) => bareModel(m.id));
+      const limited = models.filter((m) => !usable(assess(this.view(a, now, m), now, m)));
+      return [{ account: a.cfg.id, label: this.label(a, all), prefix, models: models.map((m) => `${prefix}/${m}`), limited: limited.map((m) => `${prefix}/${m}`), ...this.shareNow(a, this.view(a, now), now) }];
     });
+  }
+
+  /** When a signed in plan can take this model again: the first reset of the ones at a limit now, or of the one `prefix` names. */
+  nextReset(model: string, prefix?: string): number | undefined {
+    const bare = bareModel(model);
+    const vendor = vendorOfModel(bare);
+    if (!vendor) return undefined;
+    const now = this.now();
+    const resets = this.forVendor(vendor, bare)
+      .filter((a) => a.cfg.kind === 'subscription' && (!prefix || a.facts?.prefix === prefix))
+      .map((a) => assess(this.view(a, now, bare), now, bare).until)
+      .filter((u): u is number => u !== undefined && u > now);
+    return resets.length ? Math.min(...resets) : undefined;
   }
 
   /**

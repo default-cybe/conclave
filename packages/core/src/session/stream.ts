@@ -736,7 +736,7 @@ async function streamCall(
       // a lent plan at its limit: its lender's accounts know, so it closes for everyone
       if (e.kind === 'rate_limit' || e.kind === 'quota') {
         const resetAt = e.resetAt ?? (e.retryAfterMs ? Date.now() + e.retryAfterMs : undefined);
-        engine.access.noteLentLimit(accountId, resolved.provider, resolved.model, (m) => accountsOf(engine)?.noteLimit(PLAN_PROVIDER, m, { resetAt }));
+        engine.access.noteLentLimit(accountId, resolved.provider, resolved.model, resetAt, () => accountsOf(engine)?.noteLimit(PLAN_PROVIDER, resolved.model, { resetAt }));
       }
       // a member's own key at its limit is the member's business: the hub's limits stay as they are
       if ((e.kind === 'rate_limit' || e.kind === 'quota') && paidBy === 'hub') {

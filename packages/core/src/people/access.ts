@@ -175,8 +175,8 @@ export class ProviderAccess {
   sharesWith(accountId: string): Array<{ id: string; name: string }> {
     const named = this.deps.config.get().models?.planSharing;
     if (!Array.isArray(named) || !named.length) return [];
-    const keys = new Set(named.map((n) => String(n).trim().toLowerCase()));
-    const circle = this.deps.people.list().filter((p) => !p.disabled && (p.id === OWNER_ID || keys.has(p.id.toLowerCase()) || keys.has(p.name.toLowerCase())));
+    // by id only: a member can rename themselves to a name that is listed
+    const circle = this.deps.people.list().filter((p) => !p.disabled && (p.id === OWNER_ID || named.includes(p.id)));
     return circle.some((p) => p.id === accountId) ? circle.filter((p) => p.id !== accountId).map((p) => ({ id: p.id, name: p.name })) : [];
   }
 
@@ -214,23 +214,23 @@ export class ProviderAccess {
     const lender = provider.slice(SHARED_PREFIX.length);
     if (!this.sharesWith(borrower).some((p) => p.id === lender)) return undefined;
     const plan = this.lentFrom(lender, borrower).find((p) => p.models.includes(model));
-    return plan && { ...plan, lender };
+    return plan && { ...plan, open: plan.open && !plan.limited?.includes(model), lender };
   }
 
   /** Refs of a model on the plans lent to this account that are open now. */
   lentRefs(borrower: string, model: string): Array<{ ref: string; label: string }> {
     return [...this.lenders(borrower)].flatMap(([provider, l]) =>
       this.lentFrom(l.id, borrower)
-        .filter((p) => p.open && p.models.includes(`${p.prefix}/${model}`))
+        .filter((p) => p.open && p.models.includes(`${p.prefix}/${model}`) && !p.limited?.includes(`${p.prefix}/${model}`))
         .map((p) => ({ ref: `${provider}/${p.prefix}/${model}`, label: `${l.name}'s plan` })),
     );
   }
 
   /** A lent plan hit its limit: its lender's accounts say so, so it closes. */
-  noteLentLimit(borrower: string, provider: string, model: string, ownerLimit: (model: string) => void): void {
+  noteLentLimit(borrower: string, provider: string, model: string, resetAt: number | undefined, ownerLimit: () => void): void {
     const plan = this.lentPlan(borrower, provider, model);
-    if (plan?.lender === OWNER_ID) ownerLimit(model);
-    else if (plan) this.memberPlans?.noteLimit?.(plan.lender);
+    if (plan?.lender === OWNER_ID) ownerLimit();
+    else if (plan) this.memberPlans?.noteLimit?.(plan.lender, { model, resetAt });
   }
 
   /** The lenders' plans as providers of this account's registry: the open ones' models only. */
