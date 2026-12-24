@@ -1390,6 +1390,14 @@ export class CatalogInstaller {
     return files.filter((f) => (existsSync(f.to) ? ownedBy(this.o.paths.home, f.to) === row.id : !!row.meta.paths?.includes(f.to)));
   }
 
+  /** False for a plugin of this install that was removed since, or that another source put in its place: an update leaves it alone. */
+  private stillOurs(row: InstallRow, s: { name: string; source: string }): boolean {
+    if (!row.meta.plugins?.includes(s.name)) return true;
+    const cur = this.host.plugins.list().find((p) => p.name === s.name);
+    // an owner/repo source is recorded with its commit
+    return !!cur && (cur.source === s.source || cur.source.startsWith(`${s.source}@`));
+  }
+
   async updatePreview(id: string): Promise<UpdatePreview> {
     const row = this.requireRow(id);
     const spec = row.meta.spec;
@@ -1434,6 +1442,10 @@ export class CatalogInstaller {
     // an update must not bring the plugin in under another name, over a plugin that has it
     const renamed = spec.type === 'plugin' && spec.exact ? plan.plugins?.find((s) => s.selected && !row.meta.plugins?.includes(s.name)) : undefined;
     if (renamed) throw new CatalogError(422, `Failed. ${row.ref} now calls itself ${renamed.name}. Remove it and add it again.`);
+    if (spec.type === 'plugin') {
+      plan.plugins = (plan.plugins ?? []).filter((s) => !s.selected || this.stillOurs(row, s));
+      if (!plan.plugins.some((s) => s.selected)) throw new CatalogError(409, `${row.ref} is no longer installed from here. Add it again.`);
+    }
     const pairs: Array<{ oldDir: string; newDir: string; label: string }> = [];
     if (spec.type === 'files') {
       for (const f of plan.files ?? []) pairs.push({ oldDir: f.dir ? f.to : dirname(f.to), newDir: f.dir ? f.from : dirname(f.from), label: relative(this.o.paths.home, f.to) });
@@ -1501,7 +1513,9 @@ export class CatalogInstaller {
         const current = new Map(this.host.plugins.list().map((p) => [p.name, p]));
         const prevPairs: Array<{ prev: string; dest: string }> = [];
         let sha: string | undefined;
-        for (const s of (plan.plugins ?? []).filter((x) => x.selected)) {
+        const chosen = (plan.plugins ?? []).filter((x) => x.selected && this.stillOurs(row, x));
+        if (!chosen.length) throw new CatalogError(409, `${row.ref} is no longer installed from here. Add it again.`);
+        for (const s of chosen) {
           const cur = current.get(s.name);
           if (cur && existsSync(cur.dir)) {
             const prev = this.prevPath(cur.dir);
@@ -1511,7 +1525,7 @@ export class CatalogInstaller {
             prevPairs.push({ prev, dest: cur.dir });
           }
           const source = cur?.source ?? s.source;
-          const p = await this.host.plugins.installFrom(s.dir, { source, sha: s.sha, hooks: cur?.hooksEnabled !== false, enabled: cur?.enabled ?? true, manifest: s.manifest, name: s.name, copyRoot: plan.stage });
+          const p = await this.host.plugins.installFrom(s.dir, { source, sha: s.sha, hooks: cur ? cur.hooksEnabled !== false : spec.hooks !== 'off', enabled: cur?.enabled ?? true, manifest: s.manifest, name: s.name, copyRoot: plan.stage });
           sha ??= p.sha;
         }
         await this.host.reloadExtensions();

@@ -226,6 +226,20 @@ describe('plugins', () => {
       await expect(ins.updatePreview('mkt:demo@tmk')).rejects.toThrow('now calls itself superpowers');
     });
 
+    test('an update does not bring back a removed plugin, nor touch one of the same name from elsewhere', async () => {
+      const { repo, host, ins, add } = await setup({});
+      await add(repo.sha);
+      await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: newer\n---\n' });
+      const ready = await ins.updatePreview('mkt:demo@tmk');
+      await host.pm.removePlugin('demo');
+      await expect(ins.update('mkt:demo@tmk', ready.planId)).rejects.toMatchObject({ status: 409 });
+      await expect(ins.updatePreview('mkt:demo@tmk')).rejects.toMatchObject({ status: 409 });
+      expect(host.pm.plugins()).toEqual([]);
+      await host.pm.installFromDir(repo.dir, { source: 'mine/demo', name: 'demo' });
+      await expect(ins.updatePreview('mkt:demo@tmk')).rejects.toMatchObject({ status: 409 });
+      expect(host.pm.plugins()).toMatchObject([{ name: 'demo', source: 'mine/demo' }]);
+    });
+
     test('a plugin added between the preview and Add is not replaced', async () => {
       const { repo, host, preview, ins } = await setup({});
       const [one, two] = [await preview(repo.sha), await preview(repo.sha)];
