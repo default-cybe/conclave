@@ -47,7 +47,7 @@ struct SecurityChips: View {
     private var phone: Bool { Metrics(sizeClass).compact }
 
     private func laneMenu(_ lane: String, _ detected: [String]) -> some View {
-        let agents = Dictionary(hub.agents.compactMap { a in a.model.map { (a.name, $0) } }, uniquingKeysWith: { a, _ in a })
+        let agents = Dictionary(hub.agents.compactMap { a in (a.resolved == nil ? a.model : a.resolved?.first).map { (a.name, $0) } }, uniquingKeysWith: { a, _ in a })
         let order = Lanes.order(detected: detected)
         return Menu {
             if !detected.isEmpty {

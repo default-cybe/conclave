@@ -65,9 +65,24 @@ describe('Security role routing (SECURITY-MODE.md 1.4)', () => {
     expect(roleModels(now, ['cliproxy/neu/claude-opus-latest'])).toEqual(['cliproxy/neu/claude-opus-5-7']);
     // a new version needs no change here; 5.10 is newer than 5.9
     expect(roleModels(h({ cliproxy: [...cliproxy, 'claude-opus-5-9', 'claude-opus-5-10'] }), ['cliproxy/claude-opus-latest'])[0]).toBe('cliproxy/claude-opus-5-10');
+    // one version under two spellings counts once
+    expect(roleModels(h({ cliproxy: ['claude-opus-4.8', 'claude-opus-4-8', 'claude-opus-4-7'] }), ['cliproxy/claude-opus-latest'])).toEqual(['cliproxy/claude-opus-4-8', 'cliproxy/claude-opus-4-7']);
+    // a member gets the newest one they may use, not the hub's
+    expect(roleModels(now, ['cliproxy/claude-opus-latest', 'zai/glm-latest'], (m) => /opus-5$|opus-4-5/.test(m))).toEqual(['cliproxy/claude-opus-5', 'cliproxy/claude-opus-4-5-20251101']);
     // a family nobody offers drops out; a model's own name, Daybreak and an id that ends in -latest stay
     const named = ['cliproxy/claude-opus-5-5', 'cliproxy/personal-gpt/gpt-daybreak-blue-latest', 'x/chat-latest'];
     expect(roleModels(h({ x: ['chat-latest'] }), ['cliproxy/claude-opus-latest', ...named, undefined])).toEqual(named);
+  });
+  test('a role started by itself gets a real model id, and the Roles row counts', async () => {
+    const t = await startTestEngine({ models: ['claude-sonnet-5-5'], extraProviders: { zai: ['glm-5.3', 'glm-5.4'] }, script: [[{ text: 'ok' }]] });
+    try {
+      const model = async (agent: string) => (await t.engine.createSession({ cwd: t.cwd, agent })).model;
+      expect(await model('sec-recon')).toBe('zai/glm-5.4');
+      // no plan offers Opus, Astra or Mythos here: the next model in the role's list
+      for (const a of ['sec-hunter', 'sec-exploiter']) expect([a, await model(a)]).toEqual([a, 'zai/glm-5.4']);
+      t.engine.config.update({ security: { roles: { 'sec-recon': { model: 'zai/glm-5.3' } } } } as never);
+      expect(await model('sec-recon')).toBe('zai/glm-5.3');
+    } finally { await t.close(); }
   });
   test('rolesProblem checks the patch', () => {
     expect(rolesProblem({ 'sec-hunter': { model: 'zai/glm-5.3', fallback: ['cliproxy/claude-opus-5-5'] } })).toBeUndefined();

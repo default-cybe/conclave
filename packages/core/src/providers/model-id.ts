@@ -65,8 +65,10 @@ export function newestOf(ref: string, ids: readonly string[]): string[] | undefi
         const d = (b.version[i] ?? 0) - (a.version[i] ?? 0);
         if (d) return d;
       }
-      return 0;
+      // Copilot's claude-opus-4.8 is claude-opus-4-8: one version, under the vendor's own id
+      return Number(normalizeModelId(b.id) === b.id) - Number(normalizeModelId(a.id) === a.id);
     })
+    .filter((x, i, all) => i === 0 || x.version.join('.') !== all[i - 1].version.join('.'))
     .map((x) => `${provider}/${x.id}`);
 }
 

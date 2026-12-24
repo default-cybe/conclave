@@ -25,7 +25,7 @@ export function useRouting(session: Session): (lane: Lane) => string {
     const roster = LANES.find((l) => l.value === lane)?.roles ?? [];
     const own = (r: string) => {
       const a = agents.find((x) => x.name === r);
-      return a?.resolved?.[0] ?? a?.model;
+      return a?.resolved ? a.resolved[0] : a?.model;
     };
     return roster.map((r) => `${r.replace(/^sec-/, '')} ${modelName(roles?.[r]?.model || own(r) || session.model)}`).join(' · ');
   };

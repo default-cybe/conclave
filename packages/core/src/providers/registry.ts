@@ -17,7 +17,7 @@ import type { ProviderOptions } from './common';
 import { EFFORTS, modelEffort, type Effort, type EffortWire } from './effort';
 import { retiredAlias } from './access-programs';
 import { GeminiProvider } from './gemini';
-import { hostOf, type FetchFn } from './http';
+import { hostOf, withTimeout, type FetchFn } from './http';
 import { OpenAIProvider } from './openai';
 import { OpenAIResponsesProvider } from './openai-responses';
 import { memoryMeta, type KeyMetaStore, type SecretSlots } from './key-pool';
@@ -128,14 +128,6 @@ export function isLocalUrl(url: string | undefined): boolean {
     h.endsWith('.local') ||
     /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h)
   );
-}
-
-function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const t = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${what} timed out after ${Math.round(ms / 1000)}s`)), ms);
-  });
-  return Promise.race([p, t]).finally(() => clearTimeout(timer));
 }
 
 /**
