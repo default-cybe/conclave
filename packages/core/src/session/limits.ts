@@ -93,7 +93,7 @@ function nextLentPlan(engine: Engine, sessionId: string, modelRef: string, tried
   }
 }
 
-function nextOwnAccount(engine: Engine, sessionId: string, modelRef: string, opts: { exact?: boolean }): NextAccount | undefined {
+function nextOwnAccount(engine: Engine, sessionId: string, modelRef: string, opts: { exact?: boolean; tried?: readonly string[] }): NextAccount | undefined {
   const session = engine.repos.sessions.get(sessionId);
   if (!session) return undefined;
   const member = isMember(session.accountId) ? session.accountId! : undefined;
@@ -130,7 +130,7 @@ function nextOwnAccount(engine: Engine, sessionId: string, modelRef: string, opt
       if (a.kind !== 'subscription' || !a.prefix || a.prefix === prefix) continue;
       // the plan's own id: Antigravity lists claude-opus-5-5-high, not claude-opus-5-5
       const wire = `${a.prefix}/${bareModel(ownModel((a.models ?? []).map((m) => m.id), bare) ?? bare)}`;
-      if (!entryServes(entry, wire)) continue;
+      if (!entryServes(entry, wire) || opts.tried?.includes(`${gw}/${wire}`)) continue;
       return { ref: `${gw}/${wire}`, account: a.id, from: `${name} (${prefix})`, to: `${name} (${a.label})` };
     }
     return undefined;
@@ -402,8 +402,9 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   const session = engine.repos.sessions.get(sessionId);
   let resetAt = err.resetAt ?? (err.retryAfterMs ? Date.now() + err.retryAfterMs : undefined);
   // a lent plan that closed or is full: their own plan first, and its reset, as it is now, when that comes sooner
-  if (session && isShared(modelRef) && session.model === modelRef) {
-    const own = leaveLentPlan(engine, session, tried);
+  if (session && isShared(modelRef)) {
+    // a model picked for one turn: the chat's own model stays as it is
+    const own = session.model === modelRef ? leaveLentPlan(engine, session, tried) : ownPlanFor(engine, session, modelRef, tried);
     if (own) return { fallback: own };
     const mine = ownReset(engine, session);
     if (mine !== undefined) resetAt = Math.min(mine, resetAt ?? mine);
@@ -651,15 +652,28 @@ function ownReset(engine: Engine, session: Session): number | undefined {
   return left.own ? engine.access.plans?.nextReset?.(left.own, left.model, left.prefix) : accountsOf(engine)?.nextReset(left.model, left.prefix);
 }
 
-/** Off a lent plan: the ref it left when that plan has room, else the same model on another plan of their own that does. */
-function leaveLentPlan(engine: Engine, session: Session, tried: readonly string[] = []): string | undefined {
+/** Their own plan for the model of a lent ref: the one the chat left when it has room, else another that does. Never a key. */
+function ownPlanFor(engine: Engine, session: Session, lentRef: string, tried: readonly string[]): string | undefined {
   const member = isMember(session.accountId) ? session.accountId! : undefined;
+  const onPlan = (ref: string): boolean => {
+    try {
+      // a bare id follows the owner's order, which may put an API key first
+      return engine.registryFor(session).resolve(ref).provider === PLAN_PROVIDER;
+    } catch {
+      return false;
+    }
+  };
   const readyFor = (who: string | undefined, model: string) => ((who ? engine.access.plans?.readyAccounts?.(who, model) : accountsOf(engine)?.readyAccounts(model)) ?? []).filter((a) => a.kind === 'subscription');
-  const left = leftPlan(engine, session);
+  const left = session.model === lentRef ? leftPlan(engine, session) : undefined;
   const back = left && readyFor(left.own, left.model).some((a) => !left.prefix || a.prefix === left.prefix) ? [left.ref] : [];
-  const bare = variantBase(splitAccount(parseModelRef(session.model).model).model);
+  const bare = variantBase(splitAccount(parseModelRef(lentRef).model).model);
   const others = readyFor(member, bare).map((a) => `${PLAN_PROVIDER}/${a.prefix ? `${a.prefix}/` : ''}${bareModel(ownModel((a.models ?? []).map((m) => m.id), bare) ?? bare)}`);
-  const to = [...back, ...others].find((ref) => !tried.includes(ref) && (member ? memberCanUse(engine, member, ref) : usable(engine, session, { index: -1, entry: { model: ref }, ref, label: '' })));
+  return [...back, ...others].find((ref) => !tried.includes(ref) && onPlan(ref) && (member ? memberCanUse(engine, member, ref) : usable(engine, session, { index: -1, entry: { model: ref }, ref, label: '' })));
+}
+
+/** A chat off a lent plan, onto its own for good (ownPlanFor). */
+function leaveLentPlan(engine: Engine, session: Session, tried: readonly string[] = []): string | undefined {
+  const to = ownPlanFor(engine, session, session.model, tried);
   if (!to) return undefined;
   const open = lentOpen(engine, session);
   try {

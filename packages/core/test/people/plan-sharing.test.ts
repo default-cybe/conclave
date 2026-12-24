@@ -5,7 +5,9 @@
  *
  *   bun test packages/core/test/people/plan-sharing.test.ts
  */
-import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
+import { accountsOf } from '../../src/accounts/attached';
+import { modelPin } from '../../src/session/model-pin';
 import { isShared, type LentPlan, type MemberPlanEntry, type MemberPlans } from '../../src/people/plans';
 import { tierCandidates } from '../../src/limits/overflow';
 import { ProviderError } from '../../src/providers/types';
@@ -174,6 +176,51 @@ test('the lent plan closed: his own plan at once when it has room, else parked u
   const d = await start();
   ownerLends = { [nihir]: [lent('mine', false)] };
   expect(await limitHit(d, on, closedError(), [on])).toEqual({});
+});
+
+test('a lent plan that is shut: Same model for all work keeps its model, and a one-turn pick goes to his own plan without moving the chat', async () => {
+  const on = `shared-owner/mine/${MODEL}`;
+  const pinned = await t.engine.createSession({ agent: 'coder', model: on, chat: { sameModel: true } } as never, nihir);
+  const other = await t.engine.createSession({ agent: 'coder', model: `cliproxy/${MODEL}` } as never, nihir);
+  ownerLends = { [nihir]: [lent('mine', false)] };
+  settle();
+  expect(modelPin(t.engine, t.engine.getSession(pinned.id)!)).toBe(on);
+  ready = [{ id: 'his', kind: 'subscription', prefix: 'his' }];
+  expect(await limitHit(other.id, on, closedError(), [on])).toEqual({ fallback: `cliproxy/his/${MODEL}` });
+  expect(t.engine.getSession(other.id)!.model).toBe(`cliproxy/${MODEL}`);
+});
+
+test("the owner's chat never leaves a lent plan for an API key", async () => {
+  const on = `shared-${nihir}/his/${MODEL}`;
+  const s = await t.engine.createSession({ agent: 'coder', model: on } as never);
+  const accounts = accountsOf(t.engine)!;
+  const plan = spyOn(accounts, 'readyAccounts').mockReturnValue([{ id: 'plain', kind: 'subscription' }] as never);
+  // the saved order sends the bare id to the key
+  const order = spyOn(accounts, 'providersFor').mockReturnValue(['mock', 'cliproxy']);
+  try {
+    nihirLends = { owner: [lent('his', false)] };
+    settle();
+    expect(t.engine.registryFor(t.engine.getSession(s.id)!).resolve(`cliproxy/${MODEL}`).provider).toBe('mock');
+    expect(await limitHit(s.id, on, closedError(), [on])).toEqual({});
+    order.mockReturnValue(['cliproxy', 'mock']);
+    expect(await limitHit(s.id, on, closedError(), [on])).toEqual({ fallback: `cliproxy/${MODEL}` });
+  } finally {
+    plan.mockRestore();
+    order.mockRestore();
+  }
+});
+
+test('two plans of his own that both say 429 while they read as ready are tried once each', async () => {
+  const keep = entry;
+  entry = { ...entry, config: { ...entry.config, models: [MODEL, `his/${MODEL}`, `hers/${MODEL}`] } } as MemberPlanEntry;
+  ownerLends = {};
+  ready = [{ id: 'his', kind: 'subscription', prefix: 'his' }, { id: 'hers', kind: 'subscription', prefix: 'hers' }];
+  settle();
+  const from = `cliproxy/his/${MODEL}`;
+  const s = await t.engine.createSession({ agent: 'coder', model: from } as never, nihir);
+  expect(nextAccount(t.engine, s.id, from, { tried: [from] })?.ref).toBe(`cliproxy/hers/${MODEL}`);
+  expect(nextAccount(t.engine, s.id, `cliproxy/hers/${MODEL}`, { tried: [from, `cliproxy/hers/${MODEL}`] })).toBeUndefined();
+  entry = keep;
 });
 
 test('a tier word never picks a lent plan, and a provider the owner named shared-... is just a provider', async () => {
