@@ -5,9 +5,10 @@ description: "Security mode: tests one attack family on a live in-scope app unde
   returns what it tested, clean results included, and leads for the validator."
 subagent: true
 group: security
-model: cliproxy/claude-opus-5-5
+model: cliproxy/claude-opus-latest
 fallback:
-  - zai/glm-5.3
+  - cliproxy/claude-sonnet-latest
+  - zai/glm-latest
 tools:
   - Read
   - Grep

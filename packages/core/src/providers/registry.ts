@@ -304,6 +304,13 @@ export class ProviderRegistry {
     return !!entry && normalizeModelId(entry.id) === n;
   }
 
+  /** Model ids a provider offers, without asking it: its models list and its last listing, less the ones no plan can run. */
+  offered(providerId: string): string[] {
+    const cfg = this.providerConfigs()[providerId];
+    const ids = new Set([...(cfg?.models ?? []), ...(this.listings.get(providerId)?.models ?? []).map((m) => m.id)]);
+    return [...ids].filter((id) => !cfg?.modelMeta?.[id]?.unavailable);
+  }
+
   /** A registry on other keys (a member's), with the same config, options and account order. */
   withKeys(keys: { apiKey: (providerId: string) => string | undefined; allowed: (providerId: string) => boolean; overlay?: RegistryOverlay }): ProviderRegistry {
     const r = new ProviderRegistry(this.config, { ...this.opts, ...keys });

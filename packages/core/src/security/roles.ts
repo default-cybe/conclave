@@ -13,12 +13,19 @@
  * does 1, 2 and 5 as for any agent. A member routes only to models their
  * account may use: the owner's table is not theirs, and a profile model they
  * cannot use drops out, so they land on their own chat model.
+ *
+ * A "newest" ref ("cliproxy/claude-opus-latest", providers/model-id.ts
+ * newestOf) becomes the newest version the provider offers when the role
+ * starts, then the one before it, for a new model that answers 404. The
+ * session keeps the version it started on.
  */
 import type { ConclaveConfig } from '../config/schema';
 import type { AgentDef } from '../extensions/types';
 import type { Engine } from '../engine/engine';
 import { isMember } from '../people/context';
 import { memberCanUse } from '../session/member-fallbacks';
+import { newestOf } from '../providers/model-id';
+import { retiredAlias } from '../providers/access-programs';
 
 export interface RoleRoute {
   model?: string;
@@ -28,13 +35,26 @@ export interface RoleRoute {
 /** What roleDef needs from the engine. */
 export interface RoleHost {
   config: { get(): ConclaveConfig };
+  providers?: { offered?(providerId: string): string[] };
+}
+
+/** A role's models with each "newest" ref replaced by the two newest versions offered; one that matches nothing drops out. */
+export function roleModels(host: RoleHost, refs: Array<string | undefined>): string[] {
+  const out = refs.flatMap((ref) => {
+    // the Daybreak aliases end in -latest too, and name a model
+    if (!ref || retiredAlias(ref)) return ref ? [ref] : [];
+    const provider = ref.slice(0, ref.indexOf('/'));
+    const ids = host.providers?.offered?.(provider) ?? host.config.get().providers?.[provider]?.models ?? [];
+    return newestOf(ref, ids)?.slice(0, 2) ?? [ref];
+  });
+  return [...new Set(out)];
 }
 
 /** The def with the Roles table folded in. Only grouped security roles change. `canUse` is set for a member's account. */
 export function roleDef<T extends Pick<AgentDef, 'name' | 'group' | 'model' | 'fallback'>>(host: RoleHost, def: T, canUse?: (ref: string) => boolean): T {
   if (def.group !== 'security') return def;
   const row = canUse ? undefined : host.config.get().security?.roles?.[def.name];
-  const list = [row?.model, ...(row?.fallback ?? []), def.model, ...(def.fallback ?? [])].filter((m, i, all): m is string => !!m && all.indexOf(m) === i);
+  const list = roleModels(host, [row?.model, ...(row?.fallback ?? []), def.model, ...(def.fallback ?? [])]);
   const mine = canUse ? list.filter((m) => m.includes('/') && canUse(m)) : list;
   // a member with none of the role's models usable: no model, so subagentModel takes the parent's (their own chat model)
   return { ...def, model: mine[0], fallback: mine.slice(1) };

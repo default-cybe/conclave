@@ -6,9 +6,9 @@ description: "Security mode, C and C++ only: writes seed corpora and a libFuzzer
   with their sanitizer reports."
 subagent: true
 group: security
-model: zai/glm-5.3
+model: zai/glm-latest
 fallback:
-  - cliproxy/claude-opus-5-5
+  - cliproxy/claude-opus-latest
 tools:
   - Read
   - Grep

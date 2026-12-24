@@ -5,9 +5,10 @@ description: "Security mode: pairs confirmed and partial ledger primitives into
   is enough. Reads the ledger only; the validator proves a chain end to end."
 subagent: true
 group: security
-model: cliproxy/claude-opus-5-5
+model: cliproxy/claude-mythos-latest
 fallback:
-  - zai/glm-5.3
+  - cliproxy/claude-opus-latest
+  - zai/glm-latest
 tools:
   - Read
   - Grep

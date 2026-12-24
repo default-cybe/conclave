@@ -70,6 +70,8 @@ export interface AgentDef {
    * recently (extensions/agent-model.ts subagentModel). Then the parent's model.
    */
   fallback?: string[];
+  /** GET /api/agents only, on a security role: its model and fallback with "newest" refs as the versions they mean now. Never saved. */
+  resolved?: string[];
   /** Show in the main agent picker. */
   primary?: boolean;
   /** Treat this agent's inputs as untrusted (email, web): no shell, no file writes. */

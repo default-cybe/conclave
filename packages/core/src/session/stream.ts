@@ -282,7 +282,7 @@ async function streamCall(
   const toPlanWire = (): { label: string; account: string } | undefined => {
     // a member never gets one of the owner's plans by name
     if (member || target.pin || !accounts || resolved.provider !== accounts.gateway) return undefined;
-    const p = accounts.planWire(base, triedPlans);
+    const p = accounts.planWire(base, triedPlans, !!session?.chat?.security);
     if (!p) return undefined;
     planAccount = p.account;
     for (const id of p.covers) triedPlans.add(id);

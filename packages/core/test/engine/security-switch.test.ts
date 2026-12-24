@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { startTestEngine } from './harness';
 import { noHarnesses, runScript } from '../workflows/helpers';
 import { subagentModel } from '../../src/extensions/agent-model';
-import { roleDef, rolesProblem } from '../../src/security/roles';
+import { roleDef, roleModels, rolesProblem } from '../../src/security/roles';
 import { guardAnchor } from '../../src/session/scope-guard';
 import { ensureHuntFolder } from '../../src/security/workspace';
 import { parseScope } from '../../src/security/scope';
@@ -19,7 +19,7 @@ const role = { name: 'sec-hunter', group: 'security' as const, model: 'cliproxy/
 
 describe('Security role routing (SECURITY-MODE.md 1.4)', () => {
   const host = (roles: Record<string, { model?: string; fallback?: string[] }> = {}, bad: string[] = []) =>
-    ({ config: { get: () => ({ providers: {}, security: { roles } }) as unknown as ConclaveConfig }, isUsable: (m: string) => !bad.includes(m) }) as Parameters<typeof subagentModel>[0];
+    ({ config: { get: () => ({ providers: {}, security: { roles } }) as unknown as ConclaveConfig }, isUsable: (m: string) => !bad.includes(m) }) as Parameters<typeof subagentModel>[0] & Parameters<typeof roleDef>[0];
   const pick = (h: ReturnType<typeof host>, opts: { named?: string; pin?: string } = {}) => {
     const d = roleDef(h, role);
     return subagentModel(h, opts.named, d.model, 'parent/model', opts.pin, d.fallback);
@@ -53,6 +53,21 @@ describe('Security role routing (SECURITY-MODE.md 1.4)', () => {
   test('agents outside the security group are untouched', () => {
     const coder = { name: 'coder', model: 'fast' };
     expect(roleDef(host({ coder: { model: 'x/y' } }), coder)).toBe(coder);
+  });
+  test('a "newest" model is the highest version offered now, then the one before it; other names stay as they are', () => {
+    const cliproxy = ['claude-opus-4-5-20251101', 'claude-opus-4-20250514', 'claude-opus-5', 'claude-opus-5-5', 'claude-opus-5-6', 'claude-opus-5-9-high', 'claude-3-7-sonnet-20250219', 'claude-sonnet-5-6', 'gpt-6-astra', 'gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-6.4-sol', 'neu/claude-opus-5-7'];
+    const zai = ['glm-4.7', 'glm-5.4', 'glm-5.3', 'glm-5.9-flash', 'glm-4.5-air'];
+    const h = (offer: Record<string, string[]>) => ({ config: { get: () => ({ providers: {} }) as unknown as ConclaveConfig }, providers: { offered: (p: string) => offer[p] ?? [] } });
+    const now = h({ cliproxy, zai });
+    expect(roleModels(now, ['cliproxy/claude-opus-latest'])).toEqual(['cliproxy/claude-opus-5-6', 'cliproxy/claude-opus-5-5']);
+    expect(roleModels(now, ['cliproxy/claude-sonnet-latest'])).toEqual(['cliproxy/claude-sonnet-5-6', 'cliproxy/claude-3-7-sonnet-20250219']);
+    expect(roleModels(now, ['cliproxy/gpt-astra-latest', 'zai/glm-latest'])).toEqual(['cliproxy/gpt-6.3-astra', 'cliproxy/gpt-6.2-astra', 'zai/glm-5.4', 'zai/glm-5.3']);
+    expect(roleModels(now, ['cliproxy/neu/claude-opus-latest'])).toEqual(['cliproxy/neu/claude-opus-5-7']);
+    // a new version needs no change here; 5.10 is newer than 5.9
+    expect(roleModels(h({ cliproxy: [...cliproxy, 'claude-opus-5-9', 'claude-opus-5-10'] }), ['cliproxy/claude-opus-latest'])[0]).toBe('cliproxy/claude-opus-5-10');
+    // a family nobody offers drops out; a model's own name, Daybreak and an id that ends in -latest stay
+    const named = ['cliproxy/claude-opus-5-5', 'cliproxy/personal-gpt/gpt-daybreak-blue-latest', 'x/chat-latest'];
+    expect(roleModels(h({ x: ['chat-latest'] }), ['cliproxy/claude-opus-latest', ...named, undefined])).toEqual(named);
   });
   test('rolesProblem checks the patch', () => {
     expect(rolesProblem({ 'sec-hunter': { model: 'zai/glm-5.3', fallback: ['cliproxy/claude-opus-5-5'] } })).toBeUndefined();

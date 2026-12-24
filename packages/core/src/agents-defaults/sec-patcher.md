@@ -5,9 +5,10 @@ description: "Security mode, optional: patches one confirmed finding at the plac
   PoV and the project's tests. Returns the diff and both results."
 subagent: true
 group: security
-model: cliproxy/claude-opus-5-5
+model: cliproxy/claude-opus-latest
 fallback:
-  - zai/glm-5.3
+  - cliproxy/gpt-astra-latest
+  - zai/glm-latest
 tools:
   - Read
   - Grep

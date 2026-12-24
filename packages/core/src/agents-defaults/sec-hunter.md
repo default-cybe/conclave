@@ -6,9 +6,10 @@ description: "Security mode: one hunt route on one lane. Reads the recon brief a
   workflow started."
 subagent: true
 group: security
-model: cliproxy/claude-opus-5-5
+model: cliproxy/claude-opus-latest
 fallback:
-  - zai/glm-5.3
+  - cliproxy/gpt-astra-latest
+  - zai/glm-latest
 tools:
   - Read
   - Grep

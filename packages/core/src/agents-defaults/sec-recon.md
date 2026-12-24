@@ -6,9 +6,10 @@ description: "Security mode: maps one in-scope target before the hunt. Routes, t
   new traffic to the target."
 subagent: true
 group: security
-model: zai/glm-5.3
+model: zai/glm-latest
 fallback:
-  - cliproxy/claude-opus-5-5
+  - cliproxy/claude-sonnet-latest
+  - cliproxy/claude-opus-latest
 tools:
   - Read
   - Grep

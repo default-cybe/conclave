@@ -23,7 +23,11 @@ export function useRouting(session: Session): (lane: Lane) => string {
   return (lane) => {
     if (session.chat?.sameModel) return `all roles: ${modelName(session.model)}`;
     const roster = LANES.find((l) => l.value === lane)?.roles ?? [];
-    return roster.map((r) => `${r.replace(/^sec-/, '')} ${modelName(roles?.[r]?.model || agents.find((a) => a.name === r)?.model || session.model)}`).join(' · ');
+    const own = (r: string) => {
+      const a = agents.find((x) => x.name === r);
+      return a?.resolved?.[0] ?? a?.model;
+    };
+    return roster.map((r) => `${r.replace(/^sec-/, '')} ${modelName(roles?.[r]?.model || own(r) || session.model)}`).join(' · ');
   };
 }
 
