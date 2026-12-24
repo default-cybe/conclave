@@ -347,8 +347,8 @@ export class WorkflowService {
     }
     const untrusted = session.meta?.untrusted === true || !!this.engine.agentFor(session).untrusted;
     if (depth > 0 || untrusted || session.kind === 'chat') return tools.some((t) => t.name === 'Workflow') ? tools.filter((t) => t.name !== 'Workflow') : undefined;
-    // Ultra turns the Workflow tool on even for an agent whose tool list leaves it out
-    if (session.ultra && !tools.some((t) => t.name === 'Workflow')) {
+    // Ultra turns the Workflow tool on even for an agent whose tool list leaves it out, but not over Hunt in chat
+    if (session.ultra && !session.chat?.huntInChat && !tools.some((t) => t.name === 'Workflow')) {
       const wfTool = toolByName('Workflow');
       if (wfTool) return [...tools, wfTool];
     }

@@ -831,7 +831,10 @@ on('PATCH', '/api/sessions/:id', ({ params, body }) => {
   }
   if (patch.chat) patch.chat = { ...(was?.chat ?? {}), ...patch.chat, ...(patch.chat.thinking === null ? { thinking: undefined } : {}) };
   if (patch.chat?.security === false) delete patch.chat.security;
-  if (patch.chat && !patch.chat.security) delete patch.chat.autoApproveUnlisted;
+  if (patch.chat && !patch.chat.security) {
+    delete patch.chat.autoApproveUnlisted;
+    delete patch.chat.huntInChat;
+  }
   return patchSession(params[0], patch) ?? notFound();
 });
 on('DELETE', '/api/sessions/:id', ({ params }) => {

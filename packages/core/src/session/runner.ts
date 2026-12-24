@@ -1954,7 +1954,7 @@ export class SessionRunner {
    */
   private async systemFor(session: Session, agent: AgentDef, modelRef: string, mode: SessionMode, toolNames: string[]): Promise<SystemBlock[]> {
     const engine = this.engine;
-    const key = JSON.stringify([agent.name, agent.prompt, modelRef, mode, session.cwd, session.device, session.kind ?? '', !!session.ultra, !!session.meta?.workflow, toolNames.includes('Skill'), toolNames.includes('ShowSurface'), TOOL_NOTE_TOOLS.filter((t) => toolNames.includes(t))]);
+    const key = JSON.stringify([agent.name, agent.prompt, modelRef, mode, session.cwd, session.device, session.kind ?? '', !!session.ultra, !!session.chat?.huntInChat, !!session.meta?.workflow, toolNames.includes('Skill'), toolNames.includes('ShowSurface'), TOOL_NOTE_TOOLS.filter((t) => toolNames.includes(t))]);
     const snap = this.prompt;
     let fresh: PromptParts | undefined;
     if (snap && !this.promptStale && snap.key === key && profileHolds(snap.parts.profile, engine.profileFor(session, agent))) {

@@ -107,6 +107,8 @@ export interface Picks {
   /** Cyber access for a ChatGPT plan model, sent as chat.cyber where the model takes it; unset sends nothing. */
   cyber?: CyberProgram;
   ultra?: boolean;
+  /** Security: the hunt runs in the chat, without the hunt workflow (chat.huntInChat). */
+  huntInChat?: boolean;
   /** Code from GitHub (docs/DESIGN.md 30): owner/name, and the branch to start from (unset: the default branch). */
   repo?: string;
   base?: string;
@@ -130,7 +132,7 @@ export function readPicks(kind?: SessionKind): Picks {
     const old = raw.v !== PICKS_VERSION;
     const device = old ? (cwd === undefined ? str(raw.device) : undefined) : str(raw.device);
     const cwdDevice = old ? (cwd !== undefined ? str(raw.device) : undefined) : str(raw.cwdDevice);
-    return { agent: str(raw.agent), model: str(raw.model), assistantModel: str(raw.assistantModel), device, cwd, cwdDevice, permissionMode: mode, thinking, cyber: isCyberProgram(raw.cyber) ? raw.cyber : undefined, ultra: raw.ultra === true || undefined, repo: str(raw.repo), base: str(raw.base), worktree: raw.worktree === true || undefined };
+    return { agent: str(raw.agent), model: str(raw.model), assistantModel: str(raw.assistantModel), device, cwd, cwdDevice, permissionMode: mode, thinking, cyber: isCyberProgram(raw.cyber) ? raw.cyber : undefined, ultra: raw.ultra === true || undefined, huntInChat: raw.huntInChat === true || undefined, repo: str(raw.repo), base: str(raw.base), worktree: raw.worktree === true || undefined };
   } catch {
     return {};
   }

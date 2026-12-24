@@ -233,7 +233,7 @@ export function useSessionTarget(kind: SessionKind = 'code'): ComposerTarget {
         return true;
       }
       // a hunt starts with the Security switch on: the hub loads the security agent and makes the hunt folder
-      const chat = { ...(thinking ? { thinking } : {}), ...(picks.cyber ? { cyber: picks.cyber } : {}), ...(priv.memory !== 'save' ? memoryChat(priv.memory) : {}), ...(hunt ? { security: true } : {}), ...(sameModel ? { sameModel: true } : {}) };
+      const chat = { ...(thinking ? { thinking } : {}), ...(picks.cyber ? { cyber: picks.cyber } : {}), ...(priv.memory !== 'save' ? memoryChat(priv.memory) : {}), ...(hunt ? { security: true, ...(picks.huntInChat ? { huntInChat: true } : {}) } : {}), ...(sameModel ? { sameModel: true } : {}) };
       const common = {
         agent: setup.agent,
         model: setup.model,
@@ -331,7 +331,7 @@ export function useSessionTarget(kind: SessionKind = 'code'): ComposerTarget {
       style={{ mode, onMode: setMode, ultra: !!picks.ultra, onUltra: (on) => update({ ...picks, ultra: on || undefined }) }}
       agent={hunt ? undefined : { value: setup.agent, agents: [{ name: CODE_AGENT, description: 'The default. Hands work to its subagents itself' }, ...customs.filter((a) => a.name !== CODE_AGENT)], onChange: pickAgent }}
       memory={priv.incognito ? undefined : { value: priv.memory, onChange: setMemory }}
-      turn={{ model: setup.model, cyber: picks.cyber, onCyber: pickCyber, sameModel, onSameModel: setSameModel }}
+      turn={{ model: setup.model, cyber: picks.cyber, onCyber: pickCyber, sameModel, onSameModel: setSameModel, security: hunt, huntInChat: !!picks.huntInChat, onHuntInChat: (on) => update({ ...picks, huntInChat: on || undefined }) }}
     />
   );
 

@@ -312,6 +312,8 @@ export interface ChatSettings {
    * scope.yaml does not list, here and in every session below. Only the owner sets it, only with security on. Off when unset.
    */
   autoApproveUnlisted?: boolean;
+  /** Hunt in chat: a Security session without the Workflow tool, so no hunt workflow and no recon pass; the agent works from the catalogues (session/prompt.ts huntInChatNote). Only with security on. Off when unset. */
+  huntInChat?: boolean;
 }
 
 export interface SessionStats {
