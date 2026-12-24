@@ -255,14 +255,14 @@ describe('a plan that lists only a variant', () => {
       expect(await run()).toEqual(['two/claude-sonnet-5-5']);
       refused = new Set(['two/claude-sonnet-5-5']);
       expect(await run()).toEqual(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
-      // a key between the two plans still comes after both, as with the bare id
-      accountsOf(engine)!.setOrder({ vendor: 'anthropic', match: 'claude-sonnet-5-5', order: ['claude-two', 'api-anthropic', 'claude-one'] });
+      // a key after both plans waits for both; one the owner put between them has its turn there
       const paid = apiCalls;
-      expect(await run()).toEqual(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
-      expect(apiCalls).toBe(paid);
       refused = new Set(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
       expect(await run()).toEqual(['two/claude-sonnet-5-5', 'claude-sonnet-5-5']);
       expect(apiCalls).toBe(paid + 1);
+      accountsOf(engine)!.setOrder({ vendor: 'anthropic', match: 'claude-sonnet-5-5', order: ['claude-two', 'api-anthropic', 'claude-one'] });
+      expect(await run()).toEqual(['two/claude-sonnet-5-5']);
+      expect(apiCalls).toBe(paid + 2);
       // a Daybreak call does not name a plan that needs its hardware key; other calls do
       accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() + 1, credentials: [claude('claude-one.json'), { ...approved, hardwareKey: true }] });
       const wire = (daybreak: boolean) => accountsOf(engine)!.planWire('claude-sonnet-5-5', new Set(), true, daybreak)?.wire;

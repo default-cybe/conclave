@@ -617,19 +617,10 @@ export class AccountsService {
     const bareReaches = (a: Acct) => a.cfg.kind === 'subscription' && a.provider === gw && (a.cfg.vendor === vendor ? reaches(this.view(a, now, model), model) : this.lists(a, model, true));
     const { ready } = this.ranked(model);
     const marked = approvedFirst ? ready.filter((a) => a.cfg.refusal && a.cfg.kind === 'subscription' && a.provider === gw && a.facts?.prefix && !(daybreak && a.facts.hardwareKey)) : [];
-    let pastKey = false;
     for (const a of [...marked, ...ready]) {
       if (tried.has(a.cfg.id)) continue;
-      if (a.cfg.kind !== 'subscription' || a.provider !== gw) {
-        // the owner's order puts a key here: the key's turn comes first. A marked plan before it went out by its own
-        // name; its bare id would have reached the other plans too, so those still go before the key
-        const order = this.forVendor(vendor, model);
-        const before = order.slice(0, order.findIndex((x) => x.cfg.id === a.cfg.id));
-        if (!approvedFirst || !before.some((x) => x.cfg.refusal && tried.has(x.cfg.id) && bareReaches(x))) return undefined;
-        pastKey = true;
-        continue;
-      }
-      if (pastKey && !bareReaches(a)) continue;
+      // the owner's order puts a key here: the key's turn comes first
+      if (a.cfg.kind !== 'subscription' || a.provider !== gw) return undefined;
       const label = this.label(a, all);
       if (bareReaches(a)) {
         // a plan that cannot run it still has it in CLIProxyAPI's shared list: name this plan, so the bare id is not sent there
