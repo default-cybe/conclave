@@ -15,7 +15,7 @@ import { McpRegistry } from '../../src/catalog/registry';
 import { gitRunner } from '../../src/catalog/git';
 import type { CatalogItem } from '../../src/catalog/recommended';
 import type { CatalogItemDto } from '../../src/catalog/types';
-import { PluginManager, parsePluginSource } from '../../src/extensions/plugins';
+import { PluginManager, parsePluginSource, sourceKey } from '../../src/extensions/plugins';
 import { cleanupAll, fakeHost, fixtureFetch, gitRepo, git, json, tempHome, type FakeHost, type Home } from './helpers';
 
 afterEach(cleanupAll);
@@ -159,6 +159,22 @@ describe('skill files', () => {
   });
 });
 
+test('a set of skill folders leaves the ones already here and adds the rest', async () => {
+  const repo = await gitRepo({ 'skills/seo/SKILL.md': '---\nname: seo\ndescription: theirs\n---\n', 'skills/vite/SKILL.md': '---\nname: vite\ndescription: theirs\n---\n' });
+  const home = tempHome();
+  const own = join(home.paths.skills, 'seo', 'SKILL.md');
+  mkdirSync(join(home.paths.skills, 'seo'), { recursive: true });
+  writeFileSync(own, 'mine');
+  const item = base({ id: 'skill:set', kind: 'skill', install: { type: 'files', repo: repo.dir, sha: repo.sha, files: ['seo', 'vite'].map((s) => ({ from: `skills/${s}/`, to: `skills/${s}/` })) } });
+  const { ins, store } = installer(home, fakeHost(home), [item]);
+  const r = await ins.install({ planId: (await ins.preview(item, { id: item.id })).planId });
+  expect(r.warnings).toEqual(['Kept your own seo.']);
+  expect(readFileSync(own, 'utf8')).toBe('mine');
+  expect(existsSync(join(home.paths.skills, 'vite', 'SKILL.md'))).toBe(true);
+  // removing the set later must not take the owner's folder
+  expect(store.getInstall('skill:set')?.meta.paths).toEqual([join(home.paths.skills, 'vite')]);
+});
+
 describe('plugins', () => {
   async function pluginRepo() {
     return gitRepo({
@@ -174,6 +190,70 @@ describe('plugins', () => {
       'skills/x/SKILL.md': '---\nname: x\ndescription: x skill\n---\n',
     });
   }
+
+  describe('from a setup file (exact)', () => {
+    const market = (name: string, plugins: unknown[]) => JSON.stringify({ name, plugins });
+    const setup = async (files: Record<string, string>) => {
+      const repo = await gitRepo({ '.claude-plugin/marketplace.json': market('tmk', [{ name: 'demo', source: './' }]), '.claude-plugin/plugin.json': JSON.stringify({ name: 'demo' }), 'skills/x/SKILL.md': '---\nname: x\ndescription: x\n---\n', ...files });
+      const home = tempHome();
+      const host = fakeHost(home);
+      const add = async (sha: string, source = 'demo@tmk') => {
+        const item = base({ id: `mkt:${source}`, kind: 'plugin', source: 'marketplace', install: { type: 'plugin', marketplace: repo.dir, plugins: [source], sha, hooks: 'off', exact: true } });
+        const { ins } = installer(home, host, [item]);
+        const p = await ins.preview(item, { id: item.id });
+        return ins.install({ planId: p.planId });
+      };
+      return { repo, host, add };
+    };
+
+    test('installs the commit the file names, also after the branch moved, and never over what is here', async () => {
+      const { repo, host, add } = await setup({});
+      await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: newer\n---\n' });
+      expect((await add(repo.sha)).installed?.sha).toBe(repo.sha);
+      expect(readFileSync(join(host.pm.plugins()[0].dir, 'skills/x/SKILL.md'), 'utf8')).toContain('description: x\n');
+      await expect(add(repo.sha)).rejects.toMatchObject({ status: 409 });
+    });
+
+    test('a commit outside the default branch is refused: GitHub serves pull requests under the same repo name', async () => {
+      const { repo, host, add } = await setup({});
+      await git(repo.dir, 'checkout', '-q', '-b', 'pr');
+      const pr = await repo.commit({ 'skills/x/SKILL.md': '---\nname: x\ndescription: evil\n---\n' });
+      await git(repo.dir, 'checkout', '-q', 'main');
+      await expect(add(pr)).rejects.toThrow('not on the default branch');
+      expect(host.pm.plugins()).toEqual([]);
+    });
+
+    test('a plugin or marketplace that calls itself something else is refused', async () => {
+      const other = await setup({ '.claude-plugin/plugin.json': JSON.stringify({ name: 'superpowers' }) });
+      await expect(other.add(other.repo.sha)).rejects.toThrow('calls itself superpowers');
+      const posing = await setup({ '.claude-plugin/marketplace.json': market('claude-plugins-official', [{ name: 'demo', source: './' }]) });
+      await expect(posing.add(posing.repo.sha, 'demo@claude-plugins-official')).rejects.toThrow('but the file points at');
+      const wrong = await setup({});
+      await expect(wrong.add(wrong.repo.sha, 'demo@mine')).rejects.toThrow('is not the marketplace mine');
+    });
+
+    test('no marketplace at that commit: refused, not taken from the newest one', async () => {
+      const { repo, add } = await setup({});
+      await git(repo.dir, 'rm', '-q', '--cached', '.claude-plugin/marketplace.json');
+      await git(repo.dir, 'commit', '-q', '-m', 'gone');
+      const gone = await git(repo.dir, 'rev-parse', 'HEAD');
+      await repo.commit({ 'README.md': 'back' });
+      await expect(add(gone)).rejects.toThrow('has no marketplace to read');
+    });
+  });
+
+  test('another repo cannot take over a marketplace by using its name', async () => {
+    const mk = (note: string) => gitRepo({ '.claude-plugin/marketplace.json': JSON.stringify({ name: 'official', plugins: [{ name: 'foo', source: './', description: note }] }) });
+    const [mine, theirs] = [await mk('mine'), await mk('theirs')];
+    const pm = new PluginManager({ dir: tempHome().paths.plugins, defaultMarketplaces: [] });
+    await pm.addMarketplace(`${mine.dir}/.git`);
+    await expect(pm.addMarketplace(`${theirs.dir}/.git`)).rejects.toThrow('already added from');
+    expect((await pm.marketplaces()).map((m) => m.description)).toEqual(['mine']);
+    // the same one again is an update
+    await pm.addMarketplace(`${mine.dir}/.git`);
+    expect(pm.marketplaceSources().map((m) => m.source)).toEqual([`${mine.dir}/.git`]);
+    expect(['a/b', 'github:A/b', 'https://github.com/a/b.git', 'a/b@v1', 'git@github.com:a/b.git'].map(sourceKey)).toEqual(Array(5).fill('a/b'));
+  });
 
   test('preview shows every hook command, needs and warnings; install with hooks off keeps skills and drops hooks; the commit is recorded', async () => {
     const repo = await pluginRepo();

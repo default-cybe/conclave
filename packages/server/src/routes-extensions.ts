@@ -74,6 +74,9 @@ export function registerExtensionRoutes(app: Hono<HonoEnv>, ctx: ServerContext, 
     const input = { name: requireString(body.name, 'name'), description: requireString(body.description, 'description'), body: requireString(body.body, 'body') };
     const no = engine.diskRefusal(accountOf(c), Buffer.byteLength(input.body));
     if (no) throw new HttpError(413, no);
+    // a learned skill would hide a built-in or installed one of the same name (as in tools/skill-manage.ts)
+    const have = engine.skillNamed(input.name, undefined, accountOf(c));
+    if (have?.name === input.name) throw new HttpError(409, `A skill named ${input.name} is already here.`);
     const s = learnedCall(() => learned(c).create(input));
     await engine.extensions.reload();
     audit(c, 'skill.learned.create', input.name);

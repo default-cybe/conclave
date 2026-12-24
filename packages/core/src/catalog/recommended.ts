@@ -158,6 +158,8 @@ export interface PluginInstall {
   sha?: string;
   /** Default for the preview's "Hooks" switch. Off installs skills, commands and agents only. */
   hooks?: 'on' | 'off';
+  /** From a setup file: only at `sha` on the default branch, only under the name and marketplace it gives, never over a plugin that is here. */
+  exact?: true;
 }
 
 export interface FilesInstall {
@@ -1525,12 +1527,12 @@ export const RECOMMENDED: CatalogItem[] = [
     license: 'MIT',
     updatedAt: '2026-10-20',
     install: { type: 'plugin', marketplace: 'affaan-m/ECC', plugins: ['ecc@ecc'], sha: PINS.ecc, hooks: 'off' },
-    touches: ['files', 'shell'],
+    touches: ['files', 'shell', 'hub-code'],
     recommended: false,
     source: 'recommended',
     verified: true,
     fit: 'The widest skill set in the list, for a hub that does many kinds of work.',
-    risk: 'Large: most of its skills show by name only in the prompt, so agents find them by search.',
+    risk: 'Large: most of its skills show by name only in the prompt, so agents find them by search. It also starts an MCP server, chrome-devtools-mcp, through npx on the hub.',
     warnings: ['Its hooks start off. On, they run on every tool call and one refuses the first edit of each file until the agent explains it.'],
     overlaps: ['skill:ecc-web', 'plugin:superpowers', 'plugin:mattpocock-skills'],
   },

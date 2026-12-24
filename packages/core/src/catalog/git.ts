@@ -143,6 +143,22 @@ export async function fetchCommit(git: GitRun, url: string, sha: string, dest: s
   if (head !== sha) throw new Error(`fetched ${head.slice(0, 7)}, wanted ${sha.slice(0, 7)}`);
 }
 
+/**
+ * Whether a commit is in the history of the remote's default branch. GitHub
+ * also serves the commits of pull requests and forks under the parent repo's
+ * name, so being fetched from owner/repo does not make a commit the owner's.
+ * Clones the commits only (no trees, no files) into `dest` and removes it.
+ */
+export async function onDefaultBranch(git: GitRun, url: string, sha: string, dest: string): Promise<boolean> {
+  try {
+    const r = await git(['clone', '-q', '--bare', '--single-branch', '--no-tags', '--filter=tree:0', '--', url, dest], { timeoutMs: 300_000 });
+    if (r.code !== 0) throw new Error(`git clone failed: ${r.stderr.trim() || `exit ${r.code}`}`);
+    return (await git(['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: dest })).code === 0;
+  } finally {
+    rmSync(dest, { recursive: true, force: true });
+  }
+}
+
 export interface TreeEntry {
   path: string;
   /** 100644, 100755, 120000 (symlink), 160000 (submodule). */

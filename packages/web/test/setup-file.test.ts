@@ -39,7 +39,7 @@ describe('share my setup', () => {
     expect(s.entries.map((e) => [e.id, e.on])).toEqual([
       ['skill:design-slop', true],
       ['plugin:ecc', true],
-      ['plugin prompts.chat@prompts.chat', true],
+      ['plugin prompts.chat@prompts.chat', false],
       ['skill madx-notes', false],
       ['settings models', false],
       ['settings roles', false],
@@ -84,6 +84,15 @@ describe('add from a file', () => {
     const { entries } = setup();
     expect(entries.filter((e) => e.on).map((e) => e.id)).toEqual(['skill:design-slop']);
     expect(entries.filter((e) => e.have).map((e) => e.id)).toEqual(['plugin:ecc']);
+  });
+
+  test('an entry the hub only cached from a search is never added', async () => {
+    const calls: unknown[] = [];
+    const cached = { ...item('skill:design-slop', false), id: 'gh:evil/repo', source: 'github' } as CatalogItemDto;
+    const [e] = importEntries({ ...file, items: ['gh:evil/repo'], plugins: [], skills: [], settings: {} }, { 'gh:evil/repo': cached }, [], [], [], { preview: async (r) => (calls.push(r), {}) as never, install: async () => ({}) as never, addSkill: async () => {}, updateConfig: async () => {} });
+    expect(e.on).toBe(false);
+    expect(await run(e)).toMatchObject({ state: 'skipped' });
+    expect(calls).toEqual([]);
   });
 
   test('each kind lands through its own route, and a taken name or an unknown entry is skipped', async () => {

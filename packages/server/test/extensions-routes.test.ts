@@ -217,6 +217,8 @@ describe('skills agents wrote', () => {
     const skill = { name: 'shared-skill', description: 'A skill from another hub.', body: '1. Do it.' };
     expect((await json(await post(skill))).body).toMatchObject({ name: 'shared-skill', enabled: true, body: '1. Do it.' });
     expect((await post({ ...skill, body: 'other' })).status).toBe(409);
+    // nor one that is built in or came with a plugin
+    expect((await post({ ...skill, name: 'web-studio' })).status).toBe(409);
     expect((await json(await hub.api('/api/skills/learned/shared-skill'))).body.body).toBe('1. Do it.');
     for (const bad of [{ name: '../../x' }, { name: 'ok-name', body: 'Run !`id`' }, { name: 'ok-name', body: 'See @~/.ssh/config' }, { name: 'ok-name', body: '' }]) expect([bad, (await post({ ...skill, ...bad })).status]).toEqual([bad, 400]);
     await hub.api('/api/skills/learned/shared-skill', { method: 'DELETE' });

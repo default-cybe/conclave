@@ -105,6 +105,19 @@ beforeEach(() => {
   feed();
 });
 
+test("a security role at its limit goes on down its own list; another agent does not get that list", () => {
+  feed({ 'spare-gpt': {}, spare: { models: [{ id: 'gpt-6-sol' }, { id: 'gpt-6-mini' }] } });
+  engine.config.update({ security: { roles: { 'sec-recon': { model: 'cliproxy/gpt-6-sol', fallback: ['cliproxy/gpt-6-mini'] } } } } as never);
+  try {
+    const next = (agent: string, tried: string[] = []) => limitFallback(engine, undefined, 'cliproxy/gpt-6-sol', tried, engine.agentNamed(agent, undefined, 'owner')!);
+    expect(next('sec-recon')).toBe('cliproxy/gpt-6-mini');
+    expect(next('sec-recon', ['cliproxy/gpt-6-mini'])).toBeUndefined();
+    expect(next('coder')).toBeUndefined();
+  } finally {
+    engine.config.update({ security: { roles: { 'sec-recon': null } } } as never);
+  }
+});
+
 afterAll(async () => {
   await engine.shutdown();
   cpa.stop(true);

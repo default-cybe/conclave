@@ -52,6 +52,15 @@ describe('setup file', () => {
     expect(JSON.stringify(f)).not.toMatch(/sk-1|bypass|token|hooks|example\.com/);
   });
 
+  test('a value of the wrong kind is dropped, not passed on', () => {
+    const bad = { defaultModel: 42, smallModel: { x: 1 }, models: { tiers: 'zzz' }, security: { roles: { 'sec-recon': { model: 7, fallback: 'x' }, coder: { model: 'a/b' }, __proto__: { model: 'a/b' } } } };
+    expect(pickSettings(bad, all)).toEqual({});
+    expect(pickSettings({ models: { tiers: { fast: 'a/c', deep: null, extra: 'a/b' } }, security: { roles: { 'sec-recon': { model: null, fallback: ['a/b', 3], apiKey: 'sk-1' }, 'sec-hunter': null } } }, all)).toEqual({
+      models: { tiers: { fast: 'a/c' } },
+      security: { roles: { 'sec-recon': { fallback: ['a/b'] } } },
+    });
+  });
+
   test('a file that is not one, or is damaged, says so', () => {
     const plugin = (p: Record<string, unknown>) => file({ plugins: [{ source: 'ecc@ecc', marketplace: 'affaan-m/ECC', sha: SHA, ...p }] });
     for (const [text, why] of [

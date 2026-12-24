@@ -43,21 +43,35 @@ export interface SetupFile {
   settings: Record<string, unknown>;
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+// each reads one value and gives back only what it knows, or undefined
+const ref = (v: unknown) => (typeof v === 'string' && v.length <= 200 && /^[\w.-]+\/\S+$/.test(v) ? v : undefined);
+const some = (o: Record<string, unknown>) => {
+  const kept = Object.entries(o).filter(([, v]) => v !== undefined);
+  return kept.length ? Object.fromEntries(kept) : undefined;
+};
+const tiers = (v: unknown) => (isObject(v) ? some({ fast: ref(v.fast), smart: ref(v.smart), deep: ref(v.deep) }) : undefined);
+const role = (v: unknown) => {
+  if (!isObject(v)) return undefined;
+  const fallback = Array.isArray(v.fallback) ? v.fallback.map(ref).filter((m) => m !== undefined) : [];
+  return some({ model: ref(v.model), fallback: fallback.length ? fallback : undefined });
+};
+const roles = (v: unknown) => (isObject(v) ? some(Object.fromEntries(Object.entries(v).flatMap(([k, r]) => (/^sec-[a-z-]+$/.test(k) ? [[k, role(r)]] : [])))) : undefined);
+
 export const SETUP_SECTIONS = [
-  { id: 'models', label: 'Default models', paths: ['defaultModel', 'smallModel', 'models.tiers'] },
-  { id: 'roles', label: 'Security role models', paths: ['security.roles'] },
+  { id: 'models', label: 'Default models', paths: { defaultModel: ref, smallModel: ref, 'models.tiers': tiers } },
+  { id: 'roles', label: 'Security role models', paths: { 'security.roles': roles } },
 ] as const;
 export type SetupSection = (typeof SETUP_SECTIONS)[number]['id'];
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** The parts of a config the named sections cover, as a config patch. */
 export function pickSettings(config: unknown, sections: readonly SetupSection[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const path of SETUP_SECTIONS.filter((s) => sections.includes(s.id)).flatMap((s) => s.paths)) {
+  for (const [path, read] of SETUP_SECTIONS.filter((s) => sections.includes(s.id)).flatMap((s) => Object.entries(s.paths))) {
     const keys = path.split('.');
-    const value = keys.reduce<unknown>((v, k) => (isObject(v) && Object.hasOwn(v, k) ? v[k] : undefined), config);
-    if (value === undefined || value === null) continue;
+    const value = read(keys.reduce<unknown>((v, k) => (isObject(v) && Object.hasOwn(v, k) ? v[k] : undefined), config));
+    if (value === undefined) continue;
     let at = out;
     for (const k of keys.slice(0, -1)) at = (at[k] ??= {}) as Record<string, unknown>;
     at[keys[keys.length - 1]] = value;

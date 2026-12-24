@@ -73,13 +73,15 @@ export function shareable(installed: CatalogItemDto[], plugins: InstalledPlugin[
   for (const p of plugins) {
     if (covered.has(p.name) || items.some((i) => i.installed!.kind === 'plugin' && i.installed!.ref === p.name)) continue;
     const ref = { source: p.source, marketplace: p.marketplaceRepo ?? '', sha: p.sha ?? '' };
-    if (setupPluginProblem(ref)) {
+    // the other hub refuses a plugin that calls itself something else than its marketplace does
+    if (setupPluginProblem(ref) || p.source.split('@')[0] !== p.name) {
       out.leftOut.push(p.name);
       continue;
     }
     const id = `plugin ${p.source}`;
     out.plugins[id] = ref;
-    out.entries.push({ id, group: 'Other plugins', name: p.name, detail: p.manifest.description ?? ref.marketplace, on: true });
+    // off: the file names the repo, which may be private
+    out.entries.push({ id, group: 'Other plugins', name: p.name, detail: `From github.com/${ref.marketplace}. The file names this repo, and the other hub must be able to read it.`, on: false });
   }
   // off: they come from the owner's own work and can name machines, paths and projects
   for (const s of skills) if (s.enabled) out.entries.push({ id: `skill ${s.name}`, group: 'Skills your agents wrote', name: s.name, detail: s.description, on: false });
@@ -119,10 +121,11 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** What a setup file would add here. Only what Conclave lists itself starts ticked: the rest is the sender's own choice. */
 export function importEntries(file: SetupFile, items: Record<string, CatalogItemDto>, plugins: InstalledPlugin[], skills: LearnedSkillDto[], saved: readonly string[], deps: ImportDeps): RunEntry[] {
+  // shipped: the hub's catalog also holds search results it cached from GitHub and the MCP registry
   const out: RunEntry[] = file.items.map((id) =>
-    items[id]
+    items[id] && shipped(items[id])
       ? itemEntry(items[id], saved, deps)
-      : { id, group: 'Extensions', name: id.split(':')[1], detail: 'Not in this version of Conclave.', on: false, run: async (report) => report({ state: 'skipped', why: 'Update Conclave to add it' }) },
+      : { id, group: 'Extensions', name: id.split(':')[1], detail: "Not on this Conclave's own list.", on: false, run: async (report) => report({ state: 'skipped', why: 'Update Conclave to add it' }) },
   );
   for (const p of file.plugins) {
     const name = p.source.split('@')[0];

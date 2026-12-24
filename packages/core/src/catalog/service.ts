@@ -568,7 +568,7 @@ export class CatalogService {
       description: '',
       category: 'workflow',
       tags: [],
-      install: { type: 'plugin', marketplace: p.marketplace, plugins: [p.source], sha: p.sha, hooks: 'off' },
+      install: { type: 'plugin', marketplace: p.marketplace, plugins: [p.source], sha: p.sha, hooks: 'off', exact: true },
       touches: [],
       recommended: false,
       source: 'marketplace',

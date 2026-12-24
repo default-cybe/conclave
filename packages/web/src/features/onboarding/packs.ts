@@ -87,10 +87,11 @@ export async function installAll(items: CatalogItemDto[], values: Record<string,
         continue;
       }
       const device = plan.needs.filter((n) => n.where !== 'hub').map((n) => n.bin);
-      onRow(item.id, { state: 'done', ...(device.length ? { note: `Needs ${device.join(' and ')} on the device that uses it` } : {}) });
+      const note = [...r.warnings, ...(device.length ? [`Needs ${device.join(' and ')} on the device that uses it`] : [])].join(' ');
+      onRow(item.id, { state: 'done', ...(note ? { note } : {}) });
     } catch (e) {
-      // 409 that is not a stale plan: the thing it would add is already there
-      if (e instanceof ApiError && e.status === 409 && !/expired|moved/i.test(e.message)) onRow(item.id, { state: 'skipped', why: 'Already installed' });
+      // 409 that is not a stale plan: the thing it would add is already there, or a file of yours is in its place
+      if (e instanceof ApiError && e.status === 409 && !/expired|moved/i.test(e.message)) onRow(item.id, { state: 'skipped', why: /already exists/.test(e.message) ? e.message : 'Already installed' });
       else onRow(item.id, { state: 'failed', why: e instanceof Error ? e.message : String(e) });
     }
   }

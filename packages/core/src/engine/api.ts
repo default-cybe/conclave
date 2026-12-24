@@ -160,6 +160,8 @@ export interface EngineApi {
   commandsFor(accountId: string, cwd?: string): import('../extensions/types').CommandDef[];
   /** The learned skills store an account writes: a member's lives under <home>/accounts/<id>/learned-skills. */
   learnedSkillsFor(accountId: string): import('../extensions/learned').LearnedSkills;
+  /** One skill by name as the account sees it. */
+  skillNamed(name: string, cwd: string | undefined, accountId: string): import('../extensions/types').SkillDef | undefined;
   /** Why a member's write of `more` bytes on the hub is refused (disk cap), or undefined. */
   diskRefusal(accountId: string | undefined, more?: number): string | undefined;
   diskUse(accountId: string): { usedBytes: number; limitBytes: number };

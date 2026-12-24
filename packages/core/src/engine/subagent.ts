@@ -11,6 +11,7 @@ import { defuseFrameworkTags } from '../session/untrusted';
 import { markModelDead, subagentModel } from '../extensions/agent-model';
 import { modelPin } from '../session/model-pin';
 import { accountRole } from '../security/roles';
+import { roleFallback } from '../session/limits';
 import { memberCanUse } from '../session/member-fallbacks';
 import { isMember } from '../people/context';
 import { checkFallback } from '../session/limit-tree';
@@ -400,7 +401,8 @@ async function driveOwned(
   let stopHookActive = false;
   let error: string | undefined;
   let model = session.model;
-  let fellBack = false;
+  /** Models that failed here, in order. */
+  const tried: string[] = [];
   let autoSwitchFrom: string | undefined;
   for (let round = 0; ; round++) {
     try {
@@ -418,7 +420,8 @@ async function driveOwned(
       // a tool that hung is not the model's fault, and a rerun could repeat its side effects: no failover then
       const stalled = runner.stalled;
       // a delegated job on a model the owner named fails rather than move to another (meta.pinnedModel, delegate.ts)
-      const picked = fellBack || controller.signal.aborted || stalled?.tool || session.meta?.pinnedModel === true ? undefined : stalled ? fallbackModel(engine, model, parent) : modelFallback(engine, model, parent, err);
+      tried.push(model);
+      const picked = controller.signal.aborted || stalled?.tool || session.meta?.pinnedModel === true ? undefined : stalled ? fallbackModel(engine, session, tried, parent) : modelFallback(engine, session, tried, parent, err);
       // the task's fallback policy (ideas item 8): a destination it does not allow leaves the error standing
       const check = picked ? checkFallback(engine, session, picked, undefined, undefined, true) : undefined;
       const fallback = picked && check?.ok ? picked : undefined;
@@ -428,7 +431,6 @@ async function driveOwned(
       }
       if (fallback) {
         // the profile's or tier's model is one the provider cannot serve (or it went quiet): run on the parent's (or the hub default) instead of failing
-        fellBack = true;
         autoSwitchFrom = model;
         log.warn(`subagent ${sessionId}: ${model} ${stalled ? 'stalled' : 'not found'}, falling back to ${fallback}`);
         engine.updateSession(sessionId, { model: fallback }, { quiet: true });
@@ -478,20 +480,25 @@ function oneLine(s: string): string {
 
 /**
  * The model to retry on when the call failed because the provider does not know the model
- * (a 404 naming the model, as `cliproxy 404 not_found_error: model: claude-fable-5-1`): the
- * parent's model, else the hub default. Undefined for any other error, or when that is the
- * same model, or a harness where the child was not set up for one (or the other way round).
+ * (a 404 naming the model, as `cliproxy 404 not_found_error: model: claude-fable-5-1`), as
+ * fallbackModel gives it. Undefined for any other error.
  */
-export function modelFallback(engine: Engine, model: string, parent: Session | undefined, err: unknown): string | undefined {
+function modelFallback(engine: Engine, session: Session, tried: string[], parent: Session | undefined, err: unknown): string | undefined {
   if (!(err instanceof ProviderError) || err.status !== 404 || !/model/i.test(err.message)) return undefined;
   // tier picks skip it for a while, so the next Task, workflow agent or delegated job does not spend a failed call on it
-  markModelDead(engine, model);
-  return fallbackModel(engine, model, parent);
+  markModelDead(engine, tried[tried.length - 1]);
+  return fallbackModel(engine, session, tried, parent);
 }
 
-/** The model a subagent retries on: the parent's, else the hub default. Undefined when that is the same model, or the other side of a harness. */
-function fallbackModel(engine: Engine, model: string, parent: Session | undefined): string | undefined {
-  const to = parent?.model ?? engine.config.get().defaultModel;
+/**
+ * The model a subagent retries on: the next in a security role's own list, else, once, the
+ * parent's, else the hub default. Undefined when that is the same model, or a harness where
+ * the child was not set up for one (or the other way round).
+ */
+function fallbackModel(engine: Engine, session: Session, tried: string[], parent: Session | undefined): string | undefined {
+  const model = tried[tried.length - 1];
+  const own = session.chat?.sameModel ? undefined : roleFallback(engine, session.accountId, tried, engine.agentFor(session));
+  const to = own ?? (tried.length > 1 ? undefined : (parent?.model ?? engine.config.get().defaultModel));
   if (!to || to === model || isHarnessModel(engine, to) !== isHarnessModel(engine, model)) return undefined;
   return to;
 }

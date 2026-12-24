@@ -16,14 +16,14 @@ import { randomUUID } from 'node:crypto';
 import { createTwoFilesPatch } from 'diff';
 import type { HooksConfig, McpServerConfig } from '../config/schema';
 import type { InstalledPlugin, PluginManifest } from '../extensions/types';
-import { entryManifest, sensitiveHash, isSensitivePath, type PluginInstallOptions } from '../extensions/plugins';
+import { entryManifest, sensitiveHash, isSensitivePath, sourceKey, type PluginInstallOptions } from '../extensions/plugins';
 import { HOOK_RECIPES } from '../extensions/hook-recipes';
 import { hookGroupsOf } from '../extensions/hook-shape';
 import type { McpTestResult } from '../client';
 import type { CatalogHttp } from './http';
 import type { GithubClient } from './github';
 import { McpRegistry, namespaceMatches, repoFromUrl } from './registry';
-import { copyTree, fetchCommit, isFullSha, listTree, lsRemote, repoUrl, resolveRef, walkFiles, type GitRun } from './git';
+import { copyTree, fetchCommit, isFullSha, listTree, lsRemote, onDefaultBranch, repoUrl, resolveRef, walkFiles, type GitRun } from './git';
 import { readMarketplace, resolveEntrySource, safeGitUrl, type MarketplaceJson } from './feeds';
 import { detectKinds, deriveMcpFromRepo } from './detect';
 import {
@@ -710,12 +710,18 @@ export class CatalogInstaller {
         const entry = mk?.plugins?.find((e) => e.name === at[1]);
         if (!entry) throw new CatalogError(502, `Failed. ${at[1]} is not in the marketplace ${mkRepo}${mkSha ? ` at ${short(mkSha)}` : ''}.`);
         description = entry.description;
+        if (spec.exact) {
+          const known = [...this.host.plugins.marketplaces(), ...KNOWN_MARKETPLACES].find((k) => k.name === at[2]);
+          if (known && sourceKey(known.source) !== sourceKey(mkRepo)) throw new CatalogError(422, `Failed. The marketplace ${at[2]} is ${known.source}, but the file points at ${mkRepo}.`);
+          if (mk?.name !== at[2]) throw new CatalogError(422, `Failed. ${mkRepo} is not the marketplace ${at[2]}.`);
+        }
         const src = resolveEntrySource(entry, mkRepo, mk?.metadata?.pluginRoot);
+        if (spec.exact && src.local && mkSha !== spec.sha) throw new CatalogError(422, `Failed. ${mkRepo} has no marketplace to read at ${short(spec.sha)}.`);
         if (!src.local && !safeGitUrl(src.url)) throw new CatalogError(422, `Failed. ${at[1]} in ${mkRepo} points at ${src.url.slice(0, 120)}, which Conclave does not fetch. Only https and ssh git URLs are allowed.`);
         url = src.local ? repoUrl(mkRepo) : src.url;
         path = src.path;
         if (src.local) sha = mkSha ?? (await resolveRef(this.o.git, url));
-        else if (spec.sha && spec.sha !== mkSha) sha = spec.sha;
+        else if (spec.exact || (spec.sha && spec.sha !== mkSha)) sha = spec.sha;
         else sha = isFullSha(src.sha) ? src.sha : await resolveRef(this.o.git, url, src.ref);
         if (entry.strict === false) manifest = entryManifest(entry as unknown as Record<string, unknown>);
       } else {
@@ -731,6 +737,12 @@ export class CatalogInstaller {
         continue;
       }
       const clone = join(plan.stage, `p${i++}`);
+      if (spec.exact) {
+        const ours = await onDefaultBranch(this.o.git, url, sha!, `${clone}-history`).catch((err) => {
+          throw new CatalogError(502, `Failed. Could not check ${short(sha)} in ${url}: ${(err as Error).message}`);
+        });
+        if (!ours) throw new CatalogError(422, `Failed. ${short(sha)} is not on the default branch of ${url}. It may come from a fork or a pull request.`);
+      }
       try {
         await fetchCommit(this.o.git, url, sha!, clone, path ? [`${path}/`] : []);
       } catch (err) {
@@ -740,6 +752,11 @@ export class CatalogInstaller {
       if (!inside(clone, dir) || !existsSync(dir)) throw new CatalogError(502, `Failed. ${path} is not in ${url} at ${short(sha)}.`);
       const own = readPluginManifest(dir, name);
       const finalName = manifest?.name ?? own.name ?? name;
+      if (spec.exact) {
+        if (finalName !== name) throw new CatalogError(422, `Failed. The file calls this plugin ${name}, but it calls itself ${finalName}.`);
+        const have = this.host.plugins.list().find((x) => x.name.toLowerCase() === finalName.toLowerCase());
+        if (have) throw new CatalogError(409, `A plugin named ${finalName} is already installed from ${have.source}.`);
+      }
       staged.push({ source, name: finalName, dir, sha, manifest: manifest ?? undefined, description, marketplace, selected });
     }
     plan.plugins = staged;
@@ -1156,12 +1173,16 @@ export class CatalogInstaller {
   }
 
   private async installFiles(plan: Plan, req: CatalogInstallRequest): Promise<CatalogInstallResult> {
-    const files = plan.files ?? [];
+    let files = plan.files ?? [];
     const home = this.o.paths.home;
-    for (const f of files) {
-      const owner = ownedBy(home, f.to);
-      if (existsSync(f.to) && owner !== plan.item.id) throw new CatalogError(409, `${f.to} already exists${owner ? ` (added from ${owner})` : ''}. Remove it first.`);
+    const taken = files.filter((f) => existsSync(f.to) && ownedBy(home, f.to) !== plan.item.id);
+    // a set of whole skill folders: the ones already here stay as they are, the rest is added
+    const keep = taken.length < files.length && files.every((f) => f.dir) ? taken : [];
+    if (taken.length && !keep.length) {
+      const owner = ownedBy(home, taken[0].to);
+      throw new CatalogError(409, `${taken[0].to} already exists${owner ? ` (added from ${owner})` : ''}. Remove it first.`);
     }
+    files = files.filter((f) => !keep.includes(f));
     const now = this.now();
     const idx = readIndex(home);
     const written: string[] = [];
@@ -1175,7 +1196,7 @@ export class CatalogInstaller {
     });
     writeIndex(home, idx);
     await this.host.reloadExtensions();
-    const warnings: string[] = [];
+    const warnings: string[] = keep.length ? [`Kept your own ${keep.map((f) => basename(f.to)).join(', ')}.`] : [];
     if (req.syncClis && this.host.syncClis) {
       try {
         const out = await this.host.syncClis(req.syncClis.device, req.syncClis.clis);
