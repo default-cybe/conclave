@@ -173,10 +173,24 @@ export function toolUseNote(claude: boolean, toolNames: string[]): string | unde
   return `# Using Conclave's tools\n${lines.join('\n')}`;
 }
 
-/** The Ultra note: on for a session with Ultra on, never for chats or workflow steps. */
+/** The Ultra note: on for a session with Ultra on, never for chats, workflow steps or Hunt in chat, which has no Workflow tool. */
 export function ultraNote(session: Session): string | undefined {
-  if (!session.ultra || session.kind === 'chat' || session.meta?.workflow) return undefined;
+  if (!session.ultra || session.kind === 'chat' || session.meta?.workflow || session.chat?.huntInChat) return undefined;
   return MODE_NOTES.ultra ?? ULTRA_FALLBACK;
+}
+
+/** Hunt in chat (chat.huntInChat): what the security agent does in place of starting security-hunt. */
+export function huntInChatNote(session: Session, agent: Pick<AgentDef, 'name'>): string | undefined {
+  if (!session.chat?.huntInChat || agent.name !== 'security') return undefined;
+  return `# Hunt in chat
+The owner turned the hunt workflow off for this session. This replaces every instruction above to start \`security-hunt\`: do the work here, with the owner. Do not run a recon pass, a class sweep or a fan-out of agents unless they ask for one.
+- Read the owner's catalogues before you look for bugs. In the hunt folder: \`MASTER-LEARNINGS.md\`, the files in \`playbook/\`, any \`CATALOGUE*.md\` that fits the target, and \`targets/<target>/\` with \`catalogue.md\`, \`PARKED.md\` and the end of \`ledger.jsonl\`. Open only what fits the target, and say in one line which ones you used. When there are none, say so and use the hunt-classes skill.
+- Load the bughunt-catalogue skill, and cve-violation-hunt when you start from a CVE or a fix.
+- Take one surface or one invariant and go deep before you move on. Say which catalogue entry it comes from, and question what it takes for granted, such as checked data that stays unchanged until it is used.
+- An idea a past hunt closed is closed only for the reason it gives. Check that the reason still holds.
+- Task is fine for one deep job, or for a second agent that tries to prove a finding wrong.
+- Scope, grants and proof stay as they are. A finding is partial until its proof ran here with a control, and you say what is not proven.
+- When the owner wants the full sweep, tell them to turn off Hunt in chat under Options.`;
 }
 
 /** The line for a session with Same model for all work on (session/model-pin.ts). */
@@ -237,6 +251,8 @@ export function buildSystemPrompt(p: PromptParts): SystemBlock[] {
   if (p.modelPin) blocks.push({ text: modelPinNote(p.modelPin) });
 
   if (p.agent.prompt.trim()) blocks.push({ text: `# Your role: ${p.agent.name}\n${p.agent.prompt.trim()}` });
+  const inChat = huntInChatNote(p.session, p.agent);
+  if (inChat) blocks.push({ text: inChat });
   if (p.conclave?.card) blocks.push({ text: p.conclave.card });
   const files = fileDeliveryNote(p.toolNames);
   if (files) blocks.push({ text: files });

@@ -188,6 +188,44 @@ describe('Auto-approve unlisted hosts', () => {
   });
 });
 
+describe('Hunt in chat', () => {
+  const sent = (body: string) => JSON.parse(body) as { tools: Array<{ name: string }>; system: unknown };
+  const hasWorkflow = (body: string) => sent(body).tools.some((x) => x.name === 'Workflow');
+  const NOTE = '# Hunt in chat';
+
+  test('no Workflow tool, not even with Ultra, and the note follows the switch', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'a' }], [{ text: 'b' }], [{ text: 'c' }]] });
+    try {
+      const s = await t.engine.createSession({ title: 's', cwd: t.cwd, chat: { security: true, huntInChat: true } });
+      expect(s.agent).toBe('security');
+      t.engine.updateSession(s.id, { ultra: true });
+      await t.run(s.id, 'one');
+      expect(hasWorkflow(t.requests[0])).toBe(false);
+      expect(sent(t.requests[0]).tools.some((x) => x.name === 'Task')).toBe(true);
+      expect(JSON.stringify(sent(t.requests[0]).system)).toContain(NOTE);
+      // it holds after a reload from the store
+      expect(t.engine.repos.sessions.get(s.id)!.chat?.huntInChat).toBe(true);
+      t.engine.updateSession(s.id, { chat: { huntInChat: false } });
+      await t.run(s.id, 'two');
+      expect(hasWorkflow(t.requests[1])).toBe(true);
+      expect(JSON.stringify(sent(t.requests[1]).system)).not.toContain(NOTE);
+    } finally { await t.close(); }
+  });
+
+  test('it goes with Security, and a delegated session keeps it', async () => {
+    const t = await startTestEngine({ script: [[{ text: 'ok' }]], route: () => [{ text: 'DONE' }] });
+    try {
+      const s = await t.engine.createSession({ title: 's', cwd: t.cwd });
+      expect(t.engine.updateSession(s.id, { chat: { huntInChat: true } }).chat?.huntInChat).toBeUndefined();
+      t.engine.updateSession(s.id, { chat: { security: true, huntInChat: true } });
+      const child = await runSubagent(t.engine, { parentSessionId: s.id, agent: 'general-purpose', prompt: 'x', description: 'x' });
+      expect(t.engine.getSession(child.sessionId)!.chat?.huntInChat).toBe(true);
+      t.engine.updateSession(s.id, { chat: { security: false } });
+      expect(t.engine.updateSession(s.id, { chat: { security: true } }).chat?.huntInChat).toBeUndefined();
+    } finally { await t.close(); }
+  });
+});
+
 describe('Security switch', () => {
   test('on loads the security agent, off restores the previous one; it persists', async () => {
     const t = await startTestEngine({ models: ['claude-sonnet-5-5'], script: [[{ text: 'ok' }]] });

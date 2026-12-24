@@ -440,6 +440,27 @@ describe('Options holds the switches that left the model picker (design review #
     expect(optionsChanges({ turn: { ...turn, autoApprove: true } })).toEqual(['Security', 'Auto-approve']);
   });
 
+  test('Hunt in chat is a row while Security is on, also on the start screen, which has no Security switch', async () => {
+    const { OptionsChip, optionsChanges } = await import('../src/features/conversation/ComposerParts');
+    const calls: boolean[] = [];
+    const turn = { model: 'anthropic/claude-opus-5-5', onSameModel: () => {}, security: true, onHuntInChat: (on: boolean) => calls.push(on) };
+    const v = await mount(<OptionsChip turn={turn} />);
+    try {
+      const menu = await v.open(v.chip('options'));
+      await v.pick(menu, 'Hunt in chat');
+      expect(calls).toEqual([true]);
+    } finally {
+      await v.unmount();
+    }
+    const off = await mount(<OptionsChip turn={{ ...turn, security: false }} />);
+    try {
+      expect(off.rowLabels(await off.open(off.chip('options')))).not.toContain('Hunt in chat');
+    } finally {
+      await off.unmount();
+    }
+    expect(optionsChanges({ turn: { ...turn, huntInChat: true } })).toEqual(['Hunt in chat']);
+  });
+
   test('Cyber access shows only where the model takes a program', async () => {
     const { OptionsChip, optionsChanges, optionsWords } = await import('../src/features/conversation/ComposerParts');
     const before = useHub.getState().models;

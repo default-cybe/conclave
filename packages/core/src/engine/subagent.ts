@@ -143,8 +143,8 @@ export async function runSubagent(
   }
   // a parent that saves nothing to memory ("Use only", Off) passes that on, as an incognito parent passes incognito
   const own: Session['chat'] = dlg?.chat ?? (parent.chat?.memory === false || parent.chat?.memorySave === false ? { webSearch: true, memory: parent.chat.memory !== false, memorySave: false } : undefined);
-  // Same model and Security carry down, so Task and Delegate children keep the pin, the sec-* roster and the scope guard's anchor
-  const carry = { ...(pin ? { sameModel: true } : {}), ...(parent.chat?.security ? { security: true } : {}) };
+  // Same model and Security carry down, so Task and Delegate children keep the pin, the sec-* roster and the scope guard's anchor; Hunt in chat too, so a delegated session cannot start the hunt workflow
+  const carry = { ...(pin ? { sameModel: true } : {}), ...(parent.chat?.security ? { security: true, ...(parent.chat.huntInChat ? { huntInChat: true } : {}) } : {}) };
   const chat: Session['chat'] = Object.keys(carry).length ? { webSearch: true, memory: true, ...(own ?? {}), ...carry } : own;
   const mode = dlg?.permissionMode ?? parent.permissionMode;
   // on a harness the profile rides with the brief, and a read-only profile stays read-only

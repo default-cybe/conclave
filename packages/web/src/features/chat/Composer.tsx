@@ -631,6 +631,8 @@ export function Composer({ session, narrow }: { session: Session; /** A column o
         onSameModel: (on) => void patch({ chat: { sameModel: on } }),
         security: !!session.chat?.security,
         onSecurity: securitySwitch ? (on) => void patch({ chat: { security: on } }) : undefined,
+        huntInChat: !!session.chat?.huntInChat,
+        onHuntInChat: (on) => void patch({ chat: { huntInChat: on } }),
         autoApprove: !!session.chat?.autoApproveUnlisted,
         onAutoApprove: member ? undefined : (on) => void patch({ chat: { autoApproveUnlisted: on } }),
       }}

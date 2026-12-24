@@ -105,6 +105,8 @@ export interface PickerProps {
 
 export const SECURITY_HELP = 'Loads the security agent and its sec-* roles, and checks every network call against scope.yaml. Off brings back the agent you had.';
 
+export const HUNT_IN_CHAT_HELP = 'No hunt workflow and no recon pass. The agent hunts here with you, from your catalogues. Scope checks stay on.';
+
 export const AUTO_APPROVE_HELP = 'In bypass mode, calls to hosts scope.yaml does not list run without asking, here and in agents this session started. Each one is in the audit log. Out-of-scope hosts stay refused, and live in-scope hosts still need a grant. A sandboxed hunt on the hub still cannot reach unlisted hosts.';
 
 export const SAME_MODEL_HELP = 'Delegate, Task and workflow agents, at any depth, run on this conversation\'s model unless you name another, and never move to another family when it is busy. If its plan is out or refuses, the usual fallback order applies.';
@@ -503,6 +505,9 @@ export interface TurnOption {
   /** session.chat.autoApproveUnlisted: a row under Security while that is on. */
   autoApprove?: boolean;
   onAutoApprove?: (on: boolean) => void;
+  /** session.chat.huntInChat: a row under Security while that is on. */
+  huntInChat?: boolean;
+  onHuntInChat?: (on: boolean) => void;
 }
 
 /** Web search of a chat (chat.webSearch), a row of Options so "No web" shows on the chip. */
@@ -529,6 +534,7 @@ export function optionsChanges({ style, agent, memory, web, turn }: { style?: Pi
     web && !web.on ? 'No web' : undefined,
     turn?.onSecurity && turn.security ? 'Security' : undefined,
     turn?.onAutoApprove && turn.security && turn.autoApprove ? 'Auto-approve' : undefined,
+    turn?.onHuntInChat && turn.security && turn.huntInChat ? 'Hunt in chat' : undefined,
     mode,
     style?.onUltra && style.ultra ? 'Ultra' : undefined,
     custom,
@@ -596,6 +602,7 @@ export function OptionsChip({ style, agent, memory, web, turn }: { style?: Style
     if (turn.onSameModel) items.push({ label: 'Same model for all work', detail: SAME_MODEL_HELP, checked: !!turn.sameModel, keep: true, onSelect: () => turn.onSameModel!(!turn.sameModel) });
     if (adaptive) items.push({ label: 'Adaptive UI', detail: 'Offer controls for tasks in this conversation', checked: adaptive.on, keep: true, onSelect: adaptive.toggle });
     if (turn.onSecurity) items.push({ label: 'Security', detail: SECURITY_HELP, checked: !!turn.security, keep: true, onSelect: () => turn.onSecurity!(!turn.security) });
+    if (turn.security && turn.onHuntInChat) items.push({ label: 'Hunt in chat', detail: HUNT_IN_CHAT_HELP, checked: !!turn.huntInChat, keep: true, onSelect: () => turn.onHuntInChat!(!turn.huntInChat) });
     if (turn.security && turn.onAutoApprove) items.push({ label: 'Auto-approve unlisted hosts', detail: AUTO_APPROVE_HELP, checked: !!turn.autoApprove, keep: true, onSelect: () => turn.onAutoApprove!(!turn.autoApprove) });
   }
   if (turn?.onCyber && cyberChoices?.length) {

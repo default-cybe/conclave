@@ -30,15 +30,18 @@ export function mergeChatSettings(base: ChatSettings | undefined, patch: unknown
   if (patch === undefined || patch === null) return next;
   if (typeof patch !== 'object' || Array.isArray(patch)) throw new Error('chat must be an object with webSearch, memory or thinking');
   const p = patch as Record<string, unknown>;
-  // on-only switches: Same model for all work, Security (sec-* roles for Task) and its Auto-approve unlisted hosts
-  for (const key of ['sameModel', 'security', 'autoApproveUnlisted'] as const) {
+  // on-only switches: Same model for all work, Security (sec-* roles for Task) and its Auto-approve unlisted hosts and Hunt in chat
+  for (const key of ['sameModel', 'security', 'autoApproveUnlisted', 'huntInChat'] as const) {
     if (p[key] === undefined) continue;
     if (typeof p[key] !== 'boolean') throw new Error(`chat.${key} must be true or false`);
     if (p[key]) next[key] = true;
     else delete next[key];
   }
-  // it goes with Security, so turning Security on again starts with it off
-  if (!next.security) delete next.autoApproveUnlisted;
+  // they go with Security, so turning Security on again starts with them off
+  if (!next.security) {
+    delete next.autoApproveUnlisted;
+    delete next.huntInChat;
+  }
   for (const key of ['webSearch', 'memory', 'adaptiveUi'] as const) {
     if (p[key] === undefined) continue;
     if (typeof p[key] !== 'boolean') throw new Error(`chat.${key} must be true or false`);
@@ -109,6 +112,8 @@ export function sessionAllowsTool(s: Pick<Session, 'kind' | 'chat' | 'parentId' 
   if (name === 'SecurityProject' && (s.kind || s.incognito || (s.parentId ? !s.agent?.startsWith('sec-') : !s.chat?.security))) return false;
   // Security sessions only; a subagent's chain is checked when it runs (session/egress.ts huntGate)
   if (['LlmProbe', 'Callback', 'HttpSend', 'HttpRace', 'HttpRaw', 'Traffic'].includes(name) && !s.chat?.security && !s.parentId && s.agent !== 'security') return false;
+  // Hunt in chat: nothing here can start the hunt workflow
+  if (name === 'Workflow' && s.chat?.huntInChat) return false;
   const chat = chatSettings(s);
   if (chat) return chatAllowsTool(chat, name);
   // an agent session: only the memory switches (its web tools stay)
