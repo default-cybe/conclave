@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { applyPatch, renderRun, validateSurface, type SurfaceSpec } from '../src/surface/spec';
+import { applyPatch, FIELD_EXAMPLES, KIT, renderRun, surfaceContract, validateSurface, type SurfaceSpec } from '../src/surface/spec';
 
 const spec: SurfaceSpec = {
   v: 1, catalogId: 'conclave:kit/1', surfaceId: 'mix', title: 'Mix', placement: 'panel',
@@ -22,6 +22,24 @@ test('surface schema checks tree, caps, bindings, actions and field values', () 
     { components: [{ ...spec.components![0], component: 'Toggle' }] },
   ]) expect(validateSurface({ ...spec, ...change }).ok).toBe(false);
   for (const path of ['/__proto__','/gain/constructor','/gain/0/x']) expect(() => applyPatch(spec.dataModel,[{op:'remove',path}])).toThrow();
+});
+
+test('the rules the model reads are the ones the validator applies, and a refusal says what it expected', () => {
+  for (const { field, value } of Object.values(FIELD_EXAMPLES)) {
+    expect(validateSurface({ ...spec, fields: { ...spec.fields, extra: field }, dataModel: { gain: 0, extra: value } }).ok).toBe(true);
+  }
+  for (const name of Object.keys(KIT)) expect(surfaceContract()).toContain(`\n${name}: `);
+  const refusal = (change: object) => {
+    const r = validateSurface({ ...spec, ...change });
+    return r.ok ? '' : `${r.errors[0]!.path}: ${r.errors[0]!.message}`;
+  };
+  // the mistake models make most: the limits on the control
+  expect(refusal({ components: [{ ...spec.components![0], min: 0 }] })).toMatch(/^\/components\/0\/min: expected Slider: value bound to a writable number field.*go on the field/);
+  expect(refusal({ components: [{ id: 'root', component: 'Knob' }] })).toContain('a component from: Slider, Dial');
+  expect(refusal({ components: [{ id: 'root', component: 'Group', children: ['missing'] }] })).toContain('one tree from id "root"');
+  expect(refusal({ fields: { gain: { type: 'number' } } })).toContain('"type":"number","min":0,"max":10');
+  expect(refusal({ dataModel: {} })).toContain('/dataModel/gain: the value must fit the field {"type":"number","min":-2');
+  expect(refusal({ extra: 1 })).toContain('no other keys');
 });
 
 test('run interpolation accepts typed values only, never arbitrary shell syntax or free text', () => {

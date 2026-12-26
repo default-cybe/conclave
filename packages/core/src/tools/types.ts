@@ -60,8 +60,8 @@ export interface ToolHost {
   /** Store a large output and return its id. */
   saveOutput(sessionId: string, tool: string, content: string): string;
   readOutput(id: string): string | undefined;
-  /** Load a skill body by name. */
-  loadSkill(name: string): Promise<{ name: string; body: string; dir: string } | undefined>;
+  /** Load a skill body by name; throws when its file cannot be read. `away`: the session's tools run on another device, so they cannot open dir. */
+  loadSkill(name: string): Promise<{ name: string; body: string; dir: string; away?: boolean } | undefined>;
   /** Every skill the session may load, for the Skill tool's query. */
   listSkills?(): Promise<Array<{ name: string; description: string; plugin?: string }>>;
   /** Create a routine from chat. */

@@ -45,6 +45,25 @@ test('offer provenance, dismissal, stale decisions, cancellation after invalid c
   } finally { await hub.close(); }
 }, 20000);
 
+test('an exact quote past the first line of the request still offers, and shows only the opening words', async () => {
+  const hub = await surfaceHub();
+  try {
+    await hub.request('me', { next: { look: 'next' } }, 'PATCH');
+    const id = await hub.session();
+    const store = hub.t.engine.surfaces;
+    const show = (because: string, prompt: string, turn: string) => store.show(id, { op: 'offer', offerId: turn, title: 'Compare', brief: 'Compare the runs', placement: 'inline', because }, turn, prompt);
+    const prompt = 'Let me compare my last runs side by side \n\nsee "all sessions" so far';
+    // the quote must still open the owner's message, and pasted text cannot stand in for it
+    await expect(show('see all sessions so far', prompt, 'late')).rejects.toThrow('very start of their latest message');
+    await expect(show('Pasted: compare my last runs', 'Pasted: compare my last runs', 'pasted')).rejects.toThrow('do not offer');
+    await show(prompt, prompt, 'whole');
+    expect(store.snapshot(id).offers[0]?.because).toBe('Let me compare my last runs side by side');
+    hub.reply('Building it.');
+    store.decide(id, 'whole', true, store.snapshot(id).offerRevision!);
+    expect(await until(() => hub.t.requests.some((r) => r.includes('Slider: value bound to a writable number field')))).toBe(true);
+  } finally { await hub.close(); }
+}, 20000);
+
 test('reopening a dismissed suggestion requires a fresh decision, not an automatic create', async () => {
   const hub = await surfaceHub();
   try {

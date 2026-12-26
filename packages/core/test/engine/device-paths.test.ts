@@ -8,8 +8,9 @@
  * 3. a harness that cannot resume still gets the conversation as context.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SkillTool } from '../../src/tools/skill';
 import { startTestEngine, toolResults, until, type Step, type TestEngine } from './harness';
 import { FakeMachine } from '../machine/fake-machine';
 import { isOfflineMachine } from '../../src/projects/offline';
@@ -78,6 +79,36 @@ describe('bug 1: an offline device does not fall back to the hub', () => {
     await Promise.race([runner.waitIdle(), Bun.sleep(5_000)]);
     expect(t.requests).toHaveLength(0);
     expect(t.engine.requireSession(s.id).status).not.toBe('running');
+  });
+});
+
+describe("a skill on the hub's disk loads in a session on another device", () => {
+  test('same text as on the hub, and it says its folder is out of reach; a lost file is not "unknown"', async () => {
+    const t = await setup();
+    const dir = join(t.engine.config.paths.skills, 'tidy');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'SKILL.md'), '---\nname: tidy\ndescription: Tidy a folder\n---\nSort by date.\n');
+    t.engine.extensions.reload();
+    const mac = new FakeMachine('mac', 'macbook');
+    pair(t, mac);
+    connect(t, mac);
+    const load = async (device: string) => {
+      const s = await t.engine.createSession({ device, cwd: device === 'local' ? t.cwd : '/home/me' });
+      const host = t.engine.toolHost(t.engine.runnerFor(s.id));
+      return SkillTool.run({ skill: 'tidy' }, { host } as never);
+    };
+    const [here, there] = [await load('local'), await load('mac')];
+    expect(here.isError).toBeFalsy();
+    expect(there.isError).toBeFalsy();
+    expect(here.content).toContain('Sort by date.');
+    expect(there.content).toContain('Sort by date.');
+    expect(here.content).not.toContain('another device');
+    expect(there.content).toContain('runs on another device');
+
+    rmSync(join(dir, 'SKILL.md'));
+    const lost = await load('mac');
+    expect(lost.isError).toBe(true);
+    expect(lost.content).toBe('Could not load skill "tidy": its file on the hub could not be read (ENOENT)');
   });
 });
 

@@ -1682,6 +1682,14 @@ export class LiveRun {
       const { body } = await loadMeta(this.row.script);
       result = await this.evaluate(body, this.row.args, undefined, false);
       if (this.budgetHit) status = 'budget';
+      else {
+        // a script that turns every failure into null returns all the same: nothing was done, so the run did not finish
+        const agents = [...this.calls.values()].filter((c) => c.kind === 'agent');
+        if (agents.length && agents.every((c) => c.state === 'failed')) {
+          status = 'failed';
+          error = `${agents.length === 1 ? 'its only agent' : `all ${agents.length} agents`} failed: ${agents.find((c) => c.error)?.error ?? 'no error recorded'}`;
+        }
+      }
     } catch (err) {
       if (this.capError) {
         status = 'failed';

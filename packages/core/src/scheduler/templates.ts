@@ -283,7 +283,7 @@ Reply with "STATUS: ok" and one line per note saved or retired, or "Nothing new.
     prompt: `Skill review. Agents save skills from their own work with SkillManage. Keep them few and right.
 
 1. Call SkillManage list. When there are no skills that are on, reply "STATUS: ok" and "No skills to review." and stop.
-2. For each skill that is on, view it, then SessionSearch its topic with since set to 30 days ago to see how that kind of work went since.
+2. From the list alone, pick at most 12 skills that are on: names or descriptions that cover the same method first, then the ones unused the longest. The rest wait for a later week. View each one you picked, then SessionSearch its topic with since set to 30 days ago to see how that kind of work went since.
 3. Duplicates: when two skills cover the same method, patch the better one with what only the other has, then disable the other with the reason "merged into <name>".
 4. Retire: disable a skill that nobody used for 60 days (its last use, or its created date when it was never used), or that later sessions contradict (another command or order worked, or I corrected it). Give the reason. When later work only adds a step or a pitfall, patch the skill instead.
 5. Never delete a skill and never create one here.

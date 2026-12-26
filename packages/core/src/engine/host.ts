@@ -161,31 +161,25 @@ export class EngineToolHost implements ToolHost {
     const acct = this.engine.accountOf(this.session);
     const skill = this.engine.skillNamed(name, this.session.cwd, acct);
     if (!skill) return undefined;
+    const away = this.session.device !== 'local';
     // a learned skill lives on the hub, whatever device the session runs on; its use feeds the skill review
     if (skill.learned) {
       const store = this.engine.learnedSkillsFor(acct);
       const s = store.get(skill.name);
       if (!s) return undefined;
       store.recordUse(s.name);
-      return { name: s.name, body: s.body, dir: s.dir };
+      return { name: s.name, body: s.body, dir: s.dir, away };
     }
     // a built-in skill ships as text in the binary, whatever device the session runs on
     if (skill.body !== undefined) return { name: skill.name, body: skill.body, dir: skill.dir };
-    // a member's own skill lives in their folder on the hub (<home>/accounts/<id>/skills), whatever device the session runs on
-    if (skill.source === 'account') {
-      try {
-        return { name: skill.name, body: readFileSync(skill.path, 'utf8').replace(/^---\n[\s\S]*?\n---\n?/, '').trim(), dir: skill.dir };
-      } catch {
-        return undefined;
-      }
-    }
+    // the list was read from the hub's disk (extensions/loader.ts), so the text is too, whatever device the session runs on
+    let text: string;
     try {
-      const body = await this.engine.machineFor(this.session).readText(skill.path);
-      const stripped = body.replace(/^---\n[\s\S]*?\n---\n?/, '').trim();
-      return { name: skill.name, body: stripped, dir: skill.dir };
-    } catch {
-      return undefined;
+      text = readFileSync(skill.path, 'utf8');
+    } catch (err) {
+      throw new Error(`its file on the hub could not be read (${(err as NodeJS.ErrnoException).code ?? 'unknown error'})`);
     }
+    return { name: skill.name, body: text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim(), dir: skill.dir, away };
   }
 
   async createRoutine(input: { name: string; schedule: string; prompt: string; agent?: string; cwd?: string; device?: string }) {

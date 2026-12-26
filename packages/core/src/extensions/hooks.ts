@@ -31,7 +31,7 @@ const TRACE_CAP = 4_000;
  */
 export const CONTEXT_BUDGET = {
   /** Merged context of all SessionStart or SubagentStart handlers. */
-  start: 12_000,
+  start: 16_000,
   /** Each UserPromptSubmit handler. */
   prompt: 2_000,
 } as const;

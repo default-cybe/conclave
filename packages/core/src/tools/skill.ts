@@ -54,11 +54,12 @@ export const SkillTool: Tool<SkillInput> = {
 };
 
 /** What loading a skill gives the model: its body in a <skill> block, the arguments filled in. /<skill> in a session without the tool sends the same. */
-export function skillText(skill: { name: string; body: string; dir: string }, args: string): string {
+export function skillText(skill: { name: string; body: string; dir: string; away?: boolean }, args: string): string {
   let body = skill.body;
   if (body.includes('$ARGUMENTS')) body = body.replaceAll('$ARGUMENTS', args);
+  const where = skill.away ? ' (on the hub. This session runs on another device, so its tools cannot open that folder: follow the text below without its extra files.)' : '';
   // a built-in skill has no folder, so no base directory line
-  const parts = [`<skill name="${skill.name}">`, ...(skill.dir ? [`Base directory for this skill: ${skill.dir}`, ''] : []), body.trim()];
+  const parts = [`<skill name="${skill.name}">`, ...(skill.dir ? [`Base directory for this skill: ${skill.dir}${where}`, ''] : []), body.trim()];
   if (args && !skill.body.includes('$ARGUMENTS')) parts.push('', `ARGUMENTS: ${args}`);
   parts.push('</skill>');
   return parts.join('\n');
