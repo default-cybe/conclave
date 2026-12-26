@@ -56,6 +56,7 @@ test('an exact quote past the first line of the request still offers, and shows 
     // the quote must still open the owner's message, and pasted text cannot stand in for it
     await expect(show('see all sessions so far', prompt, 'late')).rejects.toThrow('very start of their latest message');
     await expect(show('Pasted: compare my last runs', 'Pasted: compare my last runs', 'pasted')).rejects.toThrow('do not offer');
+    await expect(show('Show controls for these results', '\nShow controls for these results', 'blank')).rejects.toThrow('do not offer');
     await show(prompt, prompt, 'whole');
     expect(store.snapshot(id).offers[0]?.because).toBe('Let me compare my last runs side by side');
     hub.reply('Building it.');

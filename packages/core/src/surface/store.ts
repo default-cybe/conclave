@@ -21,7 +21,7 @@ interface Saved extends SurfaceSnapshot {
 const templatesKey = 'surfaceTemplates:owner';
 const fold = (value: string) => value.trim().replace(/\s+/g,' ').toLowerCase();
 /** Direct prose only: up to the first quoted passage, code block, tool markup or line break. */
-const opening = (value: string) => value.trim().split(/\r?\n|["`“”‘’«»<>:]|(?:^|\s)'/i,1)[0]!.trim();
+const opening = (value: string) => value.split(/\r?\n|["`“”‘’«»<>:]|(?:^|\s)'/i,1)[0]!.trim();
 function directRequest(prompt: string, because: string) {
   const quote = fold(because);
   const prose = fold(opening(prompt));

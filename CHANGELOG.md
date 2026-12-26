@@ -10,7 +10,7 @@ like `## [0.4.16] - 2026-10-24`.
 ## [0.4.167] - 2026-12-26
 
 ### Fixed
-- Skills load in chats on a paired device. Installed skills were looked up on the device instead of the hub, so most of them came back as "Unknown skill". A skill's extra files stay on the hub, and the agent is told so.
+- Skills load in chats on a paired device. Installed skills were looked up on the device instead of the hub, so most of them came back as "Unknown skill". A skill's extra files stay on the hub, and the agent is told so. A project's own skills still come from the device, and a plugin skill that links to a file outside its plugin is refused.
 - Text that skills and plugins add at the start of a chat is no longer cut off with several mode plugins on: the limit is 16,000 characters, up from 12,000.
 - A workflow whose agents all failed says failed, with the first error, instead of done. One that lost some of its agents says how many.
 - A routine that was refused a tool and gives no status shows as needing attention.

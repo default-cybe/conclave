@@ -22,7 +22,8 @@ import { workflowsOf } from '../workflows/attached';
 import { mapsOf } from '../maps/registry';
 import { pimFor } from '../pim/registry';
 import { watchesOf } from '../watches';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
+import { relative, sep } from 'node:path';
 import { runDelegate } from './delegate';
 import { SecurityProjects } from '../security/projects';
 import { TargetLogins } from '../security/target-logins';
@@ -172,14 +173,24 @@ export class EngineToolHost implements ToolHost {
     }
     // a built-in skill ships as text in the binary, whatever device the session runs on
     if (skill.body !== undefined) return { name: skill.name, body: skill.body, dir: skill.dir };
-    // the list was read from the hub's disk (extensions/loader.ts), so the text is too, whatever device the session runs on
+    // the list was read from the hub's disk (extensions/loader.ts), so the text is too, whatever device the session runs on.
+    // Not a project's: on another device the folder is that device's, and the hub may hold an unrelated one at the same path
+    // (a skill the hub also lists with no folder at all is the hub's own)
+    const theirs = away && this.engine.skillNamed(skill.name, undefined, acct)?.path !== skill.path;
     let text: string;
     try {
-      text = readFileSync(skill.path, 'utf8');
+      if (theirs) text = await this.engine.machineFor(this.session).readText(skill.path);
+      else {
+        // a plugin comes from someone else: a link in it must not bring in another file of the hub
+        const root = skill.plugin && this.engine.extensions.plugins().find((p) => p.name === skill.plugin)?.dir;
+        if (root && relative(realpathSync(root), realpathSync(skill.path)).split(sep)[0] === '..') throw new Error('it is a link to a file outside its plugin');
+        text = readFileSync(skill.path, 'utf8');
+      }
     } catch (err) {
-      throw new Error(`its file on the hub could not be read (${(err as NodeJS.ErrnoException).code ?? 'unknown error'})`);
+      const code = (err as NodeJS.ErrnoException).code;
+      throw new Error(`its file on ${theirs ? 'the device' : 'the hub'} could not be read (${code ?? (err as Error).message})`);
     }
-    return { name: skill.name, body: text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim(), dir: skill.dir, away };
+    return { name: skill.name, body: text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim(), dir: skill.dir, away: away && !theirs };
   }
 
   async createRoutine(input: { name: string; schedule: string; prompt: string; agent?: string; cwd?: string; device?: string }) {

@@ -1036,7 +1036,7 @@ export class WorkflowService {
     const body = row.result === undefined || row.result === null ? (row.error ? `Error: ${row.error}` : '(no result)') : typeof row.result === 'string' ? row.result : JSON.stringify(row.result, null, 2);
     const cut = truncateMiddle(body, max, 'omitted');
     // a failed run can still have a result; the error says what went wrong
-    const why = row.error && !body.startsWith('Error: ') ? `\n\nError: ${row.error}` : '';
+    const why = row.error && row.result !== undefined && row.result !== null ? `\n\nError: ${row.error}` : '';
     return `${head} ${counts}${why}\n\n${cut.text}${cut.truncated ? `\n\n[The result was ${body.length} chars and was cut; the full result is in run ${row.id}.]` : ''}`;
   }
 

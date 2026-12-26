@@ -96,6 +96,8 @@ const schema = { type: 'object', properties: { n: { type: 'integer' } }, require
   expect(lost.error).toContain('all 2 agents failed: no valid StructuredOutput');
   expect(lost.result).toEqual({ built: [null, null] });
   expect(svcOf(t.engine).resultText(lost)).toContain('Error: all 2 agents failed');
+  // the script's own words never hide the reason
+  expect(svcOf(t.engine).resultText({ ...lost, result: 'Error: no usable results' })).toContain('Error: all 2 agents failed');
 
   const some = await runScript(t, `${head}return { built: await parallel([() => agent('structured-never', { schema }), () => agent('say two')]) }`);
   expect([some.status, some.error]).toEqual(['done', undefined]);
