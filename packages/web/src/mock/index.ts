@@ -140,7 +140,7 @@ const BASE_CONFIG = {
   hooks: { PostToolUse: [{ matcher: 'Edit|Write', hooks: [{ type: 'command' as const, command: 'bunx biome format --write "$CLAUDE_FILE_PATHS"' }] }] },
   mcpServers: { github: { type: 'http' as const, url: 'https://api.githubcopilot.com/mcp/' }, proxmox: { command: 'pve-mcp', args: ['--host', 'pve.lan'] }, 'basic-memory': { command: 'uvx', args: ['basic-memory', 'mcp'] } },
   notifications: { ...DEFAULT_CONFIG.notifications },
-  ui: { theme: 'system' as const, onboarded: true, limitWarn: 70, limitFault: 90 },
+  ui: { theme: 'system' as const, onboarded: true, limitWarn: 70 },
   setup: { completedAt: D.NOW - 58 * 86_400_000 },
   // Refusal fallback, the owner's "safety priority" (Settings > Models): Opus on neu, Opus on personal, GLM, then ChatGPT on personal
   models: {
@@ -160,7 +160,7 @@ const BASE_CONFIG = {
 
 const FRESH_CONFIG = {
   ...DEFAULT_CONFIG,
-  ui: { theme: 'system' as const, onboarded: false, limitWarn: 70, limitFault: 90 },
+  ui: { theme: 'system' as const, onboarded: false, limitWarn: 70 },
 };
 
 /** Kai's iPhone, paired as the web app (a set up hub). */

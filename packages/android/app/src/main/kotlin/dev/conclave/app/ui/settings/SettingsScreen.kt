@@ -698,7 +698,7 @@ private val NOTIFY_EVENTS = listOf(
     "errors" to "Failures",
     "stuck" to "Stuck sessions",
     "fileConflict" to "File conflicts",
-    "limitReset" to "Limit resets",
+    "limitReset" to "Budgets and saved resets",
     "routineDone" to "Routine finished",
     "updates" to "Updates",
     "sessionDone" to "Session finished",

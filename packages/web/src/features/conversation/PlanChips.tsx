@@ -76,10 +76,10 @@ export function chipWords(f: ChatFamily, t: { warn: number; fault: number }, now
   const out = f.uses.find((u) => u.role !== 'next' && !u.ready);
   if (out) {
     const name = markedName(out.a);
-    if (out.next) return { text: `${name} full → ${markedName(out.next)}`, short: `full → ${markedName(out.next)}`, tone: 'fault' };
+    if (out.next) return { text: `${name} full → ${markedName(out.next)}`, short: `full → ${markedName(out.next)}`, tone: 'warn' };
     const until = out.a.until ?? out.window?.resetsAt;
     const words = until && until > now ? `Full until ${resetWords(until, now)}` : 'Full';
-    return { text: words, short: words, tone: 'fault' };
+    return { text: words, short: words, tone: 'warn' };
   }
   const u = f.tight;
   const w = u?.window;

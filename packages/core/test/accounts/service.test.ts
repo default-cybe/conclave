@@ -57,6 +57,18 @@ describe('the accounts service', () => {
     expect(svc.accountFor('openrouter', 'anthropic/claude-opus-5-5')).toBeUndefined();
   });
 
+  test('a plan used when a model refuses can be lent too, and keeps both; its Daybreak models stay out', () => {
+    const now = { t: Date.parse('2026-12-26T09:00:00Z') };
+    const { svc } = setup(now);
+    const windows = [{ name: '7d', usedPercent: 32, resetsAt: now.t + 70 * H }];
+    svc.setCliproxy({ provider: 'cliproxy', management: true, credentials: [cred('codex-a.json', { provider: 'codex', prefix: 'gpt', windows, models: [{ id: 'gpt-6-sol' }, { id: 'gpt-daybreak-blue-latest' }] })] });
+    svc.patch('codex-a', { refusal: true });
+    const s = svc.patch('codex-a', { share: { with: ['nihir'], mode: 'open', percent: 60, days: 3 } });
+    expect(s.accounts.find((a) => a.id === 'codex-a')).toMatchObject({ refusal: true, share: { with: ['nihir'], open: true } });
+    expect(svc.refusalAccounts('gpt-6-sol').map((a) => a.id)).toEqual(['codex-a']);
+    expect(svc.lentTo('nihir')).toMatchObject([{ models: ['gpt/gpt-6-sol'], open: true }]);
+  });
+
   test('wire vendor needs an exclusive model or prefix, not the first inferred account', () => {
     const { svc } = setup({ t: Date.now() });
     const model = 'claude-sonnet-5-5';

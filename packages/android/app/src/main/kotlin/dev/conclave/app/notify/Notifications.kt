@@ -54,8 +54,8 @@ object Notifications {
             NotificationChannel(CHANNEL_SESSIONS, "Sessions", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "A chat finished or needs input"
             },
-            NotificationChannel(CHANNEL_LIMITS, "Limit resets", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Usage limits hit or reset"
+            NotificationChannel(CHANNEL_LIMITS, "Budgets and saved resets", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "A budget nearly or fully spent, or a saved reset used"
             },
             NotificationChannel(CHANNEL_ROUTINES, "Routines", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Scheduled routine results"

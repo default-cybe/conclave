@@ -30,7 +30,7 @@ struct MemoryUsageTests {
         #expect(UsageWords.used(LimitWindow(name: "5h", limit: 100)) == nil)
         #expect(UsageWords.used(LimitWindow(name: "5h", usedPercent: 0)) == 0)
         #expect(UsageWords.used(LimitWindow(name: "5h", usedPercent: 140)) == 100)
-        #expect(UsageWords.level(42) == .normal && UsageWords.level(71) == .warn && UsageWords.level(90) == .fault)
+        #expect(UsageWords.level(42) == .normal && UsageWords.level(71) == .warn && UsageWords.level(100) == .warn)
         #expect(UsageWords.balance(LimitWindow(name: "credits", remaining: 40)) == "40 balance")
         let w = LimitWindow(name: "5h", usedPercent: 42, resetsAt: 10_000_000)
         #expect(UsageWords.reset(w, now: 10_000_000 - (2 * 3600 + 10 * 60) * 1000) == "resets in 2h 10m")

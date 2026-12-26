@@ -328,7 +328,7 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
     send: (provider, req) => sendStarter(providers, provider, req),
     read: (id, o) => accounts.readNow(id, o),
     record: (row) => void usage.record(row),
-    notify: (title, body) => engine.notifyEvent('limitReset', { title, body, level: 'warning', link: '/settings/accounts' }),
+    notify: (title, body) => engine.notifyEvent('errors', { title, body, level: 'warning', link: '/settings/accounts' }),
     changed: () => accounts.refreshView(),
   });
   accounts.setStarterView({ view: (f, all) => starter.view(f, all), noted: () => starter.noted(), onEnable: () => starter.noteShown() });

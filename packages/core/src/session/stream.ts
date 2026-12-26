@@ -620,10 +620,12 @@ async function streamCall(
       // Through CLIProxyAPI (the hub's, or a member's own): its request-retry already retried it (cliproxy/config.ts), so the hub tries once more only
       const viaCpa = accounts ? resolved.provider === accounts.gateway : paidBy === 'own' && (isShared(resolved.provider) || engine.access.ownPlan(accountId, resolved.provider));
       let shortWait: number | undefined;
-      const shortAcct = e.code === 'short_limit' && accounts && paidBy === 'hub' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts.accountFor(resolved.provider, resolved.model, target.sessionId)) : undefined;
+      // auth_unavailable that names no expired login: CLIProxyAPI also says it while the plan's window is spent
+      const maybeSpent = e.code === 'sign_in' && !/expired|invalid_grant|unauthori[sz]ed|revoked/i.test(`${e.message} ${e.body ?? ''}`);
+      const shortAcct = (e.code === 'short_limit' || maybeSpent) && accounts && paidBy === 'hub' ? ((target.pin?.provider === resolved.provider ? target.pin.account : undefined) ?? accounts.accountFor(resolved.provider, resolved.model, target.sessionId)) : undefined;
       // shortcut: a bare id on several plans clears only the account the hub inferred; CLIProxyAPI rotates to the others itself
       const shortLabel = (shortAcct ? accounts?.account(shortAcct)?.label : undefined) ?? engine.providerLabel(resolved.provider);
-      if (e.code === 'short_limit') {
+      if (e.code === 'short_limit' || maybeSpent) {
         // the plan's own usage read says the window this model draws from is spent: that is the limit to wait for
         const spent = shortAcct ? accounts!.planWindowSpent(shortAcct, resolved.model) : undefined;
         if (spent) {
@@ -631,10 +633,10 @@ async function streamCall(
           e.code = 'plan_window';
           e.resetAt = spent;
           e.retryAfterMs = Math.max(0, spent - Date.now());
-        } else if (viaCpa) {
+        } else if (e.code === 'short_limit' && viaCpa) {
           // a safety net when CLIProxyAPI gave up before a Retry-After it could not wait out: once, after it, capped
           if (shortTries === 0) shortWait = Math.min(shortLimitTiming.cpaOnceMs, Math.max(shortLimitTiming.baseMs, e.retryAfterMs ?? 0));
-        } else {
+        } else if (e.code === 'short_limit') {
           shortSince ||= Date.now();
           const base = shortLimitTiming.baseMs;
           const wait = Math.max(base / 2, e.retryAfterMs ?? 0, Math.min(30_000, base * 2 ** shortTries)) + Math.floor(Math.random() * (base / 2));

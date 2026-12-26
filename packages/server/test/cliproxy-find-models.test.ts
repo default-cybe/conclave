@@ -133,9 +133,10 @@ test('a run probes only new ids, classifies them, researches the gap, and notifi
     (m as any).version = '8.1.24';
     await m.discover(false);
     expect(probed).toEqual(['a.json gpt-6.4']);
-    // the gap is told once, not again on the next run (health watch)
+    // the gap shows on the Accounts page (health watch) and does not notify
     const gapNotes = engine.calls.filter((c) => c.method === 'notifyEvent').map((c) => (c.args[1] as { title: string }).title).filter((t) => t.includes('cannot route'));
-    expect(gapNotes).toEqual(['CLIProxyAPI cannot route gpt-6.4 yet']);
+    expect(gapNotes).toEqual([]);
+    expect(m.healthAlerts().map((a) => a.title)).toEqual(['CLIProxyAPI cannot route gpt-6.4 yet']);
   } finally {
     await m.close();
     engine.cleanup();

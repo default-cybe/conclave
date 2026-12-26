@@ -121,10 +121,10 @@ public struct NotifyDevice: Sendable, Hashable, Codable, Identifiable {
 public enum NotifyWords {
     public static let events: [(key: String, label: String, help: String)] = [
         ("approvalNeeded", "Approvals and questions", "A session is waiting on you. Answer from the notification or the Inbox."),
-        ("errors", "Failures", "A session or a routine failed."),
+        ("errors", "Failures", "A session, a routine or an account failed."),
         ("stuck", "Stuck sessions", "A running session made no progress for 5 minutes, or one tool failed the same way 3 times. Stop it or keep waiting from the Inbox."),
         ("fileConflict", "File conflicts", "Two chats edited the same file within 10 minutes. Both are linked from the Inbox."),
-        ("limitReset", "Limit resets", "A plan you ran out of is usable again."),
+        ("limitReset", "Budgets and saved resets", "A budget you set is nearly or fully spent, or a saved reset was used. A plan at its limit does not notify you."),
         ("routineDone", "Routine finished", "Each routine run, with its summary. A routine can turn this off for itself."),
         ("updates", "Updates", "The hub updated itself, or an update failed or was rolled back."),
         ("sessionDone", "Session finished", "A session finished its turn while you were away."),

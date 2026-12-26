@@ -61,7 +61,7 @@ import { antigravityProject, mapAntigravityQuota, mapAntigravityUsage } from '@c
 import { mapKiroQuota } from '@conclave/core/usage/readers/kiro.ts';
 import { CHATGPT_RESET_WARNING, CREDIT_ID, RESET_LINKS, autoInputs, autoPick, availableResets, consumeCode, parseResetCredits, pendingSettled, redeemFor, type RedeemEntry } from '@conclave/core/accounts/resets.ts';
 import type { AccountAlertDto, AccountHealthResult, ResetCredit, ResetsDto } from '@conclave/core/client/accounts.ts';
-import { HealthWatch, ensureHealthRoutine, gapProblems, isTos, keyProblems, pluginProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
+import { HealthWatch, ensureHealthRoutine, gapProblems, isLimit, isTos, keyProblems, pluginProblems, problemsOf, suspects } from '@conclave/core/accounts/health.ts';
 import { providerKeyPools } from '@conclave/core/providers/pooled.ts';
 import type { LimitWindow } from '@conclave/core/types.ts';
 import { markHubPrivate } from '@conclave/core/machine/private.ts';
@@ -459,6 +459,8 @@ export class CliproxyManager {
   private healthWatch?: HealthWatch;
   /** Plans a ToS refusal is being paused for now. */
   private readonly pausing = new Set<string>();
+  /** When each plugin's update to its pin was last tried (updatePlugins). */
+  private readonly pluginTried = new Map<string, number>();
   /** Restarts the members' CLIProxyAPI on the program now installed, one at a time (app.ts: MemberPlansManager.restartAll). */
   restartMembers?: () => Promise<void>;
 
@@ -1150,7 +1152,9 @@ export class CliproxyManager {
   private toAccount(c: RawCredential): SubscriptionAccountDto {
     const provider = ACCOUNT_PROVIDER[c.provider] ?? c.provider;
     const st = (c.status ?? '').toLowerCase();
-    const state: SubscriptionAccountState = c.disabled || st === 'disabled' ? 'disabled' : st === 'error' ? 'error' : c.unavailable ? 'unavailable' : st === 'refreshing' || st === 'pending' ? 'refreshing' : st === 'active' || st === '' ? 'active' : 'unknown';
+    // CLIProxyAPI also says "error" for a plan at its limit: that is limited, not failed or signed out
+    const spent = st === 'error' && isLimit(c.statusMessage ?? '');
+    const state: SubscriptionAccountState = c.disabled || st === 'disabled' ? 'disabled' : spent ? 'unavailable' : st === 'error' ? 'error' : c.unavailable ? 'unavailable' : st === 'refreshing' || st === 'pending' ? 'refreshing' : st === 'active' || st === '' ? 'active' : 'unknown';
     const label = c.email ?? c.account ?? (c.label && !/ user$/i.test(c.label) ? c.label : undefined);
     return {
       name: c.name,
@@ -1312,7 +1316,7 @@ export class CliproxyManager {
     this.accounts = this.raw.map((x) => this.toAccount(x));
     const label = name ?? this.toAccount(c).label ?? this.planName(c);
     log.warn(`${PROVIDER_ID}: ${label} needs a hardware-key sign-in for Daybreak; Daybreak skips it until it is signed in again`);
-    this.engine.notifyEvent?.('limitReset', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/accounts#cliproxy' });
+    this.engine.notifyEvent?.('errors', { title: `${label}: Daybreak needs a hardware-key sign-in`, body: hardwareKeyWords(label), level: 'warning', link: '/settings/accounts#cliproxy' });
     this.feedAccounts();
     this.applyProvider();
     this.publish();
@@ -1365,7 +1369,8 @@ export class CliproxyManager {
       const cooldowns = (c.cooldowns ?? []).filter((x) => x.retryAt && x.retryAt > now).map((x) => ({ ...(x.scope === 'model' && x.model ? { model: x.model } : {}), reason: x.reason, until: x.retryAt! }));
       if (!cooldowns.length && c.unavailable && c.nextRetryAfter && c.nextRetryAfter > now) cooldowns.push({ reason: 'unknown', until: c.nextRetryAfter });
       const st = (c.status ?? '').toLowerCase();
-      const error = st === 'error' ? (c.statusMessage ?? STATUS_WORDS.error) : undefined;
+      // at its limit: the windows and cooldowns say so, with the reset
+      const error = st === 'error' && !isLimit(c.statusMessage ?? '') ? (c.statusMessage ?? STATUS_WORDS.error) : undefined;
       const a = this.toAccount(c);
       return {
         name: c.name,
@@ -1413,7 +1418,7 @@ export class CliproxyManager {
   /** Account health alerts (core accounts/health.ts); the owner's hub only, a member's plans are not the owner's to hear about. */
   private get health(): HealthWatch | undefined {
     if (!this.updater) return undefined;
-    this.healthWatch ??= new HealthWatch(this.engine.repos.kv, (n) => this.engine.notifyEvent?.(n.level === 'error' ? 'errors' : 'limitReset', { ...n, link: '/settings/accounts' }));
+    this.healthWatch ??= new HealthWatch(this.engine.repos.kv, (n) => this.engine.notifyEvent?.('errors', { ...n, link: '/settings/accounts' }));
     return this.healthWatch;
   }
 
@@ -1437,11 +1442,33 @@ export class CliproxyManager {
       const now = Date.now();
       const { accounts } = this.accountService.status();
       const paused = new Set(accounts.filter((a) => !a.enabled).map((a) => a.id));
-      health.observe('plans', problemsOf(accounts, now, new Set(health.open().map((a) => a.key))), now, paused);
+      health.observe('plans', problemsOf(accounts, now), now, paused);
       health.observe('plugins', pluginProblems(this.plugins, SUBSCRIPTION_PLUGINS), now);
+      this.updatePlugins(now);
       this.enforceRefusals();
     } catch (err) {
       log.warn(`account health: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Bring an installed plugin older than its reviewed pin up to it (the same
+   * checked install a sign-in does), tried once a day: an old Kiro plugin
+   * calls addresses Kiro no longer answers. Its open problem shows until then.
+   */
+  private updatePlugins(now: number): void {
+    const mgmt = this.mgmt;
+    if (this.mode() !== 'builtin' || !mgmt || this.pluginInstallProblem()) return;
+    for (const p of this.plugins) {
+      if (!pluginProblems([p], SUBSCRIPTION_PLUGINS).length || now - (this.pluginTried.get(p.id) ?? -Infinity) < DAY_MS) continue;
+      this.pluginTried.set(p.id, now);
+      void mgmt
+        .ensureSubscriptionPlugin(p.id)
+        .then(async () => {
+          this.plugins = await mgmt.oauthPlugins();
+          log.info(`${p.name} plugin updated from ${p.version} to ${SUBSCRIPTION_PLUGINS[p.id].version}`);
+        })
+        .catch((err) => log.warn(`could not update the ${p.name} plugin, trying again tomorrow: ${(err as Error).message}`));
     }
   }
 
@@ -1489,16 +1516,24 @@ export class CliproxyManager {
     const refused = new Set<string>();
     const checked: AccountHealthResult['checked'] = [];
     for (const a of list) {
-      const model = a.models[0]?.id;
-      if (!model || !a.credential) {
+      // small models first: every plan has one. A model the plan does not run says nothing about the plan, so a few are tried
+      const small = (id: string) => /mini|haiku|flash|lite/i.test(id);
+      const models = [...new Set(a.models.map((m) => splitAccount(m.id).model))].sort((x, y) => Number(small(y)) - Number(small(x))).slice(0, 4);
+      if (!models.length || !a.credential) {
         checked.push({ account: a.id, label: a.label, ok: false, detail: 'It lists no model to test with.' });
         continue;
       }
       try {
-        const r = await mgmt.probeModel(a.credential, splitAccount(model).model);
+        let r: Awaited<ReturnType<typeof mgmt.probeModel>>;
+        for (const model of models) {
+          r = await mgmt.probeModel(a.credential, model);
+          if (!r || isTos(r.text) || (r.status !== 404 && classifyProbe(r.status, r.text) !== 'not_on_plan')) break;
+        }
         if (!r) return { checked, skipped: plans.length - list.length, note: 'This CLIProxyAPI cannot test a plan. Update it.' };
         if (r.status !== 200 && isTos(r.text)) refused.add(a.id);
-        checked.push({ account: a.id, label: a.label, ok: r.status === 200, ...(r.status === 200 ? {} : { detail: refused.has(a.id) ? `Refused for its terms of service (HTTP ${r.status}).` : `The test call failed (HTTP ${r.status}).` }) });
+        // at its limit, or answering that it lacks the model, is signed in and working
+        const ok = r.status === 200 || (!isTos(r.text) && (r.status === 429 || isLimit(r.text) || classifyProbe(r.status, r.text) === 'not_on_plan'));
+        checked.push({ account: a.id, label: a.label, ok, ...(ok ? {} : { detail: refused.has(a.id) ? `Refused for its terms of service (HTTP ${r.status}).` : `The test call failed (HTTP ${r.status}).` }) });
       } catch (err) {
         checked.push({ account: a.id, label: a.label, ok: false, detail: (err as Error).message });
       }
@@ -2113,8 +2148,8 @@ export class CliproxyManager {
     // a verified new model is in the picker already (it is on the plan's list); say so once
     const ready = findings.filter((f) => f.probe === 'ok' && old.get(f.id)?.probe !== 'ok');
     if (ready.length) this.engine.notifyEvent?.('updates', { title: ready.length === 1 ? `New model ready: ${ready[0].id}` : `${ready.length} new models ready`, body: `${ready.map((f) => f.id).join(', ')} answered a test call and is in the model picker. Your default models did not change.`, level: 'info', link: '/settings/accounts#cliproxy' });
-    // a new catalog gap is told once (health watch, deduped across restarts); a member's hub has none
-    this.health?.observe('gaps', gapProblems(findings.filter(gap).map((f) => f.id)), now, undefined, { group: true });
+    // a catalog gap shows on the Accounts page (health watch); a member's hub has none
+    this.health?.observe('gaps', gapProblems(findings.filter(gap).map((f) => f.id)), now);
     this.audit('models.discover', `${probes} probes, ${added.length} new, ${gone.length} gone`);
     if (ready.length) this.applyProvider();
     this.publish();

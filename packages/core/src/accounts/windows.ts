@@ -7,6 +7,9 @@
  */
 import type { LimitState, LimitWindow, LimitWindowKind } from '../types';
 
+/** True when an account's error text says its sign-in ended; any other error is a failure, not a sign-out. Here because the web reads it too. */
+export const isSignIn = (text: string): boolean => /sign.?in|signed out|log.?in|expired|unauthori[sz]ed|\b401\b|refresh token|invalid_grant|re-?auth|auth_unavailable/i.test(text);
+
 const HOUR = 3_600_000;
 
 /** Where a limit state is kept: its provider, or provider:account for one account's windows. */

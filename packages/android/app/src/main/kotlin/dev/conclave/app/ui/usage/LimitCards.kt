@@ -35,13 +35,12 @@ import dev.conclave.client.model.AccountDto
 import dev.conclave.client.model.LimitState
 import dev.conclave.client.model.LimitWindow
 
-/** Fill colour of a limit: neutral below [warn], amber from it, red from 90% (spec 10.9); dim when stale or unknown. */
+/** Fill colour of a limit: neutral below [warn], amber from it (a used up plan is no error, spec 10.9); dim when stale or unknown. */
 @Composable
 fun limitColor(used: Int?, stale: Boolean = false, warn: Int = 70): Color {
     val c = Conclave.colors
     return when {
         used == null || stale -> c.fg3
-        used >= 90 -> c.fault
         used >= warn -> c.warn
         else -> c.meterOn
     }
@@ -94,7 +93,7 @@ fun LimitRow(w: LimitWindow, full: Boolean, stale: Boolean, now: Long) {
                 modifier = Modifier.width(80.dp),
             )
         }
-        Limits.resetLine(w, now, full).takeIf { it.isNotEmpty() }?.let { Text(it, style = ConclaveType.meta, color = if (full) c.fault else c.fg3) }
+        Limits.resetLine(w, now, full).takeIf { it.isNotEmpty() }?.let { Text(it, style = ConclaveType.meta, color = if (full) c.warn else c.fg3) }
         if (!full && !stale) Limits.forecastLine(w, now)?.let { Text(it, style = ConclaveType.meta, color = c.warn) }
     }
 }
@@ -114,7 +113,7 @@ fun limitOf(a: AccountDto, limits: List<LimitState>): LimitState =
  * One plan or key (spec A.2 AccountLimitCard): mark and name, one state
  * word; a [LimitRow] per window in hub order (rate windows only from 50%); a
  * footer with where the numbers came from, the window starter and why the
- * router passed it over. A full window draws the border in fault.
+ * router passed it over. A full window draws the border in warn.
  */
 @Composable
 fun LimitCard(limit: LimitState, account: AccountDto? = null, next: Boolean = false, skipped: String? = null) {
@@ -129,7 +128,7 @@ fun LimitCard(limit: LimitState, account: AccountDto? = null, next: Boolean = fa
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = if (blocked) BorderStroke(1.dp, c.fault) else null,
+        border = if (blocked) BorderStroke(1.dp, c.warn) else null,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Column(Modifier.padding(14.dp)) {
@@ -154,7 +153,7 @@ fun LimitCard(limit: LimitState, account: AccountDto? = null, next: Boolean = fa
                     }
                     Text(s.word, style = ConclaveType.meta, color = tone, maxLines = 1)
                 } else if (limit.blocked == true) {
-                    Text("Limited", style = ConclaveType.meta, color = c.fault)
+                    Text("Limited", style = ConclaveType.meta, color = c.warn)
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -181,7 +180,7 @@ fun LimitCard(limit: LimitState, account: AccountDto? = null, next: Boolean = fa
                     style = ConclaveType.meta,
                     color = when {
                         stale -> c.warn
-                        limit.starter?.state == "stopped" -> c.fault
+                        limit.starter?.state == "stopped" -> if (limit.starter?.reason == "429") c.warn else c.fault
                         else -> c.fg3
                     },
                 )

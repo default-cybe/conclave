@@ -517,18 +517,10 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   }
 
   if (!cfg.limits.autoResume || !resetAt || resetAt - Date.now() > 24 * 3600_000) {
-    engine.notice(sessionId, `Rate limit on ${modelRef}: ${err.message}${resetAt ? `. Resets ${new Date(resetAt).toLocaleString()}.` : ''}`, 'error');
+    engine.notice(sessionId, `Rate limit on ${modelRef}: ${err.message}${resetAt ? `. Resets ${new Date(resetAt).toLocaleString()}.` : ''}`, 'warning');
     return {};
   }
 
-  /** The provider's name in the session's own registry (a member's model may be unknown to the hub's); the ref itself when it does not resolve. */
-  const providerWords = (e: typeof engine, id: string, ref: string): string => {
-    try {
-      return e.providerLabel(e.registryFor(e.getSession(id)!).resolve(ref).provider);
-    } catch {
-      return ref;
-    }
-  };
   const waitMs = Math.max(5_000, resetAt - Date.now());
   // the resumed run continues this user turn: the regression gate compares with the code from before it
   keepTurnBase(engine, sessionId, runner.turnCheckpoint);
@@ -536,13 +528,6 @@ export async function handleLimit(engine: Engine, runner: SessionRunner, modelRe
   engine.scheduler.enqueue('session.resume', resetAt + 2000, { sessionId, modelRef }, `resume:${sessionId}`);
   const why = fallback ? ` It waits instead of switching to ${fallback}, which would read the whole chat again.` : '';
   engine.notice(sessionId, `Usage limit reached. This session will continue automatically when the limit resets (${new Date(resetAt).toLocaleString()}).${why}`, 'warning', undefined, limitMeta(engine, sessionId, modelRef, resetAt));
-  engine.notifyEvent('limitReset', {
-    title: 'Usage limit reached',
-    body: `${providerWords(engine, sessionId, modelRef)} is rate limited. Conclave will resume this session when it resets.`,
-    level: 'warning',
-    sessionId,
-    link: `/s/${sessionId}`,
-  });
   log.info(`parked ${sessionId} for ${Math.round(waitMs / 1000)}s until ${new Date(resetAt).toISOString()}`);
   return { parked: true };
 }

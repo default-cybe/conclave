@@ -127,6 +127,9 @@ describe('what blocks an account', () => {
     const modelCool = { ...acct1(), cooldowns: [{ model: 'claude-opus-5-5', reason: 'model_not_supported', until: now + 600_000 }] };
     expect(assess(modelCool, now, 'claude-sonnet-5-5').state).toBe('unknown');
     expect(assess(modelCool, now, 'claude-opus-5-5').state).toBe('cooldown');
+    // one model the plan lacks does not block the account; a spent quota on one still shows
+    expect(assess(modelCool, now).state).toBe('unknown');
+    expect(assess({ ...modelCool, cooldowns: [{ model: 'claude-opus-5-5', reason: 'quota', until: now + 600_000 }] }, now).state).toBe('cooldown');
     expect(assess({ ...acct1([w5h(30, now + H)]), blockedUntil: now + 60_000 }, now).state).toBe('limited');
     expect(assess({ ...acct1([w5h(30, now + H)]), blockedUntil: now - 1 }, now).state).toBe('ready');
   });

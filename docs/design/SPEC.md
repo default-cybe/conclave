@@ -660,9 +660,9 @@ Two kinds only.
 
 **Limit gauge** (usage limits only, Home and Usage):
 - Segmented ticks: 24 segments, 2px gaps, 8px tall (6px on phones), segment radius 0.5px.
-- Off segments `--meter-off`. On segments `--meter-on` below 70%, `--warn` from 70%, `--fault` from 90%. Threshold values come from hub config `ui.limitWarn` and `ui.limitFault` (defaults 70 and 90) and must not be hardcoded in components.
+- Off segments `--meter-off`. On segments `--meter-on` below 70%, `--warn` from 70% up to 100%: a used up plan is not an error. Threshold values come from hub config `ui.limitWarn` (default 70) and `ui.limitFault` (unset; `--fault` from it when someone sets it) and must not be hardcoded in components.
 - Layout per window row: window name (`meta` `--fg-3`, 72px column: "5 hours", "Week", "Week, Opus"), gauge (flex), percent right aligned tabular in the same color as the fill (`--fg` when neutral). Under the row, when relevant: "resets in 1h 22m" (`meta` `--fg-3`, the countdown tabular). Prompt quotas show "396 of 600 left" instead of a percent label in the reset line.
-- Blocked (provider refusing): percent shows "100%", fill `--fault`, reset line reads "Blocked. Resets at 15:42 (in 1h 22m)." in `--fault`.
+- Blocked (provider refusing): percent shows "100%", fill `--warn`, reset line reads "Full. Resets 15:42 (in 1h 22m)." in `--warn`.
 - `role="meter"`, `aria-valuenow`, `aria-valuemin=0`, `aria-valuemax=100`, `aria-label="Claude Max, 5 hours, 72%"`.
 
 **Meter** (everything else: context window, cache hits, task steps, storage):

@@ -4,7 +4,7 @@
  * now (its model, the agents and subagents it started that are still at
  * work), "Anthropic 18% left · resets 16:30", and "+2" for the other plans.
  * 20% or less left is warn; a plan that is out reads "limit reached" in
- * fault with Switch model. A plan with no window read says "usage unknown",
+ * warn too, with Switch model. A plan with no window read says "usage unknown",
  * never 0%. A click opens Classic's plans popover with every plan and the
  * agents on it. Never in the header: that keeps only the running state.
  */
@@ -65,16 +65,16 @@ export function tightest(uses: readonly UsageUse[]): UsageUse | undefined {
 }
 
 /** What the line says about one plan. */
-export function usageWords(u: UsageUse, now: number): { text: string; tone: 'neutral' | 'warn' | 'fault' | 'dim' } {
+export function usageWords(u: UsageUse, now: number): { text: string; tone: 'neutral' | 'warn' | 'dim' } {
   const reset = u.resetsAt && u.resetsAt > now ? ` · resets ${resetWords(u.resetsAt, now)}` : '';
-  if (u.blocked || u.left === 0) return { text: `${u.vendorName} limit reached${reset}`, tone: 'fault' };
+  if (u.blocked || u.left === 0) return { text: `${u.vendorName} limit reached${reset}`, tone: 'warn' };
   // the owner's first plan is out and calls go to another: say both, never the stand-in's room alone
   const who = u.full ? `${u.vendorName} ${u.full[0]} full${u.full.length > 1 ? ` +${u.full.length - 1}` : ''} · ${u.label ?? 'next plan'}` : u.vendorName;
   if (u.left === undefined) return { text: `${who} usage unknown`, tone: 'dim' };
   return { text: `${who} ${u.left}% left${reset}`, tone: u.full || u.left <= 20 ? 'warn' : 'neutral' };
 }
 
-const TONE = { neutral: 'text-fg-3', dim: 'text-fg-3', warn: 'text-[var(--p-need,var(--warn))]', fault: 'text-fault' } as const;
+const TONE = { neutral: 'text-fg-3', dim: 'text-fg-3', warn: 'text-[var(--p-need,var(--warn))]' } as const;
 
 /** The models a session's mode runs besides its own: debaters and judge, jurors and judge. Agent names ("@coder") are skipped. */
 export function modeModels(s: Pick<Session, 'modeConfig'> | undefined): string[] {
@@ -117,7 +117,7 @@ export function NextUsageLine({ session, model }: { session?: Session; model?: s
         </span>
         {more > 0 && <span className="nx-num shrink-0 text-fg-3">+{more}</span>}
       </button>
-      {w.tone === 'fault' && (
+      {(top.blocked || top.left === 0) && (
         <button type="button" onClick={openModelPicker} className="link shrink-0 text-[12.5px] phone:min-h-9 phone:text-[13px]">
           Switch model
         </button>

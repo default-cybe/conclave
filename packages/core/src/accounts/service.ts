@@ -32,7 +32,7 @@ import type { EventBus } from '../util/bus';
 import { catalogEntries, familyForProvider, lookupModel } from '../providers/catalog';
 import { budgetPeriod, hubZone, validZone, type Period } from './period';
 import { assess, bareModel, orderIds, ownModel, pickAccount, priorities, reaches, routeFor, usable, type AccountView, type Verdict } from './policy';
-import { checkShare, shareState } from './share';
+import { checkShare, lendable, shareState } from './share';
 import { credentialVendor, vendorName, vendorOfModel } from './vendors';
 import type { LentPlan } from '../people/plans';
 import { splitAccount } from '../providers/split';
@@ -577,7 +577,7 @@ export class AccountsService {
 
   private shareNow(a: Acct, view: AccountView, now: number): { open: boolean; why: string } {
     const ready = view.enabled && !view.error && usable(assess(view, now));
-    return shareState(a.cfg.share!, { ready, refusal: a.cfg.refusal, windows: view.windows }, now);
+    return shareState(a.cfg.share!, { ready, windows: view.windows }, now);
   }
 
   /** The signed in plans lent to this person, open now or not (accounts/share.ts). One without a short name cannot be reached alone, so it is not lent. */
@@ -587,7 +587,7 @@ export class AccountsService {
     return all.flatMap((a) => {
       const prefix = a.facts?.prefix;
       if (a.cfg.kind !== 'subscription' || !prefix || !a.cfg.share?.with.includes(borrower)) return [];
-      const models = this.models(a).map((m) => bareModel(m.id));
+      const models = this.models(a).map((m) => bareModel(m.id)).filter(lendable);
       const limited = models.filter((m) => !usable(assess(this.view(a, now, m), now, m)));
       return [{ account: a.cfg.id, label: this.label(a, all), prefix, models: models.map((m) => `${prefix}/${m}`), limited: limited.map((m) => `${prefix}/${m}`), ...this.shareNow(a, this.view(a, now), now) }];
     });
@@ -987,7 +987,6 @@ export class AccountsService {
         if (a.kind !== 'subscription') throw new AccountsError(400, 'Only signed in plans are shared. Give a person an API key with a budget in Settings > People.');
         a.share = share;
       }
-      if (a.share && a.refusal) throw new AccountsError(400, 'A plan used when a model refuses is not shared: its approval is for you alone. Turn one of the two off.');
       if (budget === null) delete a.budget;
       else if (budget) {
         if (a.kind !== 'api') throw new AccountsError(400, 'Budgets are for API keys. A plan has its own limits.');

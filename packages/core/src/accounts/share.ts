@@ -9,6 +9,7 @@
  * stays the lender's. No reading of the week means closed.
  */
 import type { PlanShare } from '../client/accounts';
+import { cyberChoices, retiredAlias } from '../providers/access-programs';
 import type { LimitWindow } from '../types';
 import { annotateWindow, windowScope } from './windows';
 
@@ -26,9 +27,8 @@ export const SHARE_DEFAULTS: Record<PlanShare['mode'], { percent: number; days: 
 const daysWord = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 
 /** Whether the plan is lent now, and why, in words for its owner. `ready`: on, signed in and not at a limit. */
-export function shareState(share: PlanShare, plan: { ready: boolean; refusal?: boolean; windows: LimitWindow[] }, now: number): { open: boolean; why: string } {
+export function shareState(share: PlanShare, plan: { ready: boolean; windows: LimitWindow[] }, now: number): { open: boolean; why: string } {
   const no = (why: string) => ({ open: false, why });
-  if (plan.refusal) return no('A plan used when a model refuses is not shared.');
   if (!plan.ready) return no('The plan cannot take calls now.');
   const live = plan.windows.map((w) => (w.kind ? w : annotateWindow(w))).filter((w) => w.usedPercent !== undefined && !windowScope(w.name));
   const week = live.find((w) => w.kind === 'weekly' && w.resetsAt !== undefined && w.resetsAt > now);
@@ -44,6 +44,9 @@ export function shareState(share: PlanShare, plan: { ready: boolean; refusal?: b
   if (session && session.usedPercent! >= SHARE_SESSION_MAX) return no(`The 5 hour limit is at ${Math.round(session.usedPercent!)}%. Opens again when it is under ${SHARE_SESSION_MAX}%.`);
   return { open: true, why: `The week is at ${used}%.` };
 }
+
+/** Whether a lent plan offers this model: one that only runs on a cyber approval (Daybreak) stays the lender's, whose approval it is. */
+export const lendable = (model: string): boolean => !retiredAlias(model) && (!cyberChoices(model).length || cyberChoices(model).includes('standard'));
 
 /** A share as sent, checked; a string says what is wrong. Who it names is checked by the route (server routes-accounts.ts). */
 export function checkShare(v: unknown): PlanShare | string {

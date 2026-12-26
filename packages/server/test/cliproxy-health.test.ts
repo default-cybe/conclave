@@ -7,6 +7,7 @@
 import { expect, test } from "bun:test";
 import type { CliproxyCredentialFacts } from "@conclave/core/accounts/service.ts";
 import { CliproxyManager } from "../src/cliproxy";
+import { SUBSCRIPTION_PLUGINS } from "../src/cliproxy/management";
 import { createFakeEngine } from "./fake-engine";
 
 const KEY = "sk-hub-openai-test-0123456789wxyz";
@@ -115,6 +116,123 @@ test("a ToS pause that failed is tried again on the next pass, and the notice do
     const told = notes().filter((n) => n.title.includes("refused"));
     expect(told).toHaveLength(1);
     expect(told[0].body).not.toContain("paused it");
+  } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+test("a test call tries another model when the plan lacks the first, and a limit is no failure", async () => {
+  const models = [{ id: "gpt-5" }, { id: "gpt-5-mini" }, { id: "gpt-6" }];
+  const { engine, m, internal, idOf, notes } = setup([
+    cred("copilot.json", { models }),
+    cred("limited.json"),
+    cred("gone.json", { models }),
+  ]);
+  const asked: string[] = [];
+  internal.mgmt.probeModel = async (name: string, model: string) => {
+    asked.push(`${name}:${model}`);
+    if (name === "limited.json")
+      return { status: 429, text: '{"error":"The usage limit has been reached"}' };
+    if (name === "copilot.json" && model === "gpt-5")
+      return { status: 200, text: '{"status":"ok"}' };
+    return { status: 404, text: '{"error":"no such thing"}' };
+  };
+  try {
+    const r = await m.healthCheck();
+    const ok = (name: string) =>
+      r.checked.find((c) => c.account === idOf(name))?.ok;
+    expect([ok("copilot.json"), ok("limited.json"), ok("gone.json")]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    // the small model first, then the next one
+    expect(asked.filter((a) => a.startsWith("copilot.json"))).toEqual([
+      "copilot.json:gpt-5-mini",
+      "copilot.json:gpt-5",
+    ]);
+    // a failed test shows on the Accounts page only
+    expect(m.healthAlerts().map((a) => a.reason)).toEqual(["probe"]);
+    expect(notes()).toEqual([]);
+  } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+test("a credential CLIProxyAPI marks as an error for its limit is limited, not signed out", async () => {
+  const { engine, m, internal, notes } = setup([]);
+  try {
+    const until = Date.now() + 3_600_000;
+    internal.raw = [
+      {
+        name: "codex-a.json",
+        provider: "codex",
+        email: "a@example.test",
+        status: "error",
+        statusMessage: '{"error":{"type":"usage_limit_reached"}}',
+        unavailable: true,
+        cooldowns: [{ scope: "credential", reason: "quota", retryAt: until }],
+      },
+      {
+        name: "codex-b.json",
+        provider: "codex",
+        email: "b@example.test",
+        status: "error",
+        statusMessage: "refresh token expired",
+      },
+    ];
+    internal.feedAccounts();
+    internal.watchHealth();
+    const by = (name: string) =>
+      m.accountService.status().accounts.find((a) => a.credential === name)!;
+    expect(by("codex-a.json")).toMatchObject({
+      state: "cooldown",
+      detail: "Hit its limit",
+      until,
+    });
+    expect(internal.toAccount(internal.raw[0]).state).toBe("unavailable");
+    expect(by("codex-b.json").state).toBe("error");
+    expect(internal.toAccount(internal.raw[1]).state).toBe("error");
+    expect(notes().map((n) => n.title)).toEqual([
+      "b@example.test: sign-in expired",
+    ]);
+  } finally {
+    await m.close();
+    engine.cleanup();
+  }
+});
+
+test("an old plugin is updated to its reviewed version, once a day", async () => {
+  const { engine, m, internal, notes } = setup([]);
+  const updated: string[] = [];
+  let version = "1.0.5";
+  internal.mode = () => "builtin";
+  internal.pluginInstallProblem = () => undefined;
+  internal.plugins = [{ id: "kiro4cpa", name: "Kiro", version }];
+  internal.mgmt.oauthPlugins = async () => [
+    { id: "kiro4cpa", name: "Kiro", version },
+  ];
+  internal.mgmt.ensureSubscriptionPlugin = async (id: string) => {
+    updated.push(id);
+    if (updated.length === 1) throw new Error("the store did not answer");
+    version = SUBSCRIPTION_PLUGINS.kiro4cpa.version;
+  };
+  try {
+    internal.watchHealth();
+    await settle();
+    internal.watchHealth();
+    await settle();
+    // it failed: not again today
+    expect(updated).toEqual(["kiro4cpa"]);
+    expect(m.healthAlerts().map((a) => a.reason)).toEqual(["plugin"]);
+    internal.updatePlugins(Date.now() + 25 * 3_600_000);
+    await settle();
+    internal.watchHealth();
+    expect(updated).toHaveLength(2);
+    expect(m.healthAlerts()).toEqual([]);
+    expect(notes()).toEqual([]);
   } finally {
     await m.close();
     engine.cleanup();

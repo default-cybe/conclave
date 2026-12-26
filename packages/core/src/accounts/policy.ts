@@ -104,7 +104,8 @@ export function assess(a: AccountView, now: number, model?: string): Verdict {
     return { ...v, state: 'budget', reason: 'Budget spent', until: a.budget.periodEnd };
   }
   // CLIProxyAPI keys a cooldown by the plan's own id: Antigravity's claude-opus-5-5-high (Kiro's claude-opus-5.5) also blocks claude-opus-5-5 there
-  const cooling = (a.cooldowns ?? []).filter((c) => c.until > now && (!c.model || !model || modelBase(bareModel(c.model)) === modelBase(bareModel(model))));
+  // one model the plan does not offer says nothing about the account as a whole
+  const cooling = (a.cooldowns ?? []).filter((c) => c.until > now && (!c.model || (model ? modelBase(bareModel(c.model)) === modelBase(bareModel(model)) : c.reason !== 'model_not_supported' && c.reason !== 'not_found')));
   if (cooling.length) {
     const last = cooling.reduce((x, y) => (y.until > x.until ? y : x));
     return { ...v, state: 'cooldown', reason: COOLDOWN_WORDS[last.reason] ?? 'Resting after errors', until: last.until };

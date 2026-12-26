@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { AccountDto } from '../src/client/accounts';
-import { HealthWatch, KV_HEALTH, gapProblems, keyProblems, pluginProblems, problemsOf, runHealthRoutine, summaryOf, suspects } from '../src/accounts/health';
+import { HealthWatch, KV_HEALTH, gapProblems, isLimit, keyProblems, pluginProblems, problemsOf, runHealthRoutine, summaryOf, suspects } from '../src/accounts/health';
 
 const H = 3_600_000;
 const acct = (over: Partial<AccountDto>): AccountDto => ({ id: 'a1', label: 'main', vendor: 'openai', vendorName: 'ChatGPT', kind: 'subscription', credential: 'codex-a.json', enabled: true, state: 'ready', windows: [], models: [{ id: 'gpt-5', name: 'GPT-5' }], saved: true, observedAt: 0, ...over });
@@ -11,7 +11,7 @@ function store() {
 }
 
 describe('account health alerts', () => {
-  test('tells a problem once, then its recovery once', () => {
+  test('tells a problem once, and its end quietly', () => {
     const s = store();
     const told: string[] = [];
     const w = new HealthWatch(s, (n) => told.push(n.title));
@@ -24,7 +24,7 @@ describe('account health alerts', () => {
     expect(w.open().map((a) => a.reason)).toEqual(['signin']);
     w.observe('plans', problemsOf([acct({})], 180_000), 180_000);
     w.observe('plans', problemsOf([acct({})], 240_000), 240_000);
-    expect(told).toEqual(['main: sign-in expired', 'main: working again']);
+    expect(told).toEqual(['main: sign-in expired']);
     expect(w.open()).toEqual([]);
   });
 
@@ -46,31 +46,24 @@ describe('account health alerts', () => {
     const w = new HealthWatch(s, (n) => told.push(n.title));
     const a = [acct({ modelError: 'HTTP 500' })];
     w.observe('plans', problemsOf(a, 0), 0);
-    expect(told).toEqual([]);
+    expect(w.open()).toEqual([]);
     w.observe('plans', problemsOf(a, 24 * H), 24 * H);
-    expect(told).toEqual(['main: model list fails']);
+    // on the Accounts page only: calls still work
+    expect(w.open().map((x) => x.title)).toEqual(['main: model list fails']);
+    expect(told).toEqual([]);
     w.observe('keys', keyProblems([{ provider: 'openai', name: 'OpenAI', keys: [{ last4: 'abcd', status: 'rejected' }] }]), 24 * H);
     w.observe('keys', [], 25 * H);
     expect(Object.keys(s.m.get(KV_HEALTH) as object)).toEqual(['a1:models']);
   });
 
-  test('every account of a vendor blocked for 2 h', () => {
-    const p = problemsOf([acct({ state: 'limited', until: 3 * H }), acct({ id: 'a2', state: 'limited', until: 4 * H })], 0);
-    expect(p.map((x) => x.key)).toEqual(['vendor:openai:blocked']);
-    expect(problemsOf([acct({ state: 'limited', until: H })], 0)).toEqual([]);
-  });
-
-  test('a vendor block opens at 2 h left and ends only when routing resumes', () => {
-    const told: string[] = [];
-    const w = new HealthWatch(store(), (n) => told.push(n.title));
-    const at = (now: number, a: AccountDto[]) => w.observe('plans', problemsOf(a, now, new Set(w.open().map((x) => x.key))), now);
-    const blocked = [acct({ state: 'limited', until: 3 * H })];
-    at(0, blocked);
-    // 119 minutes left: still blocked, no recovery
-    at(H + 60_000, blocked);
-    expect(told).toEqual(['Every ChatGPT account is blocked']);
-    at(2 * H, [acct({})]);
-    expect(told).toEqual(['Every ChatGPT account is blocked', 'ChatGPT: working again']);
+  test('a plan at its limit is no problem, however the provider words it', () => {
+    expect(problemsOf([acct({ state: 'limited', until: 3 * H }), acct({ id: 'a2', state: 'limited', until: 4 * H })], 0)).toEqual([]);
+    for (const detail of ['The usage limit has been reached', '{"error":{"type":"usage_limit_reached"}}', 'quota exhausted', 'Resource has been exhausted (e.g. check quota).', 'You have exhausted your capacity on this model.', 'HTTP 429', 'Too Many Requests']) {
+      expect(isLimit(detail)).toBe(true);
+      expect(problemsOf([acct({ state: 'error', detail })], 0)).toEqual([]);
+    }
+    // a real failure that also names a limit stays one
+    for (const detail of ['token expired while reading quota', '429: account suspended', 'HTTP 500', 'Verify your account to continue.']) expect(isLimit(detail)).toBe(false);
   });
 
   test('a bare 403 or Forbidden is no ToS refusal; explicit terms evidence is', () => {
@@ -106,20 +99,18 @@ describe('account health alerts', () => {
     expect(ran).toBe(1);
   });
 
-  test('a plugin behind its pin and new catalog gaps: told once, grouped, and they end quietly', () => {
+  test('a plugin behind its pin and new catalog gaps show on the page and never notify', () => {
     const s = store();
     const told: string[] = [];
     const w = new HealthWatch(s, (n) => told.push(n.title));
     const pins = { kiro4cpa: { version: '1.0.11' } };
     expect(pluginProblems([{ id: 'kiro4cpa', name: 'Kiro', version: '1.0.11' }, { id: 'other', name: 'X', version: '0.0.1' }], pins)).toEqual([]);
     w.observe('plugins', pluginProblems([{ id: 'kiro4cpa', name: 'Kiro', version: '1.0.9' }], pins), 0);
-    w.observe('plugins', pluginProblems([{ id: 'kiro4cpa', name: 'Kiro', version: '1.0.9' }], pins), 1);
-    w.observe('gaps', gapProblems(['gpt-6.4', 'gpt-6.5']), 0, undefined, { group: true });
-    w.observe('gaps', gapProblems(['gpt-6.4', 'gpt-6.5']), 1, undefined, { group: true });
-    expect(told).toEqual(['Kiro plugin 1.0.9 is behind 1.0.11', 'CLIProxyAPI cannot route gpt-6.4 yet and 1 more']);
+    w.observe('gaps', gapProblems(['gpt-6.4', 'gpt-6.5']), 0);
+    expect(w.open().map((a) => a.title)).toEqual(['Kiro plugin 1.0.9 is behind 1.0.11', 'CLIProxyAPI cannot route gpt-6.4 yet', 'CLIProxyAPI cannot route gpt-6.5 yet']);
     w.observe('plugins', [], 2);
-    w.observe('gaps', gapProblems(['gpt-6.5']), 2, undefined, { group: true });
-    expect(told).toHaveLength(2);
+    w.observe('gaps', gapProblems(['gpt-6.5']), 2);
+    expect(told).toEqual([]);
     expect(w.open().map((a) => a.key)).toEqual(['gap:gpt-6.5']);
   });
 
