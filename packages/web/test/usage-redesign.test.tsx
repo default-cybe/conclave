@@ -43,13 +43,17 @@ describe('AccountLimitCard', () => {
     expect(accountStateWord(acct(), false, now).word).toBe('Ready');
     expect(accountStateWord(acct({ state: 'paused' }), false, now).word).toBe('Paused');
     expect(accountStateWord(acct({ gone: true }), false, now)).toMatchObject({ word: 'Signed out', signedOut: true });
-    expect(accountStateWord(acct({ state: 'limited', until: now + H }), false, now).word).toMatch(/^Limited until /);
+    expect(accountStateWord(acct({ state: 'error', detail: 'refresh token expired' }), false, now).signedOut).toBe(true);
+    // any other failure is not a sign-out, and a limit is not a failure
+    expect(accountStateWord(acct({ state: 'error', detail: 'HTTP 500' }), false, now)).toEqual({ word: 'Not working', tone: 'fault' });
+    expect(accountStateWord(acct({ state: 'limited', until: now + H }), false, now)).toMatchObject({ word: expect.stringMatching(/^Limited until /), tone: 'warn' });
   });
 
-  test('a full window draws the fault border; old numbers say last known', () => {
+  test('a full window draws the warn border, nothing in fault; old numbers say last known', () => {
     const now = Date.now();
     const full = renderToStaticMarkup(<AccountLimitCard a={acct({ state: 'limited', until: now + H, windows: [{ name: '5h', usedPercent: 100, resetsAt: now + H, windowMs: 5 * H, kind: 'session' }], observedAt: now - 60_000 })} />);
-    expect(full).toContain('border-fault');
+    expect(full).toContain('border-warn');
+    expect(full).not.toContain('fault');
     const old = renderToStaticMarkup(<AccountLimitCard a={acct({ windows: [{ name: '5h', usedPercent: 40, resetsAt: now + H, windowMs: 5 * H, kind: 'session' }], observedAt: now - 42 * 60_000 })} />);
     expect(text(old)).toContain('last known, 42 min ago');
     expect(text(old)).not.toContain('at this pace');

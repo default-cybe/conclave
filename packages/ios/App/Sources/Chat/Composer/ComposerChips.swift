@@ -120,7 +120,7 @@ struct PlanChip: View {
         }
     }
 
-    private func tone(_ used: Int) -> Color { used >= 90 ? Tone.fault : used >= 70 ? Tone.warn : Tone.fg2 }
+    private func tone(_ used: Int) -> Color { used >= 70 ? Tone.warn : Tone.fg2 }
 }
 
 /// The permission chip (web PermissionPicker look text): the mode's label; Bypass reads red.

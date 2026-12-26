@@ -805,7 +805,6 @@ private fun PlanChipRow(shown: List<Pair<Limits.Family, Limits.Tightest>>, warn:
             if (i > 0) Spacer(Modifier.width(8.dp))
             val soon = Limits.windowPace(t.window, now).fullAt != null
             val ink = when {
-                t.used >= 90 -> c.fault
                 t.used >= warn || soon -> c.warn
                 else -> c.fg3
             }

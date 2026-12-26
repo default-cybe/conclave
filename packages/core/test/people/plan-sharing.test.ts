@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { accountsOf } from '../../src/accounts/attached';
 import { modelPin } from '../../src/session/model-pin';
-import { isShared, type LentPlan, type MemberPlanEntry, type MemberPlans } from '../../src/people/plans';
+import { isShared, SharedPlanProvider, type LentPlan, type MemberPlanEntry, type MemberPlans } from '../../src/people/plans';
 import { tierCandidates } from '../../src/limits/overflow';
 import { ProviderError } from '../../src/providers/types';
 import { handleLimit, nextAccount, switchBack } from '../../src/session/limits';
@@ -227,6 +227,15 @@ test('a tier word never picks a lent plan, and a provider the owner named shared
   const s = await t.engine.createSession({ agent: 'coder', model: `mock/${MODEL}` } as never);
   for (const tier of ['fast', 'smart', 'deep']) expect((await tierCandidates(t.engine, s.id, tier)).filter(isShared)).toEqual([]);
   expect((await turn('owner', `shared-ollama/${MODEL}`)).sides).toEqual(['shared-ollama']);
+});
+
+test("a call on a lent plan never runs on the lender's Daybreak approval", () => {
+  const asked: unknown[] = [];
+  const side = { stream: (r: { accessPrograms?: unknown }) => (asked.push(r.accessPrograms), []) } as never;
+  const p = new SharedPlanProvider('shared-owner', () => side, () => side, () => []);
+  for (const model of ['mine/gpt-6-sol', `mine/${MODEL}`]) p.stream({ model, accessPrograms: { cyber: 'daybreak_blue' } } as never);
+  // no program named would let ChatGPT pick Daybreak
+  expect(asked).toEqual([{ cyber: 'standard' }, undefined]);
 });
 
 test('a member who takes a listed name does not get in', () => {

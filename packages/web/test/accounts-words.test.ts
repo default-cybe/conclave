@@ -41,7 +41,8 @@ describe('account words', () => {
     const accounts = [acct('a1', 'Account 1', { state: 'limited', until: at(19, 10, 23) }), acct('a2', 'Account 2')];
     const n: AccountNowDto = { vendor: 'anthropic', vendorName: 'Claude', account: 'a2', window: { name: '7d', usedPercent: 55, resetsAt: at(20, 10) }, skipped: [{ account: 'a1', reason: '5 hour limit reached' }] };
     expect(nowLine(n, accounts, NOW)).toEqual({ lead: 'Now using Account 2 (resets Tue 10:00, 45% left).', why: ['Account 1: 5 hour limit reached until 10:23.'], tone: 'warn' });
-    expect(nowLine({ vendor: 'anthropic', vendorName: 'Claude', skipped: [], until: at(19, 10, 23) }, accounts, NOW)).toMatchObject({ lead: 'No Claude account can take a call until 10:23.', tone: 'fault' });
+    expect(nowLine({ vendor: 'anthropic', vendorName: 'Claude', skipped: [], until: at(19, 10, 23) }, accounts, NOW)).toMatchObject({ lead: 'No Claude account can take a call until 10:23.', tone: 'warn' });
+    expect(nowLine({ vendor: 'anthropic', vendorName: 'Claude', skipped: [] }, accounts, NOW).tone).toBe('fault');
     expect(nowLine({ vendor: 'anthropic', vendorName: 'Claude', account: 'a2', skipped: [] }, accounts, NOW)).toEqual({ lead: 'Now using Account 2.', why: [], tone: 'ok' });
   });
 

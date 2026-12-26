@@ -52,7 +52,7 @@ struct UsageView: View {
                     TimelineView(.periodic(from: .now, by: 30)) { ctx in
                         let now = Int64(ctx.date.timeIntervalSince1970 * 1000)
                         ForEach(accounts?.blockedLines(fallback: fallback, now: now) ?? [], id: \.self) { l in
-                            Text(l).font(.sans(13)).foregroundStyle(Tone.fault).fixedSize(horizontal: false, vertical: true)
+                            Text(l).font(.sans(13)).foregroundStyle(Tone.warn).fixedSize(horizontal: false, vertical: true)
                         }
                         CardSection(title: "Limits") {
                             ForEach(UsageWords.sorted(limits)) { PlanBlock(limit: $0, now: now) }
@@ -291,7 +291,7 @@ private struct PlanBlock: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(UsageWords.planName(limit)).font(.sans(14, .medium)).foregroundStyle(Tone.fg).lineLimit(1)
                 Spacer(minLength: 8)
-                Text(source.text).font(.sans(12)).foregroundStyle(source.fault ? Tone.fault : Tone.fg3).lineLimit(1)
+                Text(source.text).font(.sans(12)).foregroundStyle(limit.blocked == true ? Tone.warn : source.fault ? Tone.fault : Tone.fg3).lineLimit(1)
             }
             if limit.windows.isEmpty {
                 Text(limit.note ?? "No limit windows reported").font(.sans(12.5)).foregroundStyle(Tone.fg3)
@@ -305,7 +305,7 @@ private struct PlanBlock: View {
     }
 }
 
-/// One window: label and percent, the bar (neutral, warn from 70%, fault from 90%), the reset.
+/// One window: label and percent, the bar (neutral, warn from 70%), the reset.
 private struct WindowRow: View {
     let window: LimitWindow
     let blocked: Bool

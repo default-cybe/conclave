@@ -7,7 +7,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'wouter';
 import type { LimitState, LimitWindow } from '@conclave/core/types';
 import type { AccountDto, AccountNowDto } from '@conclave/core/client';
-import { windowPace } from '@conclave/core/accounts/windows';
+import { isSignIn, windowPace } from '@conclave/core/accounts/windows';
 import { cn } from '@/lib/text';
 import { useHub } from '@/store/store';
 import { useNow } from '@/lib/hooks';
@@ -17,17 +17,17 @@ import { Roll } from '../motion/Roll';
 import { ResetLine } from '../subscriptions/ResetLine';
 import { balanceWords, budgetWords, markedName, resetWords, rowWindows, starterLine, usedOf } from '@/lib/accounts';
 
-/** Thresholds from hub config ui.limitWarn / ui.limitFault (defaults 70 and 90). */
+/** Thresholds from hub config ui.limitWarn (default 70) and ui.limitFault (unset: a used up plan is amber, not an error). */
 export function useLimitThresholds(): { warn: number; fault: number } {
   const ui = useHub((s) => s.config?.ui);
-  return { warn: ui?.limitWarn ?? 70, fault: ui?.limitFault ?? 90 };
+  return { warn: ui?.limitWarn ?? 70, fault: ui?.limitFault ?? Infinity };
 }
 
 export type LimitTone = 'neutral' | 'warn' | 'fault';
 
 export function limitTone(pct: number, t: { warn: number; fault: number }, blocked?: boolean): LimitTone {
-  if (blocked || pct >= t.fault) return 'fault';
-  if (pct >= t.warn) return 'warn';
+  if (pct >= t.fault) return 'fault';
+  if (blocked || pct >= t.warn) return 'warn';
   return 'neutral';
 }
 
@@ -55,8 +55,8 @@ export function Meter({ value, max = 100, label, tone = 'neutral', className }: 
 
 /**
  * Segmented tick gauge: 24 segments, 2px gaps, 8px tall (6 on phones). On
- * segments meter-on below the warn threshold, warn from it, fault from the
- * fault threshold or when the provider is blocking.
+ * segments meter-on below the warn threshold, warn from it or when the
+ * provider is blocking, fault only from a ui.limitFault someone set.
  */
 export function LimitGauge({ value, label, blocked, segments = 24, pace, dim, className }: { value: number; label: string; blocked?: boolean; segments?: number; /** 0..1: how far through its window the limit is, drawn as a 1px tick (windowPace). */ pace?: number; /** Stale numbers: fg-3 fill. */ dim?: boolean; className?: string }) {
   const t = useLimitThresholds();
@@ -124,7 +124,7 @@ export function LimitRow({ window: w, plan, blocked, compact, stale, className }
   let reset: ReactNode = null;
   if (blocked && w.resetsAt)
     reset = (
-      <span className="text-fault">
+      <span className="text-warn">
         Full. Resets <span className="num">{resetWords(w.resetsAt, now)}</span> (in <Roll value={until!} direction="down" />).
       </span>
     );
@@ -219,7 +219,7 @@ export function LimitGroup({ limit, compact, right, hideRate = true, className }
         <LimitRow key={w.name} window={w} plan={limit.label} blocked={limit.blocked && (w.usedPercent ?? 0) >= 99} compact={compact} />
       ))}
       {!windows.length && (
-        <p className={cn('m-0 text-[12px]', limit.blocked ? 'text-fault' : 'text-fg-3')}>
+        <p className={cn('m-0 text-[12px]', limit.blocked ? 'text-warn' : 'text-fg-3')}>
           {limit.blocked && 'Blocked. '}
           {limit.note}
         </p>
@@ -256,11 +256,12 @@ export function cardWindows(a: Pick<AccountDto, 'windows' | 'budget'>): LimitWin
   return list;
 }
 
-/** The state word at the right of a card: Next call, Limited until 15:40, Cooldown 4m, Paused, Signed out, Ready. */
+/** The state word at the right of a card: Next call, Limited until 15:40, Cooldown 4m, Paused, Signed out, Not working, Ready. */
 export function accountStateWord(a: AccountDto, next: boolean, now: number): { word: string; tone: 'signal' | 'fault' | 'warn' | 'dim'; signedOut?: boolean } {
-  if (a.gone || a.state === 'error') return { word: 'Signed out', tone: 'fault', signedOut: true };
+  if (a.gone || (a.state === 'error' && isSignIn(a.detail ?? ''))) return { word: 'Signed out', tone: 'fault', signedOut: true };
+  if (a.state === 'error') return { word: 'Not working', tone: 'fault' };
   if (a.state === 'paused' || !a.enabled) return { word: 'Paused', tone: 'dim' };
-  if ((a.state === 'limited' || a.state === 'budget') && a.until && a.until > now) return { word: `Limited until ${resetWords(a.until, now)}`, tone: 'fault' };
+  if ((a.state === 'limited' || a.state === 'budget') && a.until && a.until > now) return { word: `Limited until ${resetWords(a.until, now)}`, tone: 'warn' };
   if (a.state === 'budget') return { word: 'Budget spent', tone: 'fault' };
   const cool = (a.cooldowns ?? []).filter((c) => c.until > now).sort((x, y) => x.until - y.until)[0];
   if (a.state === 'cooldown' || cool) return { word: `Cooldown ${durationShort((cool?.until ?? a.until ?? now) - now)}`, tone: 'warn' };
@@ -274,7 +275,7 @@ const STATE_TEXT = { signal: 'text-signal', fault: 'text-fault', warn: 'text-war
  * One plan or key on Usage (spec A.2): mark, name and plan, one state word;
  * a LimitRow per window in hub order; a footer that says where the numbers
  * came from, the window starter, and why the router passed it over. Old
- * numbers dim and say "last known"; a full window draws the border in fault.
+ * numbers dim and say "last known"; a full window draws the border in warn.
  */
 export function AccountLimitCard({ a, now: route, className }: { a: AccountDto; /** The vendor's line from AccountsStatus.now. */ now?: AccountNowDto; className?: string }) {
   const now = useNow(30_000);
@@ -293,7 +294,7 @@ export function AccountLimitCard({ a, now: route, className }: { a: AccountDto; 
   const starter = line && first ? { tone: line.tone, text: first[0].toLowerCase() + first.slice(1) } : undefined;
   const read = observed > 0 ? (stale ? `last known, ${ago(observed, now)}` : `read ${ago(observed, now)}${source && READ_FROM[source] ? ` from ${READ_FROM[source]}` : ''}`) : undefined;
   return (
-    <article aria-label={`${name}, ${state.word}`} className={cn('min-w-0 rounded-[var(--r-2)] border bg-card px-4 pt-3 pb-3', blocked ? 'border-fault' : 'border-rule', className)}>
+    <article aria-label={`${name}, ${state.word}`} className={cn('min-w-0 rounded-[var(--r-2)] border bg-card px-4 pt-3 pb-3', blocked ? 'border-warn' : 'border-rule', className)}>
       <div className="mb-1 flex items-center text-[13px] phone:text-[14px]" style={{ gap: logoGap(16) }}>
         <CompanyMark provider={a.vendor === 'gemini' ? 'google' : a.vendor} size={16} tone="brand" />
         <span className="min-w-0 truncate font-medium text-fg">{name}</span>

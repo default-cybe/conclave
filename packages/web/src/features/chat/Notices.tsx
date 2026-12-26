@@ -202,7 +202,7 @@ export function LimitHeadsUp({ session, model, className }: { session?: Session;
   const t = useLimitThresholds();
   const now = useNow(30_000);
   const [, setGone] = useState(0);
-  const h = headsUp(fams, t.fault, now);
+  const h = headsUp(fams, Number.isFinite(t.fault) ? t.fault : 90, now);
   if (!h || session?.status === 'waiting_reset' || sessionStorage.getItem(HEADS_UP + h.key)) return null;
   return (
     <div role="status" className={cn('flex items-baseline gap-3 px-1 pb-1.5 text-[12px] leading-[1.4] text-warn phone:text-[13px]', className)}>

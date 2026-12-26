@@ -305,6 +305,25 @@ describe('an expired plan sign-in (auth_unavailable)', () => {
     expect(hits.get('claude-opus-5-5')).toBe(1);
   });
 
+  test("a plan whose window is spent is at its limit, not signed out; a login CLIProxyAPI calls expired still is", async () => {
+    const reset = Date.now() + 2 * 3_600_000;
+    accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() - 1000, credentials: [cred([oauth('5h', 100, reset), oauth('7d', 30)])] });
+    replyFor = (m) => (m === 'claude-opus-5-5' ? new Response(JSON.stringify({ error: { type: 'api_error', message: 'auth_unavailable: no auth available (providers=claude, model=claude-opus-5-5)' } }), { status: 503, headers: { 'content-type': 'application/json' } }) : undefined);
+    const spent = (await call('claude-opus-5-5').catch((e) => e)) as ProviderError;
+    expect([spent.kind, spent.code, spent.resetAt]).toEqual(['quota', 'plan_window', reset]);
+    expect(spent.message).not.toContain('Sign in again');
+    replyFor = (m) => (m === 'claude-opus-5-5' ? noAuth() : undefined);
+    const expired = (await call('claude-opus-5-5').catch((e) => e)) as ProviderError;
+    expect(expired.code).toBe('sign_in');
+    // room left and no login: a sign-in problem, asked once
+    accountsOf(engine)!.setCliproxy({ provider: 'cliproxy', management: true, refreshedAt: Date.now() - 1000, credentials: [cred([oauth('5h', 40), oauth('7d', 30)])] });
+    hits.clear();
+    replyFor = (m) => (m === 'claude-opus-5-5' ? new Response(JSON.stringify({ error: { type: 'api_error', message: 'auth_unavailable: no auth available' } }), { status: 503, headers: { 'content-type': 'application/json' } }) : undefined);
+    const missing = (await call('claude-opus-5-5').catch((e) => e)) as ProviderError;
+    expect(missing.code).toBe('sign_in');
+    expect(hits.get('claude-opus-5-5')).toBe(1);
+  });
+
   test('with an API key for the model, the call fails over at once with the notice', async () => {
     engine.config.update({ providers: { anthropic: { enabled: true } }, models: { accounts: [{ id: 'api-anthropic', vendor: 'anthropic', kind: 'api', provider: 'anthropic' }] } } as never);
     try {

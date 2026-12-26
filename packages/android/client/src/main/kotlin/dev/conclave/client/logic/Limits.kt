@@ -165,12 +165,16 @@ object Limits {
 
     data class StateWord(val word: String, val tone: Tone, val signedOut: Boolean = false)
 
-    /** One word per account (web accountStateWord): Next call, Ready, Limited until 15:40, Cooldown 4m, Paused, Signed out. */
+    /** core accounts/windows.ts isSignIn: the error says the sign-in ended. */
+    private val SIGN_IN = Regex("sign.?in|signed out|log.?in|expired|unauthori[sz]ed|\\b401\\b|refresh token|invalid_grant|re-?auth|auth_unavailable", RegexOption.IGNORE_CASE)
+
+    /** One word per account (web accountStateWord): Next call, Ready, Limited until 15:40, Cooldown 4m, Paused, Signed out, Not working. */
     fun stateWord(a: AccountDto, next: Boolean, now: Long, zone: ZoneId = ZoneId.systemDefault()): StateWord {
         val until = a.until
-        if (a.gone || a.state == "error") return StateWord("Signed out", Tone.FAULT, signedOut = true)
+        if (a.gone || (a.state == "error" && SIGN_IN.containsMatchIn(a.detail.orEmpty()))) return StateWord("Signed out", Tone.FAULT, signedOut = true)
+        if (a.state == "error") return StateWord("Not working", Tone.FAULT)
         if (a.state == "paused" || !a.enabled) return StateWord("Paused", Tone.DIM)
-        if ((a.state == "limited" || a.state == "budget") && until != null && until > now) return StateWord("Limited until ${resetWords(until, now, zone)}", Tone.FAULT)
+        if ((a.state == "limited" || a.state == "budget") && until != null && until > now) return StateWord("Limited until ${resetWords(until, now, zone)}", Tone.WARN)
         if (a.state == "budget") return StateWord("Budget spent", Tone.FAULT)
         val cool = a.cooldowns.filter { it.until > now }.minByOrNull { it.until }
         if (a.state == "cooldown" || cool != null) return StateWord("Cooldown ${Format.durationShort((cool?.until ?: until ?: now) - now)}", Tone.WARN)

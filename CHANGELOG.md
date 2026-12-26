@@ -7,6 +7,16 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [0.4.166] - 2026-12-26
+
+### Changed
+- Fewer account notifications: only a real failure notifies you (a sign-in that expired, an account the provider refused, a plan that stopped working, a rejected key). Limits, recoveries, plugin versions and failed test calls show in Settings > Accounts only.
+- An old Kiro plugin updates itself to the version Conclave has reviewed, instead of asking you to.
+
+### Fixed
+- A plan at 100% shows in amber as limited until its reset, not in red as failed or signed out, and a chat on it waits or moves on instead of asking you to sign in again.
+- GitHub Copilot no longer shows as unusable because one model is not on the plan, and the daily check tries another model before it calls a plan broken.
+
 ## [0.4.165] - 2026-12-24
 
 ### Added

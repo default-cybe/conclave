@@ -31,8 +31,8 @@ describe('window starter words', () => {
   });
 
   test('stopped until tomorrow, paused for the week, and the rest', () => {
-    expect(starterLine(s({ state: 'stopped', until: at(24, 7, 0), reason: '429' }), NOW)).toEqual({ text: 'Stopped until tomorrow: 429.', tone: 'fault' });
-    expect(starterLine(s({ state: 'stopped', until: at(23, 22, 0), reason: 'Sign-in failed' }), NOW).text).toBe('Stopped until 22:00: Sign-in failed.');
+    expect(starterLine(s({ state: 'stopped', until: at(24, 7, 0), reason: '429' }), NOW)).toEqual({ text: 'Stopped until tomorrow: 429.', tone: 'warn' });
+    expect(starterLine(s({ state: 'stopped', until: at(23, 22, 0), reason: 'Sign-in failed' }), NOW)).toEqual({ text: 'Stopped until 22:00: Sign-in failed.', tone: 'fault' });
     expect(starterLine(s({ state: 'paused', until: at(27, 10, 0), reason: 'Weekly limit used up' }), NOW)).toEqual({ text: 'Paused: weekly limit used up until Tue 10:00.', tone: 'warn' });
     expect(starterLine(s({ state: 'checking' }), NOW).text).toBe('Sent its request. Checking that the window started.');
     expect(starterLine(s({ state: 'never', reason: 'No 5 hour window' }), NOW).text).toBe('This plan has no 5-hour window, so there is nothing to start.');

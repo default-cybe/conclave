@@ -103,7 +103,6 @@ export function registerAccountRoutes(app: Hono<HonoEnv>, ctx: ServerContext): v
       if (typeof share === 'string') throw new HttpError(400, share);
       const allowed = ctx.engine.access.sharesWith(accountOf(c)).map((p) => p.id);
       if (share.with.some((who) => !allowed.includes(who))) throw new HttpError(403, 'Plan sharing is not set up with that person on this hub.');
-      if (before?.refusal) throw new HttpError(400, 'A plan used when a model refuses is not shared: its approval is for you alone.');
     }
     if ((body.refusal === true || body.share) && before?.kind === 'subscription' && !before.prefix) {
       if (!accounts.status().management || !accounts.credentialOf(id)) throw new HttpError(409, body.share ? 'Sharing one plan needs a short name for it, and CLIProxyAPI does not take one now.' : REFUSAL_NEEDS_MANAGEMENT);

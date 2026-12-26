@@ -77,6 +77,14 @@ class LimitsTest {
     )
 
     @Test
+    fun aLimitIsNoErrorAndAnErrorIsNotAlwaysASignOut() {
+        val a = AccountDto("a", state = "error", detail = "refresh token expired")
+        assertEquals(Limits.StateWord("Signed out", Limits.Tone.FAULT, signedOut = true), Limits.stateWord(a, false, 0))
+        assertEquals(Limits.StateWord("Not working", Limits.Tone.FAULT), Limits.stateWord(a.copy(detail = "HTTP 500"), false, 0))
+        assertEquals(Limits.Tone.WARN, Limits.stateWord(a.copy(state = "limited", detail = null, until = h), false, 0).tone)
+    }
+
+    @Test
     fun limitsSortInRouteOrder() {
         val limits = listOf(
             LimitState("zai", label = "Z.ai headers"),

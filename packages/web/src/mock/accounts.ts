@@ -338,7 +338,7 @@ export function registerAccounts(ctx: MockCtx) {
       a.windows = [...a.windows.filter((x) => x.kind !== 'budget'), w('budget', Math.round((spent / a.budget.usd) * 1000) / 10, span.end, { limit: a.budget.usd, remaining: Math.max(0, a.budget.usd - spent) })];
     }
     if (p.share === null) delete a.share;
-    else if (p.share) a.share = { ...p.share, ...shareState(p.share, { ready: a.state === 'ready', refusal: a.refusal, windows: a.windows }, Date.now()) };
+    else if (p.share) a.share = { ...p.share, ...shareState(p.share, { ready: a.state === 'ready', windows: a.windows }, Date.now()) };
     if (p.refusal !== undefined) {
       if (typeof p.refusal !== 'boolean') fail(400, 'refusal must be true or false');
       // a marked plan must be reachable alone: the hub names one that has no short name

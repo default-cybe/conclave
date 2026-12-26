@@ -246,7 +246,7 @@ fun UsageScreen(onBack: (() -> Unit)? = null, onOpenSession: (String) -> Unit = 
                     status?.now?.filter { it.account == null }?.forEach { n ->
                         val until = n.until?.let { " until ${Limits.resetWords(it, now)}" }.orEmpty()
                         val then = fallback?.let { " Calls go to $it." } ?: " Calls wait for the reset."
-                        Text("No ${n.vendorName.ifBlank { n.vendor }} plan can take a call$until.$then", style = ConclaveType.meta, color = c.fault, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                        Text("No ${n.vendorName.ifBlank { n.vendor }} plan can take a call$until.$then", style = ConclaveType.meta, color = if (n.until != null) c.warn else c.fault, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                     }
                     Limits.inRouteOrder(Limits.shownLimits(limits, status?.accounts.orEmpty()), status).forEach { l ->
                         val a = status?.accounts?.firstOrNull { it.id == l.account }

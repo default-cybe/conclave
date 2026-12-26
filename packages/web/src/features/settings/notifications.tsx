@@ -36,10 +36,10 @@ export const NOTIFY_DEFAULTS: NotifyOn = { sessionDone: true, approvalNeeded: tr
 
 export const NOTIFY_EVENTS: Array<{ key: keyof NotifyOn; label: string; help: string }> = [
   { key: 'approvalNeeded', label: 'Approvals and questions', help: 'A session is waiting on you. Answer from the notification or the Inbox. In the desktop app the Dock icon bounces or the taskbar button flashes too.' },
-  { key: 'errors', label: 'Failures', help: 'A session or a routine failed.' },
+  { key: 'errors', label: 'Failures', help: 'A session, a routine or an account failed.' },
   { key: 'stuck', label: 'Stuck sessions', help: 'A running session made no progress for {minutes}, or one tool failed the same way 3 times. Stop it or keep waiting from the Inbox.' },
   { key: 'fileConflict', label: 'File conflicts', help: 'Two chats edited the same file within 10 minutes. Both are linked from the Inbox.' },
-  { key: 'limitReset', label: 'Limit resets', help: 'A plan you ran out of is usable again.' },
+  { key: 'limitReset', label: 'Budgets and saved resets', help: 'A budget you set is nearly or fully spent, or a saved reset was used. A plan at its limit does not notify you.' },
   { key: 'routineDone', label: 'Routine finished', help: 'Each routine run, with its summary. A routine can turn this off for itself.' },
   { key: 'updates', label: 'Updates', help: 'The hub updated itself, or an update failed or was rolled back.' },
   { key: 'sessionDone', label: 'Session finished', help: 'A session finished its turn while you were away.' },

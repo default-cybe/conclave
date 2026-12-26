@@ -761,7 +761,8 @@ export class WindowStarter {
     mem.failures = 0;
     delete mem.retryAt;
     log.warn(`window starter for ${f.id}: ${words}, stopped until ${new Date(until).toISOString()}`);
-    if (mem.notifiedUntil !== until) {
+    // a plan at its limit is no failure: the Accounts page says it stopped
+    if (words !== '429' && mem.notifiedUntil !== until) {
       mem.notifiedUntil = until;
       const tz = hoursOf(f.starter, zone).tz;
       this.deps.notify(`Window starter stopped: ${f.label}`, `${words}. It tries again ${dayWords(until, now, tz)}.`);

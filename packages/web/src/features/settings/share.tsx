@@ -54,7 +54,7 @@ export function ShareRow({ a, onSaved }: { a: AccountDto; onSaved: (s: AccountsS
         <span className="min-w-0 flex-1">
           <span className="block text-[13px] font-medium text-fg phone:text-[15px]">Share what is left</span>
           <span className="block text-[12px] leading-[1.45] text-fg-3 phone:text-[13px]">
-            {a.refusal ? 'Not for a plan used when a model refuses: its approval is for you alone.' : `Let ${people.map((p) => p.name).join(' or ')} use this plan when its weekly limit has room.`}
+            Let {people.map((p) => p.name).join(' or ')} use this plan when its weekly limit has room.
           </span>
           {s && (
             <>
@@ -69,7 +69,7 @@ export function ShareRow({ a, onSaved }: { a: AccountDto; onSaved: (s: AccountsS
             </>
           )}
         </span>
-        <OnOff label={`Share what is left of ${a.label}`} size={mobile ? 'touch' : 'sm'} checked={!!s} disabled={busy || (!!a.refusal && !s)} onChange={(v) => (v ? setEdit(true) : void stop())} />
+        <OnOff label={`Share what is left of ${a.label}`} size={mobile ? 'touch' : 'sm'} checked={!!s} disabled={busy} onChange={(v) => (v ? setEdit(true) : void stop())} />
       </div>
       {edit && <ShareDialog a={a} people={people} onClose={() => setEdit(false)} onSaved={onSaved} />}
     </div>

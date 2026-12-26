@@ -307,7 +307,7 @@ function Limits({ now }: { now: number }) {
       <ul>
         {list.map(({ l, w }) => {
           const pct = w?.usedPercent;
-          const tone = l.blocked || (pct ?? 0) >= 90 ? 'text-fault' : (pct ?? 0) >= 75 ? 'text-warn' : 'text-fg-2';
+          const tone = l.blocked || (pct ?? 0) >= 75 ? 'text-warn' : 'text-fg-2';
           return (
             <li key={`${l.provider}:${l.account ?? ''}`}>
               <div>

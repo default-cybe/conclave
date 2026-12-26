@@ -93,10 +93,10 @@ public enum UsageWords {
 
     public enum Level: Sendable { case normal, warn, fault }
 
-    /// Neutral under 70%, warn from 70%, fault from 90% (Android Gauge).
+    /// Neutral under 70%, warn from 70%: a used up plan is no error (Android Gauge).
     public static func level(_ pct: Int?) -> Level {
         guard let pct else { return .normal }
-        return pct >= 90 ? .fault : pct >= 70 ? .warn : .normal
+        return pct >= 70 ? .warn : .normal
     }
 
     /// A credit balance, not a window: "40 balance".

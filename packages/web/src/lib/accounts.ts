@@ -133,7 +133,8 @@ export function nowLine(n: AccountNowDto, accounts: AccountDto[], now = Date.now
     return `${name(s.account)}: ${s.reason.toLowerCase()}${until}.`;
   });
   if (!n.account) {
-    return { lead: `No ${n.vendorName} account can take a call${n.until ? ` until ${resetWords(n.until, now)}` : ''}.`, why, tone: 'fault' };
+    // with a time it opens again by itself: a limit, not a failure
+    return { lead: `No ${n.vendorName} account can take a call${n.until ? ` until ${resetWords(n.until, now)}` : ''}.`, why, tone: n.until ? 'warn' : 'fault' };
   }
   const w = n.window;
   const used = w ? usedOf(w) : undefined;
@@ -470,7 +471,7 @@ export function starterLine(s: StarterDto | undefined, now = Date.now()): { text
     case 'checking':
       return { text: 'Sent its request. Checking that the window started.', tone: 'live' };
     case 'stopped':
-      return { text: `Stopped until ${s.until ? untilWords(s.until, now) : 'tomorrow'}: ${s.reason ?? 'error'}.`, tone: 'fault' };
+      return { text: `Stopped until ${s.until ? untilWords(s.until, now) : 'tomorrow'}: ${s.reason ?? 'error'}.`, tone: s.reason === '429' ? 'warn' : 'fault' };
     case 'paused':
       return { text: `Paused: weekly limit used up${s.until ? ` until ${resetWords(s.until, now)}` : ''}.`, tone: 'warn' };
     case 'never':

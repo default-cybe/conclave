@@ -306,12 +306,12 @@ function Limits() {
       ) : (
         <div className={cn('mt-3 space-y-3', stale && 'opacity-70')}>
           {blockedVendors.map((n) => (
-            <p key={n.vendor} className="m-0 flex flex-wrap items-baseline gap-x-3 text-[13px] text-fault phone:text-[14px]">
+            <p key={n.vendor} className={cn('m-0 flex flex-wrap items-baseline gap-x-3 text-[13px] phone:text-[14px]', n.until ? 'text-warn' : 'text-fault')}>
               <span>
                 No {n.vendorName} plan can take a call{n.until ? ` until ${resetWords(n.until, now)}` : ''}.{' '}
                 {fallback ? (
                   <>
-                    Calls go to <ModelName model={fallback} logo={false} className="text-fault" />.
+                    Calls go to <ModelName model={fallback} logo={false} className={n.until ? 'text-warn' : 'text-fault'} />.
                   </>
                 ) : (
                   'Calls wait for the reset.'

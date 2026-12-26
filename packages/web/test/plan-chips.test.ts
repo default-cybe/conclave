@@ -54,16 +54,17 @@ describe('chat limits per family (#418)', () => {
     expect(chat(s, [{ model: 'cliproxy/gpt-6.1-sol', role: 'agent' }]).map((f) => f.vendor)).toEqual(['anthropic', 'openai']);
   });
 
-  test('warn and fault add the reset; fault tone at 90', () => {
+  test('warn and fault add the reset; fault tone only at a threshold someone set', () => {
     const [f] = chat(status([plan('a', 'anthropic', 'neu', [w('5h', 78, NOW + 2 * H)])]));
     expect(chipWords(f, T, NOW)).toMatchObject({ tone: 'warn', short: '78% · 14:00' });
     const [g] = chat(status([plan('a', 'anthropic', 'neu', [w('5h', 95, NOW + 2 * H)])]));
     expect(chipWords(g, T, NOW)?.tone).toBe('fault');
+    expect(chipWords(g, { warn: 70, fault: Infinity }, NOW)?.tone).toBe('warn');
   });
 
   test('limited with no other plan: Full until; no windows: hidden', () => {
     const [f] = chat(status([plan('a', 'anthropic', 'neu', [w('5h', 100, NOW + 2 * H)], { state: 'limited', until: NOW + 2 * H })]));
-    expect(chipWords(f, T, NOW)).toMatchObject({ text: 'Full until 14:00', tone: 'fault' });
+    expect(chipWords(f, T, NOW)).toMatchObject({ text: 'Full until 14:00', tone: 'warn' });
     const [g] = chat(status([plan('a', 'anthropic', 'neu', [])]));
     expect(chipWords(g, T, NOW)).toBeUndefined();
   });

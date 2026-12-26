@@ -242,7 +242,8 @@ describe('the window starter', () => {
       await h.wake();
       expect(h.sent).toHaveLength(1);
       expect(h.view()).toMatchObject({ state: 'stopped', until: T('2026-10-24T07:00:00Z'), reason: words });
-      expect(h.notes).toEqual([{ title: 'Window starter stopped: Account 1', body: `${words}. It tries again tomorrow at 07:00.` }]);
+      // a limit is no failure worth a notification; a failed sign-in is
+      expect(h.notes).toEqual(words === '429' ? [] : [{ title: 'Window starter stopped: Account 1', body: `${words}. It tries again tomorrow at 07:00.` }]);
       expect(h.rows).toEqual([]);
       // nothing more today; at 07:00 it starts again
       expect(h.planned.get('claude-a')).toBe(T('2026-10-24T07:00:00Z'));

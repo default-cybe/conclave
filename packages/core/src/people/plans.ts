@@ -13,6 +13,7 @@
 import type { ProviderConfig } from '../config/schema';
 import type { ChatRequest, ImageRequest, ImageResult, ModelInfo, Provider, StreamEvent } from '../providers/types';
 import { ProviderError } from '../providers/types';
+import { cyberChoices } from '../providers/access-programs';
 import type { AccountDto } from '../client/accounts';
 
 /** The provider id signed in plans go by: the hub's and a member's own. */
@@ -40,7 +41,8 @@ export interface LentPlan {
 /**
  * One lender's plans in a borrower's registry (people/access.ts). `side`
  * checks the lender's rule on every call and throws when it is closed. The
- * lender's cyber approval is theirs: an access program is never passed on.
+ * lender's cyber approval is theirs: a call asks for Standard, since ChatGPT
+ * picks an approved account's Daybreak when no program is named.
  * No images: those have a quota of their own.
  */
 export class SharedPlanProvider implements Provider {
@@ -54,7 +56,7 @@ export class SharedPlanProvider implements Provider {
   ) {}
 
   stream(req: ChatRequest): AsyncIterable<StreamEvent> {
-    return this.side(req.model).stream({ ...req, accessPrograms: undefined });
+    return this.side(req.model).stream({ ...req, accessPrograms: cyberChoices(req.model).includes('standard') ? { cyber: 'standard' } : undefined });
   }
 
   model(id: string): ModelInfo {
