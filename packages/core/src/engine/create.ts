@@ -126,7 +126,7 @@ export async function createEngine(opts: CreateEngineOptions = {}): Promise<Engi
   // extensions: plugins -> mcp -> registry -> hooks
   const plugins = new PluginManager({ dir: config.paths.plugins });
   const mcp = new McpManager(config);
-  const extensions = new Extensions({ config, mcp, plugins });
+  const extensions = new Extensions({ config, mcp, plugins, kv: repos.kv });
 
   // a bound text-completer the subsystems use for chores
   let engine: Engine;

@@ -28,7 +28,7 @@ export class FakeConnection implements ExternalMemory {
   }
 }
 
-export function makeAssistant(opts: { now?: () => number; external?: ExternalMemory; hubZone?: string; memoryOn?: boolean; defaultAgent?: string; untrustedAgent?: (name: string) => boolean } = {}) {
+export function makeAssistant(opts: { now?: () => number; external?: ExternalMemory; hubZone?: string; memoryOn?: boolean; defaultAgent?: string; untrustedAgent?: (name: string) => boolean; learnedSkills?: () => Array<{ name: string; created: string }> } = {}) {
   const home = tempHome();
   const config = new ConfigStore(home.dir, { memory: { enabled: opts.memoryOn ?? true, autoExtract: false, autoInject: true, injectLimit: 6 } } as never);
   const db = openDb(':memory:');
@@ -56,6 +56,7 @@ export function makeAssistant(opts: { now?: () => number; external?: ExternalMem
     now,
     hubZone: () => opts.hubZone ?? 'Europe/Berlin',
     ...(opts.untrustedAgent ? { untrustedAgent: opts.untrustedAgent } : {}),
+    ...(opts.learnedSkills ? { learnedSkills: opts.learnedSkills } : {}),
   });
   return { assistant, memory, repos, routines, scheduler, db, bus, config, createTask, runs, sent, cleanup: () => (scheduler.stop(), db.close(), home.cleanup()) };
 }

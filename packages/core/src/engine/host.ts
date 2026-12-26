@@ -25,6 +25,8 @@ import { watchesOf } from '../watches';
 import { readFileSync, realpathSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 import { runDelegate } from './delegate';
+import { sendSkillFiles } from '../extensions/skill-files';
+import { logger } from '../util/log';
 import { SecurityProjects } from '../security/projects';
 import { TargetLogins } from '../security/target-logins';
 import { huntGate, huntShell } from '../session/egress';
@@ -45,6 +47,8 @@ import { join } from 'node:path';
 import { findFfmpeg } from '../util/ffmpeg';
 import { generateImageFor } from '../images/generate';
 import type { ImageRequest } from '../providers/types';
+
+const log = logger('host');
 
 /** Usage rows a helper call already added to its session's stats (the bus hands every listener the same record). */
 const helperRowsCounted = new WeakSet<object>();
@@ -154,7 +158,7 @@ export class EngineToolHost implements ToolHost {
     // the same skills loadSkill would load: a member's session gets the ones that ship, plugin skills and their own
     return this.engine
       .skillsFor(this.engine.accountOf(this.session), this.session.cwd)
-      .map((s) => ({ name: s.name, description: s.description, plugin: s.plugin }));
+      .map((s) => ({ name: s.name, description: s.description, plugin: s.plugin, learned: s.learned }));
   }
 
   async loadSkill(name: string) {
@@ -169,7 +173,8 @@ export class EngineToolHost implements ToolHost {
       const s = store.get(skill.name);
       if (!s) return undefined;
       store.recordUse(s.name);
-      return { name: s.name, body: s.body, dir: s.dir, away };
+      // Markdown only, so there is nothing else to open in its folder
+      return { name: s.name, body: s.body, dir: away ? '' : s.dir };
     }
     // a built-in skill ships as text in the binary, whatever device the session runs on
     if (skill.body !== undefined) return { name: skill.name, body: skill.body, dir: skill.dir };
@@ -190,7 +195,15 @@ export class EngineToolHost implements ToolHost {
       const code = (err as NodeJS.ErrnoException).code;
       throw new Error(`its file on ${theirs ? 'the device' : 'the hub'} could not be read (${code ?? (err as Error).message})`);
     }
-    return { name: skill.name, body: text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim(), dir: skill.dir, away: away && !theirs };
+    const loaded = { name: skill.name, body: text.replace(/^---\n[\s\S]*?\n---\n?/, '').trim(), dir: skill.dir };
+    if (!away || theirs) return loaded;
+    // its scripts run on the device, so they go there; without extra files there is no folder to name
+    try {
+      return { ...loaded, dir: (await sendSkillFiles(this.engine.machineFor(this.session), skill)) ?? '' };
+    } catch (err) {
+      log.warn(`could not copy the files of skill ${skill.name} to ${this.session.device}: ${(err as Error).message}`);
+      return { ...loaded, away: true };
+    }
   }
 
   async createRoutine(input: { name: string; schedule: string; prompt: string; agent?: string; cwd?: string; device?: string }) {

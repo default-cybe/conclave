@@ -83,7 +83,7 @@ describe('bug 1: an offline device does not fall back to the hub', () => {
 });
 
 describe("a skill on the hub's disk loads in a session on another device", () => {
-  test('same text as on the hub, and it says its folder is out of reach; a lost file is not "unknown"', async () => {
+  test('same text as on the hub, and its scripts go to the device; a lost file is not "unknown"', async () => {
     const t = await setup();
     const dir = join(t.engine.config.paths.skills, 'tidy');
     mkdirSync(dir, { recursive: true });
@@ -102,8 +102,41 @@ describe("a skill on the hub's disk loads in a session on another device", () =>
     expect(there.isError).toBeFalsy();
     expect(here.content).toContain('Sort by date.');
     expect(there.content).toContain('Sort by date.');
-    expect(here.content).not.toContain('another device');
-    expect(there.content).toContain('runs on another device');
+    // only a SKILL.md: there is no folder worth naming on the device
+    expect(here.content).toContain(`Base directory for this skill: ${dir}`);
+    expect(there.content).not.toContain('Base directory');
+
+    // with a script the folder goes along, once, until a file changes; a link in it does not
+    mkdirSync(join(dir, 'scripts'));
+    writeFileSync(join(dir, 'scripts', 'sort.sh'), 'echo one', { mode: 0o755 });
+    writeFileSync(join(t.cwd, 'private.txt'), 'hub only');
+    symlinkSync(join(t.cwd, 'private.txt'), join(dir, 'link.txt'));
+    const base = async () => /Base directory for this skill: (\S+)\n/.exec((await load('mac')).content as string)![1];
+    const first = await base();
+    expect(first).toStartWith('/home/me/.cache/conclave/skills/tidy-');
+    expect(await mac.readText(`${first}/scripts/sort.sh`)).toBe('echo one');
+    expect(mac.calls).toContain(`exec:chmod u+x '${first}/scripts/sort.sh'`);
+    expect(await mac.stat(`${first}/link.txt`)).toBeNull();
+    let writes = 0;
+    const write = mac.writeFile.bind(mac);
+    mac.writeFile = async (p, d) => (writes++, write(p, d));
+    expect(await base()).toBe(first);
+    expect(writes).toBe(0);
+    writeFileSync(join(dir, 'scripts', 'sort.sh'), 'echo two');
+    const second = await base();
+    expect(second).not.toBe(first);
+    expect(await mac.readText(`${second}/scripts/sort.sh`)).toBe('echo two');
+
+    // a copy that fails still loads the text, and says the files are missing
+    writeFileSync(join(dir, 'scripts', 'sort.sh'), 'echo three');
+    mac.writeFile = async () => {
+      throw new Error('disk full');
+    };
+    const partly = await load('mac');
+    expect(partly.isError).toBeFalsy();
+    expect(partly.content).toContain('Sort by date.');
+    expect(partly.content).toContain('could not be copied to the device');
+    mac.writeFile = write;
 
     rmSync(join(dir, 'SKILL.md'));
     const lost = await load('mac');
@@ -127,7 +160,7 @@ describe("a skill on the hub's disk loads in a session on another device", () =>
     await mac.writeFile(path, '---\nname: ship\n---\nThe device folder.\n');
     const own = await load();
     expect(own.content).toContain('The device folder.');
-    expect(own.content).not.toContain('runs on another device');
+    expect(own.content).toContain(`Base directory for this skill: ${join(path, '..')}\n`);
   });
 
   test('a plugin skill that links out of its plugin is refused', async () => {

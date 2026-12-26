@@ -7,7 +7,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LearnedSkills, addPitfall, checkLine, learnedTextProblem, loadLearnedSkills, replaceSection } from '../../src/extensions/learned';
+import { LearnedSkills, addPitfall, checkLine, gradeOf, learnedTextProblem, loadLearnedSkills, replaceSection, skillWeight } from '../../src/extensions/learned';
+import { makeAssistant } from '../assistant/helpers';
+import { matchSkills } from '../../src/session/skill-list';
 import { Extensions } from '../../src/extensions/registry';
 import { ConfigStore } from '../../src/config';
 import { ROUTINE_TEMPLATES } from '../../src/scheduler/templates';
@@ -73,11 +75,39 @@ describe('the learned skills store', () => {
     expect(s.list()).toEqual([]);
   });
 
-  test('check counts are outcomes only: never a helped, hurt or no effect grade', () => {
+  test('a grade needs five checked turns with the skill and five without', () => {
+    const c = (pass: number, fail: number) => ({ pass, fail });
+    expect(gradeOf(c(9, 0), undefined)).toBeUndefined();
+    expect(gradeOf(c(9, 0), c(1, 3))).toBeUndefined();
+    expect(gradeOf(c(9, 1), c(3, 3))).toBe('helps');
+    expect(gradeOf(c(2, 4), c(6, 0))).toBe('hurts');
+    expect(gradeOf(c(9, 1), c(9, 1))).toBe('no clear effect');
+    expect(checkLine(c(9, 1), c(3, 3))).toBe('check passed first time in 9 of 10 checked turns with it and 3 of 6 like it without; result: helps');
+  });
+
+  test('results rank skills that match a search, and hold until the registry loads again', () => {
+    const { home, s } = store();
+    const kv = new Map<string, unknown>();
+    const uses = { get: <T>(k: string, f: T) => (kv.has(k) ? (kv.get(k) as T) : f), set: (k: string, v: unknown) => void kv.set(k, v) };
+    const kept = new LearnedSkills(home, uses);
+    for (const name of ['restore-backup-a', 'restore-backup-b']) s.create({ name, description: 'Restore a backup and check it.', body: BODY });
+    for (let i = 0; i < 4; i++) kept.recordCheck('restore-backup-a', false);
+    for (let i = 0; i < 4; i++) kept.recordCheck('restore-backup-b', true);
+    kept.recordUse('restore-backup-b');
+    const names = (skills: ReturnType<typeof loadLearnedSkills>) => matchSkills(skills, 'restore the backup').map((x) => x.name);
+    expect(names(loadLearnedSkills(home, undefined, uses))).toEqual(['restore-backup-b', 'restore-backup-a']);
+    // unproven skills rank the same as before, and a bad result never hides one
+    expect(names(loadLearnedSkills(home))).toEqual(['restore-backup-a', 'restore-backup-b']);
+    expect(skillWeight({})).toBe(1);
+  });
+
+  test('check counts per side, and none for a skill that is gone', () => {
     const { s } = store();
     s.create({ name: 'pbs-restore-test', description: 'Test that a PBS backup restores, on a throwaway LXC.', body: BODY });
     expect(s.get('pbs-restore-test')!.checks).toBeUndefined();
     expect(checkLine(undefined)).toBe('no checked turns yet');
+    s.recordCheck('pbs-restore-test', true, false);
+    expect(s.get('pbs-restore-test')).toMatchObject({ without: { pass: 1, fail: 0 } });
     s.recordCheck('pbs-restore-test', true);
     s.recordCheck('pbs-restore-test', false);
     s.recordCheck('pbs-restore-test', true);
@@ -85,8 +115,7 @@ describe('the learned skills store', () => {
     expect(s.get('pbs-restore-test')!.checks).toEqual({ pass: 2, fail: 1 });
     expect(s.list().map((x) => x.name)).toEqual(['pbs-restore-test']);
     const text = checkLine(s.get('pbs-restore-test')!.checks);
-    expect(text).toBe('check passed first time in 2 of 3 checked turns; effect not graded (no runs without it to compare)');
-    expect(text).not.toMatch(/helped|hurt|no effect/);
+    expect(text).toBe('check passed first time in 2 of 3 checked turns with it; too few to grade');
   });
 
   test('Markdown only: no command lines, file includes, frontmatter, secrets or bad names', () => {
@@ -186,19 +215,19 @@ describe('SkillManage in a turn', () => {
     const w = (content: string): Step => [{ tool: 'Write', input: { file_path: join(cwd, 'status.txt'), content } }];
     // turn 1: load, broken edit (first check fails), fixed edit (retry passes, not counted)
     steps.push([{ tool: 'Skill', input: { skill: 'pbs-restore-test' } }], w('broken\n'), [{ text: 'Done.' }], w('fixed\n'), [{ text: 'Done.' }]);
-    // turn 2: an edit without loading the skill counts nothing on it
-    steps.push(w('fixed\nagain\n'), [{ text: 'Done.' }]);
+    // turn 2: its message fits the skill, which is not loaded: the first check counts on the other side, once
+    steps.push(w('broken again\n'), [{ text: 'Done.' }], w('fixed\nagain\n'), [{ text: 'Done.' }]);
     // turn 3: load, good edit, first check passes
     steps.push([{ tool: 'Skill', input: { skill: 'pbs-restore-test' } }], w('fixed\n'), [{ text: 'Done.' }]);
     steps.push([{ tool: 'SkillManage', input: { action: 'list' } }], [{ text: 'listed' }]);
     const s = await t.engine.createSession({ cwd, agent: 'coder' });
     await t.run(s.id, 'one');
-    await t.run(s.id, 'two');
+    await t.run(s.id, 'restore the pbs backup');
     await t.run(s.id, 'three');
     await t.run(s.id, 'list skills');
-    expect(new LearnedSkills(t.engine.config.paths.home, t.engine.repos.kv).get('pbs-restore-test')!.checks).toEqual({ pass: 1, fail: 1 });
+    expect(new LearnedSkills(t.engine.config.paths.home, t.engine.repos.kv).get('pbs-restore-test')).toMatchObject({ checks: { pass: 1, fail: 1 }, without: { pass: 0, fail: 1 } });
     const list = toolResults(t.engine, s.id).find((r) => r.name === 'SkillManage')!.content;
-    expect(list).toContain('check passed first time in 1 of 2 checked turns; effect not graded');
+    expect(list).toContain('check passed first time in 1 of 2 checked turns with it and 0 of 1 like it without; too few to grade');
   }, 60_000);
 
   test('skills.learn auto saves without the approval card', async () => {
@@ -235,6 +264,24 @@ describe('prompt rules and the skill review routine', () => {
     expect(BASE_PROMPT).toContain('After a task that took many steps (about 5 or more tool calls), a tricky fix or a workflow that was not obvious, save the method as a skill');
     expect(BASE_PROMPT).toContain('When a skill you loaded turned out wrong or missed a step, patch it before you finish.');
     expect(BASE_PROMPT).toContain('Do not save one-off task progress');
+  });
+
+  test('the hub turns skill-review on once, when there are learned skills, and leaves it off after that', async () => {
+    const skills: Array<{ name: string; created: string }> = [];
+    const a = makeAssistant({ learnedSkills: () => skills });
+    try {
+      const review = () => a.routines.list().find((r) => r.template === 'skill-review');
+      await a.assistant.start();
+      expect(review()).toBeUndefined();
+      skills.push({ name: 'pbs-restore-test', created: '2026-12-01' });
+      await a.assistant.start();
+      expect(review()).toMatchObject({ enabled: true, schedule: '10 19 * * 0', allow: ['SkillManage'] });
+      a.routines.update(review()!.id, { enabled: false });
+      await a.assistant.start();
+      expect(review()!.enabled).toBe(false);
+    } finally {
+      a.cleanup();
+    }
   });
 
   test('skill-review is weekly, off when added, and may only change skills', () => {

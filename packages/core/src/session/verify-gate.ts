@@ -30,8 +30,8 @@
  *   end through SubagentStop (engine/subagent.ts), so the gate is also a
  *   SubagentStop function hook there.
  * - A learned skill loaded in a turn gets that turn's first check result
- *   counted on it (extensions/learned.ts recordCheck). The counts are
- *   outcomes, not the skill's effect.
+ *   counted on it (extensions/learned.ts recordCheck). One the message plainly
+ *   fits that was not loaded gets it on the other side, to compare with.
  */
 import type { Engine } from '../engine/engine';
 import type { Hooks } from '../extensions/hooks';
@@ -41,6 +41,8 @@ import type { Machine } from '../machine/types';
 import type { RunnerExtension } from './runner-ext';
 import { wantsVerifyGate, agentHooksAllowed } from '../extensions/agent-hooks';
 import { checkPermission, machineShell } from './permissions';
+import { closeMatches } from './skill-list';
+import { activeStored, isReminder } from './transcript';
 import { BashTool } from '../tools/bash';
 import { logger } from '../util/log';
 
@@ -68,6 +70,8 @@ interface GateState {
   unrunNoticed?: boolean;
   /** Learned skills loaded this turn, waiting for the next check's result. */
   learned?: Set<string>;
+  /** This turn's first check was counted for the skills that fit it. */
+  counted?: boolean;
 }
 
 export interface VerifyResult {
@@ -238,6 +242,22 @@ export class VerifyGate {
     // a failure from an earlier turn says nothing about this one
     s.last = undefined;
     s.learned = undefined;
+    s.counted = undefined;
+  }
+
+  /** The learned skills the latest message fits that this turn did not load: the other side of the comparison. */
+  private fittingSkills(session: Session, loaded?: Set<string>): string[] {
+    try {
+      const skills = this.engine.skillsFor(this.engine.accountOf(session), session.cwd).filter((k) => k.learned && !loaded?.has(k.name));
+      if (!skills.length) return [];
+      const texts = activeStored(this.engine.repos.messages, session.id)
+        .filter((m) => m.role === 'user')
+        .map((m) => m.content.map((b) => (b.type === 'text' && !isReminder(b) ? b.text : '')).join('\n').trim());
+      return closeMatches(skills, texts.findLast(Boolean) ?? '').map((k) => k.name);
+    } catch (err) {
+      log.warn('could not match learned skills', err);
+      return [];
+    }
   }
 
   /** A learned skill was loaded in this session's turn. */
@@ -299,10 +319,13 @@ export class VerifyGate {
       return undefined;
     }
     s.last = { command, ok: res.ok };
-    if (s.learned?.size) {
-      // shortcut: counts the first check only, so the gate's retries do not count a pass the agent was sent back for
+    // shortcut: counts the first check only, so the gate's retries do not count a pass the agent was sent back for
+    const missed = s.counted ? [] : this.fittingSkills(session, s.learned);
+    s.counted = true;
+    if (s.learned?.size || missed.length) {
       const store = this.engine.learnedSkillsFor(this.engine.accountOf(session));
-      for (const name of s.learned) store.recordCheck(name, res.ok);
+      for (const name of s.learned ?? []) store.recordCheck(name, res.ok);
+      for (const name of missed) store.recordCheck(name, res.ok, false);
       s.learned = undefined;
     }
     if (res.ok) return undefined;
