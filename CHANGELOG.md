@@ -194,6 +194,10 @@ like `## [0.4.16] - 2026-10-24`.
 
 - Android: the side panel shows Chat, Assistant and Code as tabs again.
 
+### Added
+
+- Design (`docs/design/MEMBERS-SANDBOX.md`) for members phase 2: per-account private hub sandboxes (`<hub-data>/accounts/<account-id>/sandbox/home`), a bubblewrap profile with an empty root, private `/proc` and seccomp, network egress through an isolated pasta namespace and the existing public-only SOCKS fence, aggregate cgroup and filesystem quota gates, sandboxed stdio MCP servers and command hooks, `SandboxMachine` selection for member hub Code sessions, and the escape-path threat model, rollout phases and native escape test plan.
+
 ### Fixed
 
 - Linux app: diagrams in replies draw again when the system's default sans-serif font is one WebKit cannot measure, instead of "Could not draw this diagram".
