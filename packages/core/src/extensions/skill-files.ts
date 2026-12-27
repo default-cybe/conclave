@@ -6,7 +6,8 @@
  * files, so an unchanged skill is sent once and a changed one gets a new folder.
  */
 import { createHash } from 'node:crypto';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { Machine } from '../machine/types';
 import { newId } from '../util/ids';
@@ -32,11 +33,19 @@ export async function sendSkillFiles(machine: Machine, skill: { name: string; di
   const items: Array<{ rel: string; data: Buffer; exec: boolean }> = [];
   let bytes = 0;
   for (const rel of files) {
-    const st = await stat(join(skill.dir, rel));
-    bytes += st.size;
-    if (bytes > MAX_BYTES) throw new Error(`it is over ${MAX_BYTES / 1e6} MB`);
-    const data = await readFile(join(skill.dir, rel));
-    const exec = (st.mode & 0o100) !== 0;
+    // opened without following a link, also one put there since the listing
+    const f = await open(join(skill.dir, rel), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    let data: Buffer;
+    let exec: boolean;
+    try {
+      const st = await f.stat();
+      bytes += st.size;
+      if (bytes > MAX_BYTES) throw new Error(`it is over ${MAX_BYTES / 1e6} MB`);
+      data = await f.readFile();
+      exec = (st.mode & 0o100) !== 0;
+    } finally {
+      await f.close();
+    }
     hash.update(`${rel}\0${data.length}\0${exec}\0`).update(data);
     items.push({ rel, data, exec });
   }

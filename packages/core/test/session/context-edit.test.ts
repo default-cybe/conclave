@@ -74,6 +74,7 @@ describe('batch clearing plan', () => {
     expect(clearsWarm({ ...o, lastReplyAt: now - 6 * 60_000, ttl: '1h' }, now)).toBe(true);
     expect(clearsWarm({ ...o, sameModel: false }, now)).toBe(false);
     expect(clearsWarm({ ...o, usedTokens: 140_000 }, now)).toBe(false);
+    expect(clearsWarm({ ...o, usedTokens: undefined }, now)).toBe(false);
     expect(clearsWarm({ ...o, ttl: undefined }, now)).toBe(false);
   });
 

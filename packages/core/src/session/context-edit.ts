@@ -56,9 +56,10 @@ export interface ClearOptions {
  * near compaction, which a batch can put off.
  */
 export function clearsWarm(o: { ttl: '5m' | '1h' | undefined; lastReplyAt?: number; sameModel: boolean; usedTokens?: number; compactAtTokens: number }, now = Date.now()): boolean {
-  if (!o.ttl || !o.lastReplyAt || !o.sameModel) return false;
+  // without the last call's real size nobody knows how near compaction is
+  if (!o.ttl || !o.lastReplyAt || !o.sameModel || !o.usedTokens) return false;
   if (now - o.lastReplyAt >= (o.ttl === '1h' ? 60 : 5) * 60_000) return false;
-  return (o.usedTokens ?? 0) < o.compactAtTokens * 0.85;
+  return o.usedTokens < o.compactAtTokens * 0.85;
 }
 
 /** What one batch clears: tool_result ids, and tool_use ids whose input is stubbed. */
