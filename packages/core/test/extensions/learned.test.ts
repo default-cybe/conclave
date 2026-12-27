@@ -215,15 +215,19 @@ describe('SkillManage in a turn', () => {
     const w = (content: string): Step => [{ tool: 'Write', input: { file_path: join(cwd, 'status.txt'), content } }];
     // turn 1: load, broken edit (first check fails), fixed edit (retry passes, not counted)
     steps.push([{ tool: 'Skill', input: { skill: 'pbs-restore-test' } }], w('broken\n'), [{ text: 'Done.' }], w('fixed\n'), [{ text: 'Done.' }]);
-    // turn 2: its message fits the skill, which is not loaded: the first check counts on the other side, once
-    steps.push(w('broken again\n'), [{ text: 'Done.' }], w('fixed\nagain\n'), [{ text: 'Done.' }]);
-    // turn 3: load, good edit, first check passes
-    steps.push([{ tool: 'Skill', input: { skill: 'pbs-restore-test' } }], w('fixed\n'), [{ text: 'Done.' }]);
+    // turn 2, in another chat: its message fits the skill, which is not loaded: the first check counts on the other side, once
+    steps.push([{ tool: 'Read', input: { file_path: join(cwd, 'status.txt') } }], w('broken again\n'), [{ text: 'Done.' }], w('fixed\nagain\n'), [{ text: 'Done.' }]);
+    // turn 3: load, read what the other chat wrote, good edit, first check passes
+    steps.push([{ tool: 'Skill', input: { skill: 'pbs-restore-test' } }], [{ tool: 'Read', input: { file_path: join(cwd, 'status.txt') } }], w('fixed\n'), [{ text: 'Done.' }]);
     steps.push([{ tool: 'SkillManage', input: { action: 'list' } }], [{ text: 'listed' }]);
+    // turn 4: it fits, but turn 1 loaded it into this chat, so it counts on neither side
+    steps.splice(-2, 0, w('broken\n'), [{ text: 'Done.' }], w('fixed\n'), [{ text: 'Done.' }]);
     const s = await t.engine.createSession({ cwd, agent: 'coder' });
+    const other = await t.engine.createSession({ cwd, agent: 'coder' });
     await t.run(s.id, 'one');
-    await t.run(s.id, 'restore the pbs backup');
+    await t.run(other.id, 'restore the pbs backup');
     await t.run(s.id, 'three');
+    await t.run(s.id, 'restore the pbs backup');
     await t.run(s.id, 'list skills');
     expect(new LearnedSkills(t.engine.config.paths.home, t.engine.repos.kv).get('pbs-restore-test')).toMatchObject({ checks: { pass: 1, fail: 1 }, without: { pass: 0, fail: 1 } });
     const list = toolResults(t.engine, s.id).find((r) => r.name === 'SkillManage')!.content;
@@ -281,6 +285,16 @@ describe('prompt rules and the skill review routine', () => {
       expect(review()!.enabled).toBe(false);
     } finally {
       a.cleanup();
+    }
+    // one the owner added before and left off stays off
+    const b = makeAssistant({ learnedSkills: () => skills });
+    try {
+      const { id: _id, description: _d, ...input } = ROUTINE_TEMPLATES.find((x) => x.id === 'skill-review')!;
+      b.routines.create({ ...input, enabled: false });
+      await b.assistant.start();
+      expect(b.routines.list().map((r) => r.enabled)).toEqual([false]);
+    } finally {
+      b.cleanup();
     }
   });
 

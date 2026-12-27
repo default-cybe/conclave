@@ -400,8 +400,15 @@ export class Engine implements EngineApi {
     // retention: a daily job deletes old stored tool outputs
     this.scheduler.handle(OUTPUTS_PRUNE_JOB, async () => void this.pruneOutputs());
     if (!this.repos.jobs.pending(OUTPUTS_PRUNE_JOB).length) this.scheduler.enqueue(OUTPUTS_PRUNE_JOB, Date.now() + 10 * 60_000, {}, OUTPUTS_PRUNE_JOB);
+    const mcpConfig = () => JSON.stringify(this.config.get().mcpServers ?? {});
+    let mcpServers = mcpConfig();
     this.config.onChange(() => {
       this.toolCache = null;
+      // only a change to the servers drops their tools: any other one (a plan's model list, every few minutes) would
+      // take them out of a running turn's tool list, and the whole prompt cache with them
+      const next = mcpConfig();
+      if (next === mcpServers) return;
+      mcpServers = next;
       this.mcpCache = null;
     });
     // recover sessions left running by a crash; a background subagent among them is lost, and its parent hears so

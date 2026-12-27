@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CODEX_CLIENT_VERSION, Management, SUBSCRIPTION_PLUGINS, assertAllowedCall, codexClientVersion } from '../src/cliproxy/management';
+import { CODEX_CLIENT_VERSION, Management, SUBSCRIPTION_PLUGINS, assertAllowedCall, codexClientVersion, listModels } from '../src/cliproxy/management';
 
 const DAY = 24 * 3600_000;
 
@@ -91,6 +91,11 @@ test('plugin discovery keeps only a safe installed version for lifecycle logs', 
     { id: 'copilot', name: 'copilot', version: '0.1.1' },
     { id: 'unsafe', name: 'unsafe' },
   ]);
+});
+
+test('the model list reads the same whatever order CLIProxyAPI sends it in', async () => {
+  const read = (ids: string[]) => listModels('http://127.0.0.1:1', 'k', (async () => Response.json({ data: ids.map((id) => ({ id, owned_by: 'x' })) })) as unknown as typeof fetch);
+  expect(await read(['gpt-6', 'claude-opus-5-6', 'glm-5.4'])).toEqual(await read(['glm-5.4', 'gpt-6', 'claude-opus-5-6']));
 });
 
 test('Kiro pin records the published 1.0.11 release checksums and sizes', () => {

@@ -105,11 +105,11 @@ export class AssistantService {
     this.startSkillReview();
   }
 
-  /** Turn the weekly skill review on once, when the owner's agents have written skills. Turning it off or deleting it later is respected. */
-  private startSkillReview(): void {
+  /** Add the weekly skill review once, when the owner's agents have written skills. One the owner already has stays as it is, off or on, and a deleted one stays gone. */
+  startSkillReview(): void {
     if ((this.host.accountId ?? OWNER_ID) !== OWNER_ID || this.host.kv.get(SKILL_REVIEW_KEY, false) || !this.host.learnedSkills?.().length) return;
     try {
-      this.ensureRoutine('skill-review', true);
+      if (!this.routineFor('skill-review')) this.ensureRoutine('skill-review', true);
       this.host.kv.set(SKILL_REVIEW_KEY, true);
     } catch (err) {
       log.warn(`could not turn on the skill review: ${(err as Error).message}`);

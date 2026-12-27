@@ -286,15 +286,15 @@ turns it on once, when agents have written skills; turned off, it stays off.
 
 Results: the verify gate's first check in a turn counts for each learned
 skill the turn loaded, and on the other side for up to 3 the message plainly
-fits that it did not load. With 5 checked turns on both sides a skill is
+fits that are not in the chat. With 5 checked turns on both sides a skill is
 graded helps, hurts or no clear effect. Nobody picked those turns at random,
 so a grade is a sign, not a proof. Uses, checks and grade also order the
 skills that match a search or a new chat; they never hide one.
 
 On a paired device a skill's text comes from the hub, and its other files are
 copied to `~/.cache/conclave/skills/` there when it is loaded, again only
-after a file changes. Links are left out, and so is a folder over 20 MB or
-1000 files.
+after a file changes. Links and dot files (`.env`, `.git`) are left out, and
+so is a folder over 20 MB or 1000 files.
 
 API: `GET /api/skills/learned`, `GET /api/skills/learned/:name` (with the
 body), `PATCH /api/skills/learned/:name` (`description`, `body`, `enabled`),

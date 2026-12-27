@@ -111,12 +111,17 @@ describe("a skill on the hub's disk loads in a session on another device", () =>
     writeFileSync(join(dir, 'scripts', 'sort.sh'), 'echo one', { mode: 0o755 });
     writeFileSync(join(t.cwd, 'private.txt'), 'hub only');
     symlinkSync(join(t.cwd, 'private.txt'), join(dir, 'link.txt'));
+    writeFileSync(join(dir, '.env'), 'KEY=1');
+    writeFileSync(join(dir, '..\\up.txt'), 'x');
     const base = async () => /Base directory for this skill: (\S+)\n/.exec((await load('mac')).content as string)![1];
-    const first = await base();
+    // two loads at once end in one whole folder
+    const [first, twin] = await Promise.all([base(), base()]);
+    expect(twin).toBe(first);
+    const sent = [...mac.files.keys()].filter((p) => p.includes('/.cache/conclave/skills/'));
+    expect(sent.sort()).toEqual([`${first}/SKILL.md`, `${first}/scripts/sort.sh`]);
     expect(first).toStartWith('/home/me/.cache/conclave/skills/tidy-');
     expect(await mac.readText(`${first}/scripts/sort.sh`)).toBe('echo one');
-    expect(mac.calls).toContain(`exec:chmod u+x '${first}/scripts/sort.sh'`);
-    expect(await mac.stat(`${first}/link.txt`)).toBeNull();
+    expect(mac.calls.some((c) => c.startsWith(`exec:chmod u+x '${first}.part_`))).toBe(true);
     let writes = 0;
     const write = mac.writeFile.bind(mac);
     mac.writeFile = async (p, d) => (writes++, write(p, d));

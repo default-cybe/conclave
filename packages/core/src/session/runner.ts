@@ -37,7 +37,7 @@ import type { BypassAsk } from '../config/schema';
 import { callReadOnly, checkPermission, dangerousCommand, machineShell } from './permissions';
 import { ReadTool } from '../tools/read';
 import { maybeCompact, estimateRequestTokens, meteredTokens, partHash, type TokenMeter } from './compaction';
-import { applyClearing } from './context-edit';
+import { applyClearing, clearsWarm } from './context-edit';
 import { afterWokenTurn, handleLimit, limitAgent, limitFallback, nextAccount, switchBack, switchBackModel } from './limits';
 import { chainFor, checkChain, limitText, recordAutoSwitch } from './limit-tree';
 import { OWNER_ID, isMember, runAs } from '../people/context';
@@ -1440,8 +1440,15 @@ export class SessionRunner {
       let stored = activeStored(engine.repos.messages, this.id);
       // old tool output is cleared in one batch and the marks are stored, so later requests send the same bytes
       if (cfg.context.clearToolResultsAfterTurns !== 0 && cfg.context.clearBatchTokens !== 0) {
+        const warm = clearsWarm({
+          ttl: cfg.context.promptCaching ? cacheTtlFor(cfg.cache?.ttl, isHeadless(session, mode, this.depth)) : undefined,
+          lastReplyAt: stored.findLast((m) => m.role === 'assistant' && m.kind === 'normal')?.createdAt,
+          sameModel: !this.meter || this.meter.model === currentModel,
+          usedTokens: this.meter?.baseTokens,
+          compactAtTokens: resolved.info.contextWindow * cfg.context.compactAt,
+        });
         // the stored messages got shorter, so the last usage overstates them
-        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens, contextWindow: resolved.info.contextWindow }, stored)) {
+        if (applyClearing(engine, this.id, { protectTokens: cfg.context.clearProtectTokens, batchTokens: cfg.context.clearBatchTokens, contextWindow: resolved.info.contextWindow, warm }, stored)) {
           this.meter = undefined;
           stored = activeStored(engine.repos.messages, this.id);
         }

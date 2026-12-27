@@ -538,7 +538,7 @@ export interface ConclaveConfig {
     clearToolResultsAfterTurns: number;
     /** Newest tool output kept whole, in tokens. Default 50,000. */
     clearProtectTokens?: number;
-    /** Older prunable tool output that starts one clearing batch, in tokens. Default 30,000. */
+    /** Older prunable tool output that starts one clearing batch, in tokens. Default 30,000, and 100,000 while the prompt cache is warm and compaction is not near. */
     clearBatchTokens?: number;
     /**
      * A model switch in a chat over this many tokens of active context shows

@@ -273,6 +273,8 @@ export function capImageSizes(contents: ContentBlock[][], many = true): ContentB
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 // Anthropic API overview: Bedrock takes 20 MB a request, Google Cloud 30 MB, the 32 MB tier and Gemini's inline 20 MB; room is left for the text
 export const REQUEST_MEDIA_MAX_BYTES = 16 * 1024 * 1024;
+/** Old images over the request's limit go in steps of this much base64. */
+const MEDIA_TRIM_STEP = 4 * 1024 * 1024;
 
 /**
  * The request's messages with each image whose base64 passes IMAGE_MAX_BYTES
@@ -293,6 +295,8 @@ export function capImageBytes(contents: ContentBlock[][]): ContentBlock[][] {
     bs.reduce((n, b) => n + (b.type === 'tool_result' ? (typeof b.content === 'string' ? 0 : size(b.content)) : (b.type === 'image' || b.type === 'document') && b.data ? b.data.length : 0), 0);
   let over = capped.reduce((n, c) => n + size(c), 0) - REQUEST_MEDIA_MAX_BYTES;
   if (over <= 0) return capped;
+  // in steps: cutting one more old image for every new one would rewrite the prompt cache each time
+  over = Math.ceil(over / MEDIA_TRIM_STEP) * MEDIA_TRIM_STEP;
   const trim = (b: ContentBlock): ContentBlock => {
     if (over <= 0) return b;
     if (b.type === 'tool_result') return typeof b.content === 'string' ? b : { ...b, content: b.content.map(trim) as ToolResultBlock['content'] };

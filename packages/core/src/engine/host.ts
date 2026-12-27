@@ -188,7 +188,8 @@ export class EngineToolHost implements ToolHost {
       else {
         // a plugin comes from someone else: a link in it must not bring in another file of the hub
         const root = skill.plugin && this.engine.extensions.plugins().find((p) => p.name === skill.plugin)?.dir;
-        if (root && relative(realpathSync(root), realpathSync(skill.path)).split(sep)[0] === '..') throw new Error('it is a link to a file outside its plugin');
+        const outside = (p: string) => relative(realpathSync(root!), realpathSync(p)).split(sep)[0] === '..';
+        if (root && (outside(skill.path) || outside(skill.dir))) throw new Error('it is a link to a file outside its plugin');
         text = readFileSync(skill.path, 'utf8');
       }
     } catch (err) {
@@ -270,6 +271,7 @@ export class EngineToolHost implements ToolHost {
     const store = this.engine.learnedSkillsFor(acct);
     const changed = <T>(v: T): T => {
       void this.engine.extensions.reload().catch(() => {});
+      this.assistant?.startSkillReview();
       return v;
     };
     // a member's files on the hub stay under the owner's disk cap (people/disk.ts); the owner has none
