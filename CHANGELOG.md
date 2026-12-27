@@ -7,6 +7,17 @@ from the section of its version (`scripts/releases/notes.ts`); a release
 without one fails. At tag time, rename `[Unreleased]` to the version and date,
 like `## [0.4.16] - 2026-10-24`.
 
+## [0.4.167] - 2026-12-26
+
+### Fixed
+- Skills load in chats on a paired device. Installed skills were looked up on the device instead of the hub, so most of them came back as "Unknown skill". A skill's scripts and other files are copied to the device when it loads, and again only when they change. A project's own skills still come from the device, and a plugin skill that links to a file outside its plugin is refused.
+- Text that skills and plugins add at the start of a chat is no longer cut off with several mode plugins on: the limit is 16,000 characters, up from 12,000.
+- A workflow whose agents all failed says failed, with the first error, instead of done. One that lost some of its agents says how many.
+- A routine that was refused a tool and gives no status shows as needing attention.
+- Learned skills are kept up. The weekly Skill review turns itself on once your agents have written skills, and takes at most 12 a week so it can finish. Each skill is graded (helps, hurts, no clear effect) from checked turns with and without it, and skills with better results come first in a search.
+- Long chats use less of your plan. Connected tools no longer drop out of a running turn when the hub checks your plans' model lists, which made the whole chat be sent again at full price. Old tool results and images are cleared less often, when it pays off.
+- Adaptive controls: an exact quote of your request is no longer refused when it runs past the first line. The agent gets the full rules for building controls once you accept, and an error says what was expected.
+
 ## [0.4.166] - 2026-12-26
 
 ### Changed

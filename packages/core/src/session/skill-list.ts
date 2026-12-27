@@ -160,6 +160,7 @@ export function distinct<T extends Pick<SkillDef, 'name' | 'description' | 'plug
  * Skills ranked by how well their name and description match the context:
  * each shared word counts by how rare it is across the skills (IDF), three
  * times over in the name. A skill needs a name word or two description words.
+ * A learned skill's results (extensions/learned.ts skillWeight) scale its score.
  */
 export function matchSkills(skills: SkillDef[], context: string): SkillDef[] {
   const want = new Set(words(context));
@@ -182,7 +183,15 @@ export function matchSkills(skills: SkillDef[], context: string): SkillDef[] {
         inDesc++;
       }
     }
-    if (inName || inDesc >= 2) scored.push({ s: d.s, score });
+    if (inName || inDesc >= 2) scored.push({ s: d.s, score: score * (d.s.learned?.weight ?? 1) });
   }
   return scored.sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name)).map((x) => x.s);
+}
+
+/** The few skills a message plainly fits: at least two of its words are in the skill's name. */
+export function closeMatches(skills: SkillDef[], message: string): SkillDef[] {
+  const want = new Set(words(message));
+  return matchSkills(skills, message)
+    .filter((s) => new Set(words(s.name.replace(/[-_:]/g, ' ')).filter((w) => want.has(w))).size >= 2)
+    .slice(0, 3);
 }

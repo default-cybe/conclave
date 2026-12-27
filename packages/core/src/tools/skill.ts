@@ -54,18 +54,19 @@ export const SkillTool: Tool<SkillInput> = {
 };
 
 /** What loading a skill gives the model: its body in a <skill> block, the arguments filled in. /<skill> in a session without the tool sends the same. */
-export function skillText(skill: { name: string; body: string; dir: string }, args: string): string {
+export function skillText(skill: { name: string; body: string; dir: string; away?: boolean }, args: string): string {
   let body = skill.body;
   if (body.includes('$ARGUMENTS')) body = body.replaceAll('$ARGUMENTS', args);
+  const where = skill.away ? ' (on the hub. Its extra files could not be copied to the device this session runs on, so follow the text below without them.)' : '';
   // a built-in skill has no folder, so no base directory line
-  const parts = [`<skill name="${skill.name}">`, ...(skill.dir ? [`Base directory for this skill: ${skill.dir}`, ''] : []), body.trim()];
+  const parts = [`<skill name="${skill.name}">`, ...(skill.dir ? [`Base directory for this skill: ${skill.dir}${where}`, ''] : []), body.trim()];
   if (args && !skill.body.includes('$ARGUMENTS')) parts.push('', `ARGUMENTS: ${args}`);
   parts.push('</skill>');
   return parts.join('\n');
 }
 
 /** A plugin's skills (query is its name), else the skills that best match the words. */
-function findSkills(query: string, all: Array<Pick<SkillDef, 'name' | 'description' | 'plugin'>>) {
+function findSkills(query: string, all: Array<Pick<SkillDef, 'name' | 'description' | 'plugin' | 'learned'>>) {
   const lower = query.toLowerCase();
   const plugin = all.filter((s) => s.plugin?.toLowerCase() === lower);
   if (plugin.length) {

@@ -134,6 +134,18 @@ describe('routine fields from ECOSYSTEM.md 2.3', () => {
     expect(routines.runs(r.id)[0].denied?.length).toBe(1);
   });
 
+  test('a refused call with no status line needs attention; a status line or no refusal decides as before', async () => {
+    const denied = [{ tool: 'Bash', input: 'conclave usage', rule: 'Bash(conclave usage)' }];
+    const outcome = async (res: { summary: string; denied?: typeof denied; error?: string }) => {
+      const { routines } = mk({ run: async () => ({ sessionId: 'ses_1', ...res }) });
+      return (await routines.runNow(routines.create(base).id, 'schedule')).outcome;
+    };
+    expect(await outcome({ summary: 'I could not read the usage data.', denied })).toBe('attention');
+    expect(await outcome({ summary: 'STATUS: ok\nRead it another way.', denied })).toBe('ok');
+    expect(await outcome({ summary: 'All good.' })).toBeUndefined();
+    expect(await outcome({ summary: '', denied, error: 'model error' })).toBeUndefined();
+  });
+
   test('precheck skips the model when nothing changed and runs it when something did', async () => {
     let out = '';
     let exit: number | null = 0;

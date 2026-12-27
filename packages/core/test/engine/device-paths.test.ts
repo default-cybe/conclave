@@ -8,8 +8,9 @@
  * 3. a harness that cannot resume still gets the conversation as context.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SkillTool } from '../../src/tools/skill';
 import { startTestEngine, toolResults, until, type Step, type TestEngine } from './harness';
 import { FakeMachine } from '../machine/fake-machine';
 import { isOfflineMachine } from '../../src/projects/offline';
@@ -78,6 +79,125 @@ describe('bug 1: an offline device does not fall back to the hub', () => {
     await Promise.race([runner.waitIdle(), Bun.sleep(5_000)]);
     expect(t.requests).toHaveLength(0);
     expect(t.engine.requireSession(s.id).status).not.toBe('running');
+  });
+});
+
+describe("a skill on the hub's disk loads in a session on another device", () => {
+  test('same text as on the hub, and its scripts go to the device; a lost file is not "unknown"', async () => {
+    const t = await setup();
+    const dir = join(t.engine.config.paths.skills, 'tidy');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'SKILL.md'), '---\nname: tidy\ndescription: Tidy a folder\n---\nSort by date.\n');
+    t.engine.extensions.reload();
+    const mac = new FakeMachine('mac', 'macbook');
+    pair(t, mac);
+    connect(t, mac);
+    const load = async (device: string) => {
+      const s = await t.engine.createSession({ device, cwd: device === 'local' ? t.cwd : '/home/me' });
+      const host = t.engine.toolHost(t.engine.runnerFor(s.id));
+      return SkillTool.run({ skill: 'tidy' }, { host } as never);
+    };
+    const [here, there] = [await load('local'), await load('mac')];
+    expect(here.isError).toBeFalsy();
+    expect(there.isError).toBeFalsy();
+    expect(here.content).toContain('Sort by date.');
+    expect(there.content).toContain('Sort by date.');
+    // only a SKILL.md: there is no folder worth naming on the device
+    expect(here.content).toContain(`Base directory for this skill: ${dir}`);
+    expect(there.content).not.toContain('Base directory');
+
+    // with a script the folder goes along, once, until a file changes; a link in it does not
+    mkdirSync(join(dir, 'scripts'));
+    writeFileSync(join(dir, 'scripts', 'sort.sh'), 'echo one', { mode: 0o755 });
+    writeFileSync(join(t.cwd, 'private.txt'), 'hub only');
+    symlinkSync(join(t.cwd, 'private.txt'), join(dir, 'link.txt'));
+    writeFileSync(join(dir, '.env'), 'KEY=1');
+    writeFileSync(join(dir, '..\\up.txt'), 'x');
+    const base = async () => /Base directory for this skill: (\S+)\n/.exec((await load('mac')).content as string)![1];
+    // two loads at once end in one whole folder
+    const [first, twin] = await Promise.all([base(), base()]);
+    expect(twin).toBe(first);
+    const sent = [...mac.files.keys()].filter((p) => p.includes('/.cache/conclave/skills/'));
+    expect(sent.sort()).toEqual([`${first}/SKILL.md`, `${first}/scripts/sort.sh`]);
+    expect(first).toStartWith('/home/me/.cache/conclave/skills/tidy-');
+    expect(await mac.readText(`${first}/scripts/sort.sh`)).toBe('echo one');
+    expect(mac.calls.some((c) => c.startsWith(`exec:chmod u+x '${first}.part_`))).toBe(true);
+    let writes = 0;
+    const write = mac.writeFile.bind(mac);
+    mac.writeFile = async (p, d) => (writes++, write(p, d));
+    expect(await base()).toBe(first);
+    expect(writes).toBe(0);
+    writeFileSync(join(dir, 'scripts', 'sort.sh'), 'echo two');
+    const second = await base();
+    expect(second).not.toBe(first);
+    expect(await mac.readText(`${second}/scripts/sort.sh`)).toBe('echo two');
+
+    // a copy that fails still loads the text, and says the files are missing
+    writeFileSync(join(dir, 'scripts', 'sort.sh'), 'echo three');
+    mac.writeFile = async () => {
+      throw new Error('disk full');
+    };
+    const partly = await load('mac');
+    expect(partly.isError).toBeFalsy();
+    expect(partly.content).toContain('Sort by date.');
+    expect(partly.content).toContain('could not be copied to the device');
+    mac.writeFile = write;
+
+    rmSync(join(dir, 'SKILL.md'));
+    const lost = await load('mac');
+    expect(lost.isError).toBe(true);
+    expect(lost.content).toBe('Could not load skill "tidy": its file on the hub could not be read (ENOENT)');
+  });
+
+  test("a project skill comes from the device's folder, never from the hub's folder at the same path", async () => {
+    const t = await setup();
+    const path = join(t.cwd, '.conclave', 'skills', 'ship', 'SKILL.md');
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, '---\nname: ship\ndescription: Ship it\n---\nThe hub folder.\n');
+    const mac = new FakeMachine('mac', 'macbook');
+    pair(t, mac);
+    connect(t, mac);
+    const s = await t.engine.createSession({ device: 'mac', cwd: t.cwd });
+    const load = () => SkillTool.run({ skill: 'ship' }, { host: t.engine.toolHost(t.engine.runnerFor(s.id)) } as never);
+    const none = await load();
+    expect(none.isError).toBe(true);
+    expect(none.content).toContain('its file on the device could not be read');
+    await mac.writeFile(path, '---\nname: ship\n---\nThe device folder.\n');
+    const own = await load();
+    expect(own.content).toContain('The device folder.');
+    expect(own.content).toContain(`Base directory for this skill: ${join(path, '..')}\n`);
+  });
+
+  test('a plugin skill that links out of its plugin is refused', async () => {
+    const t = await setup();
+    const src = join(t.cwd, 'linky');
+    mkdirSync(join(src, '.claude-plugin'), { recursive: true });
+    writeFileSync(join(src, '.claude-plugin', 'plugin.json'), '{"name":"linky"}');
+    for (const name of ['good', 'bad']) {
+      mkdirSync(join(src, 'skills', name), { recursive: true });
+      writeFileSync(join(src, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: x\n---\nPlugin text.\n`);
+    }
+    await t.engine.extensions.installPlugin(src);
+    const secret = join(t.cwd, 'private.txt');
+    writeFileSync(secret, 'hub only');
+    const file = join(t.engine.extensions.plugins().find((p) => p.name === 'linky')!.dir, 'skills', 'bad', 'SKILL.md');
+    rmSync(file);
+    symlinkSync(secret, file);
+    const mac = new FakeMachine('mac', 'macbook');
+    pair(t, mac);
+    connect(t, mac);
+    const s = await t.engine.createSession({ device: 'mac', cwd: '/home/me' });
+    const load = (skill: string) => SkillTool.run({ skill }, { host: t.engine.toolHost(t.engine.runnerFor(s.id)) } as never);
+    expect((await load('linky:good')).content).toContain('Plugin text.');
+    // a folder above the hub's own files does not make them the device's
+    for (const cwd of ['/', join(t.engine.config.paths.home, '..')]) {
+      t.engine.updateSession(s.id, { cwd });
+      expect((await load('linky:good')).content).toContain('Plugin text.');
+    }
+    const bad = await load('linky:bad');
+    expect(bad.isError).toBe(true);
+    expect(bad.content).toContain('a link to a file outside its plugin');
+    expect(bad.content).not.toContain('hub only');
   });
 });
 

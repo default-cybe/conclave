@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CLEAR_BATCH_TOKENS, CLEAR_PROTECT_TOKENS, markCleared, planClearing } from '../../src/session/context-edit';
+import { CLEAR_BATCH_TOKENS, CLEAR_PROTECT_TOKENS, clearsWarm, markCleared, planClearing } from '../../src/session/context-edit';
 import { buildProviderMessages } from '../../src/session/transcript';
 import { buildSystemPrompt, type PromptParts } from '../../src/session/prompt';
 import type { ProviderMessage } from '../../src/providers/types';
@@ -55,6 +55,27 @@ describe('batch clearing plan', () => {
     expect(planClearing(all, { contextWindow: 64_000 }).results.size).toBe(5);
     // set sizes win over the window
     expect(planClearing(all, { contextWindow: 64_000, protectTokens: CLEAR_PROTECT_TOKENS, batchTokens: CLEAR_BATCH_TOKENS }).results.size).toBe(0);
+  });
+
+  test('a warm cache waits for a batch that pays for its rewrite; an expired one, another model or a nearly full context does not', () => {
+    const all: Message[] = [msg('user', [{ type: 'text', text: 'go' }])];
+    // 50K protected and 50K past it
+    for (let i = 0; i < 10; i++) all.push(...call('Bash', { command: `cmd ${i}` }, 'x'.repeat(40_000)));
+    expect(planClearing(all, { warm: true }).results.size).toBe(0);
+    expect(planClearing(all).results.size).toBe(5);
+    expect(planClearing(all, { warm: true, batchTokens: CLEAR_BATCH_TOKENS }).results.size).toBe(5);
+    for (let i = 0; i < 6; i++) all.push(...call('Bash', { command: `more ${i}` }, 'x'.repeat(40_000)));
+    expect(planClearing(all, { warm: true }).results.size).toBe(11);
+
+    const now = 10 * 3_600_000;
+    const o = { ttl: '5m' as const, lastReplyAt: now - 60_000, sameModel: true, usedTokens: 100_000, compactAtTokens: 160_000 };
+    expect(clearsWarm(o, now)).toBe(true);
+    expect(clearsWarm({ ...o, lastReplyAt: now - 6 * 60_000 }, now)).toBe(false);
+    expect(clearsWarm({ ...o, lastReplyAt: now - 6 * 60_000, ttl: '1h' }, now)).toBe(true);
+    expect(clearsWarm({ ...o, sameModel: false }, now)).toBe(false);
+    expect(clearsWarm({ ...o, usedTokens: 140_000 }, now)).toBe(false);
+    expect(clearsWarm({ ...o, usedTokens: undefined }, now)).toBe(false);
+    expect(clearsWarm({ ...o, ttl: undefined }, now)).toBe(false);
   });
 
   test('a Write payload is stubbed only after a later Read or write of the same path succeeded', () => {

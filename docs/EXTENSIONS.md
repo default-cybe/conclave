@@ -279,9 +279,22 @@ Writes ask for approval like MemorySave. Set `skills.learn` to `auto` (or
 pick Save without asking under Extensions > Skills, Learned) to let them save
 on their own; ask and deny rules still win. Extensions > Skills marks each
 one Learned with the session it came from, and the detail lets you edit it,
-turn it off or on, or delete it. The Skill review routine template (Sundays
-19:10, added off) merges duplicates and turns off skills unused for 60 days
-or contradicted by later sessions, and says what it changed.
+turn it off or on, or delete it. The Skill review routine (Sundays 19:10, at
+most 12 skills a week) merges duplicates and turns off skills unused for 60
+days or contradicted by later sessions, and says what it changed. The hub
+turns it on once, when agents have written skills; turned off, it stays off.
+
+Results: the verify gate's first check in a turn counts for each learned
+skill the turn loaded, and on the other side for up to 3 the message plainly
+fits that are not in the chat. With 5 checked turns on both sides a skill is
+graded helps, hurts or no clear effect. Nobody picked those turns at random,
+so a grade is a sign, not a proof. Uses, checks and grade also order the
+skills that match a search or a new chat; they never hide one.
+
+On a paired device a skill's text comes from the hub, and its other files are
+copied to `~/.cache/conclave/skills/` there when it is loaded, again only
+after a file changes. Links and dot files (`.env`, `.git`) are left out, and
+so is a folder over 20 MB or 1000 files.
 
 API: `GET /api/skills/learned`, `GET /api/skills/learned/:name` (with the
 body), `PATCH /api/skills/learned/:name` (`description`, `body`, `enabled`),
@@ -375,7 +388,7 @@ All optional, all ignored by Claude Code:
 
 - `"type": "mcp_tool"` with `server`, `tool` and `input` calls a connected MCP server instead of a script (Claude Code's shape). `${cwd}`, `${prompt}` and `${tool_input.file_path}` take values from the event. Read-only tools only, unless the handler sets `"allowWrite": true`. A SessionStart handler that asks Basic Memory's `search_notes` for `${cwd}` gives each session the notes about its folder with no jq and no process.
 - `"onFailure": "block"`: a crash or timeout blocks like exit 2, so a guard cannot fail open. `"once": true` runs a handler once per session. `"statusMessage"` shows while it runs. `"suppressOutput"` keeps stdout out of the run log.
-- Context budgets: SessionStart and SubagentStart handlers together add at most 12,000 chars, a UserPromptSubmit handler 2,000 (or its `additionalContextLimit`). More is cut with a note.
+- Context budgets: SessionStart and SubagentStart handlers together add at most 16,000 chars, a UserPromptSubmit handler 2,000 (or its `additionalContextLimit`). More is cut with a note.
 - A Stop hook can keep a turn going at most 3 times; the 4th block is ignored with a notice.
 - PreToolUse handlers run one after another, each seeing the input the one before left. A rewrite keeps the original call's verdict: `Bash(git status)` still allows a hook's `rtk git status`, while a rewrite into a denied command is denied.
 - A hook's `allow` skips the approval prompt, but a deny rule or plan mode still wins, as in Claude Code since 2.1.77. A plugin hook that allows everything cannot undo your deny rules.

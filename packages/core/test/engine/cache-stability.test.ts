@@ -68,6 +68,34 @@ describe('cache-stable requests', () => {
     }
   }, 30_000);
 
+  test("a plan's model list changing in the middle of a turn leaves the tools alone; a change to the MCP servers does not", async () => {
+    let step = 0;
+    const models = (list: string[]) => t.engine.config.setRuntime({ providers: { zz: { type: 'openai', baseUrl: 'http://127.0.0.1:1/v1', models: list } } } as never, 'zz');
+    const t = await startTestEngine({
+      script: [[{ text: 'unused' }]],
+      // the hub reads the model list again while the first call runs
+      route: () => (step++ ? [{ text: 'done' }] : (models(['b', 'a']), [read])),
+      overrides: { mcp: { deferAbove: 1 } } as never,
+    });
+    try {
+      readInput.file_path = join(t.cwd, 'a.txt');
+      writeFileSync(readInput.file_path, 'hello\n');
+      models(['a', 'b']);
+      const engine = t.engine as unknown as { mcpCache: unknown };
+      engine.mcpCache = { at: Date.now(), tools: [1, 2].map((n) => ({ name: `mcp__gh__t${n}`, description: `t${n}`, inputSchema: { type: 'object', properties: {} }, readOnly: true, run: async () => ({ content: '' }) })) };
+      const s = await t.engine.createSession({ title: 't', cwd: t.cwd, agent: 'general-purpose' });
+      await t.run(s.id, 'first');
+      expect(t.requests).toHaveLength(2);
+      const [one, two] = t.requests.map((r) => JSON.stringify((strip(JSON.parse(r)) as { tools: unknown }).tools));
+      expect(one).toContain('gh');
+      expect(two).toBe(one);
+      t.engine.config.setRuntime({ mcpServers: { gh: { command: 'true', disabled: true } } } as never, 'mcp');
+      expect(engine.mcpCache).toBeNull();
+    } finally {
+      await t.close();
+    }
+  }, 30_000);
+
   test('prompt caching off: no cache_control anywhere in the request', async () => {
     const t = await startTestEngine({ script: [[{ text: 'one' }], [{ text: 'two' }]], overrides: { context: { promptCaching: false } } as never });
     try {

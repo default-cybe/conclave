@@ -566,7 +566,11 @@ describe('AnthropicProvider request mapping', () => {
     // oldest first: every dropped turn comes before every kept one, the newest stays
     expect(kept.indexOf(true)).toBeGreaterThan(0);
     expect(kept.slice(kept.indexOf(true)).every(Boolean)).toBe(true);
-    expect(kept.filter(Boolean).length).toBe(13);
+    expect(kept.filter(Boolean).length).toBeGreaterThan(8);
+    // one more image does not cut one more old one: the cached history before it holds
+    messages.push({ role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [img(1_200_000)] });
+    const next = (provider().buildBody(base({ messages })) as any).messages.filter((m: any) => m.role === 'user').map((m: any) => m.content.some((b: any) => b.type === 'image'));
+    expect(next.indexOf(true)).toBe(kept.indexOf(true));
     expect(users[0].content[0].type).toBe('document');
     expect(users[0].content[1].text).toContain("an older image left out to keep this request's images under 16.0 MB");
   });

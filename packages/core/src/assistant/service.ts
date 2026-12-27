@@ -71,6 +71,9 @@ export interface AssistantHost {
   accountId?: string;
 }
 
+/** Set once the weekly skill review was turned on for the owner. */
+const SKILL_REVIEW_KEY = 'skills.reviewStarted';
+
 export class AssistantService {
   readonly goals: GoalService;
   readonly prefs: PrefsService;
@@ -99,6 +102,18 @@ export class AssistantService {
   async start(): Promise<void> {
     await this.goals.project();
     await this.prefs.ensureMemory().catch((err) => log.warn(`preferences memory: ${(err as Error).message}`));
+    this.startSkillReview();
+  }
+
+  /** Add the weekly skill review once, when the owner's agents have written skills. One the owner already has stays as it is, off or on, and a deleted one stays gone. */
+  startSkillReview(): void {
+    if ((this.host.accountId ?? OWNER_ID) !== OWNER_ID || this.host.kv.get(SKILL_REVIEW_KEY, false) || !this.host.learnedSkills?.().length) return;
+    try {
+      if (!this.routineFor('skill-review')) this.ensureRoutine('skill-review', true);
+      this.host.kv.set(SKILL_REVIEW_KEY, true);
+    } catch (err) {
+      log.warn(`could not turn on the skill review: ${(err as Error).message}`);
+    }
   }
 
   zone(): string {
@@ -212,7 +227,7 @@ export class AssistantService {
     return `*/30 ${cronHours(p.hours)} * * *`;
   }
 
-  private ensureRoutine(id: 'heartbeat' | 'nightly-reflection', enabled: boolean): Routine | undefined {
+  private ensureRoutine(id: 'heartbeat' | 'nightly-reflection' | 'skill-review', enabled: boolean): Routine | undefined {
     const cur = this.routineFor(id);
     if (cur) return cur.enabled === enabled ? cur : this.host.routines.update(cur.id, { enabled });
     if (!enabled) return undefined;

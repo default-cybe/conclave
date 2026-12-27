@@ -22,6 +22,8 @@ export const PREVIOUS_PROMPTS: Record<string, string[]> = {
   'weekly-review': ['163b0ff14a187d36'],
   // before notes became facts, not orders (memory/facts.ts)
   'nightly-reflection': ['99a6c6e2af8acdf0'],
+  // before it took at most 12 skills a run and read their results
+  'skill-review': ['2e479cdf7664478f'],
 };
 
 export function promptHash(prompt: string): string {

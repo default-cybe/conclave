@@ -85,6 +85,12 @@ export class FakeMachine implements Machine {
   }
 
   async rename(from: string, to: string): Promise<void> {
+    if (this.dirs.has(from)) {
+      if (this.dirs.has(to)) throw new Error(`ENOTEMPTY: directory not empty, rename '${from}' -> '${to}'`);
+      for (const [p, data] of [...this.files]) if (p.startsWith(`${from}/`)) (this.files.delete(p), await this.writeFile(to + p.slice(from.length), data));
+      for (const d of [...this.dirs]) if (d === from || d.startsWith(`${from}/`)) this.dirs.delete(d);
+      return;
+    }
     const f = this.files.get(from);
     if (!f) throw enoent(from);
     this.files.delete(from);
@@ -124,6 +130,8 @@ export class FakeMachine implements Machine {
       ...o,
     });
     switch (cmd) {
+      case 'chmod':
+        return res({});
       case 'echo':
         opts.onOutput?.(`${arg}\n`, 'stdout');
         return res({ stdout: `${arg}\n` });

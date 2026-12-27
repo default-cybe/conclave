@@ -160,11 +160,15 @@ describe('context budgets', () => {
     expect(p.trace?.[0].note).toMatch(/cut to 2000 chars/);
     expect(p.trace?.[0].contextChars).toBeGreaterThan(CONTEXT_BUDGET.prompt);
 
-    const hooks: HooksConfig = { SessionStart: [{ hooks: [cmd(big(8000)), cmd(big(8000))] }] };
+    // three mode plugins (caveman, ponytail, superpowers) add about 13,500 chars: none of it is cut
+    const modes = await h.run('SessionStart', input({ hook_event_name: 'SessionStart', session_id: 'b0' }), { hooks: { SessionStart: [{ hooks: [cmd(big(4500)), cmd(big(4400)), cmd(big(4600))] }] } });
+    expect(modes.additionalContext.map((x) => x.length)).toEqual([4500, 4400, 4600]);
+
+    const hooks: HooksConfig = { SessionStart: [{ hooks: [cmd(big(9000)), cmd(big(9000))] }] };
     const s = await h.run('SessionStart', input({ hook_event_name: 'SessionStart', session_id: 'b2' }), { hooks });
     const total = s.additionalContext.filter((x) => !x.startsWith('[cut')).reduce((n, x) => n + x.length, 0);
     expect(total).toBe(CONTEXT_BUDGET.start);
-    expect(s.systemMessages.join(' ')).toMatch(/4000 chars over the 12000 char budget/);
+    expect(s.systemMessages.join(' ')).toMatch(/2000 chars over the 16000 char budget/);
 
     const lim = await h.run('SessionStart', input({ hook_event_name: 'SessionStart', session_id: 'b3' }), { hooks: one('SessionStart', cmd(big(900), { additionalContextLimit: 300 })) });
     expect(lim.additionalContext[0].length).toBe(300);

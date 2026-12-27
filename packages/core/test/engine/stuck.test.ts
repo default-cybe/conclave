@@ -341,7 +341,8 @@ describe('stuck turns', () => {
       expect(await until(() => t.requests.some((r) => r.includes('WF-JOB')), 10_000)).toBe(true);
       svc.tick(Date.now() + 6 * MIN);
       const done = await Promise.race([wf.wait(run.id), Bun.sleep(15_000).then(() => undefined)]);
-      expect(done?.status).toBe('done');
+      // its only agent failed, so the run did too
+      expect(done?.status).toBe('failed');
       const call = wf.store.calls(run.id).find((c) => c.prompt?.includes('WF-JOB'));
       expect(call?.state).toBe('failed');
       expect(call?.error).toContain('made no progress past the stuck threshold');

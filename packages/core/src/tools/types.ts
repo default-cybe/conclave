@@ -60,10 +60,10 @@ export interface ToolHost {
   /** Store a large output and return its id. */
   saveOutput(sessionId: string, tool: string, content: string): string;
   readOutput(id: string): string | undefined;
-  /** Load a skill body by name. */
-  loadSkill(name: string): Promise<{ name: string; body: string; dir: string } | undefined>;
+  /** Load a skill body by name; throws when its file cannot be read. `away`: dir is on the hub, the session's tools run on another device, and copying it there failed. */
+  loadSkill(name: string): Promise<{ name: string; body: string; dir: string; away?: boolean } | undefined>;
   /** Every skill the session may load, for the Skill tool's query. */
-  listSkills?(): Promise<Array<{ name: string; description: string; plugin?: string }>>;
+  listSkills?(): Promise<Array<{ name: string; description: string; plugin?: string; learned?: { weight?: number } }>>;
   /** Create a routine from chat. */
   createRoutine(input: { name: string; schedule: string; prompt: string; agent?: string; cwd?: string; device?: string }): Promise<{ id: string; nextRunAt?: number }>;
   /** Switch session into or out of plan mode. */

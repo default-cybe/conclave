@@ -566,7 +566,8 @@ export class Routines implements RoutineService {
     run.summary = res.summary;
     run.error = res.error;
     run.status = res.error ? 'error' : 'ok';
-    const outcome = parseOutcome(res.summary);
+    // a run that was refused a tool and does not say how it went may not have done its job
+    const outcome = parseOutcome(res.summary) ?? (!res.error && res.denied?.length ? 'attention' : undefined);
     if (outcome) run.outcome = outcome;
     if (res.denied?.length) run.denied = res.denied.slice(0, 50);
     run.finishedAt = this.now();

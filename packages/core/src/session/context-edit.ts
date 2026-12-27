@@ -3,8 +3,9 @@
  *
  * Old tool output is cleared in one batch, not a little more on every turn:
  * the newest CLEAR_PROTECT_TOKENS of tool output stay, and only when the
- * prunable output older than that passes CLEAR_BATCH_TOKENS is all of it
- * cleared in one pass. Each decision is stored on the message
+ * prunable output older than that passes CLEAR_BATCH_TOKENS (more while the
+ * prompt cache is warm, CLEAR_WARM_BATCH_TOKENS) is all of it cleared in one
+ * pass. Each decision is stored on the message
  * (`meta.cleared` on the tool_result, `meta.inputCleared` for an old Write or
  * Edit payload), and buildProviderMessages reads only those marks, so every
  * later request sends the same bytes and the prompt cache misses once per
@@ -19,6 +20,12 @@ import { activeMessages } from './transcript';
 export const CLEAR_PROTECT_TOKENS = 50_000;
 /** Prunable output older than the protected part that starts a batch, in tokens. */
 export const CLEAR_BATCH_TOKENS = 30_000;
+/**
+ * The same while the prompt cache is warm. A batch makes the provider write
+ * everything after it again (the protected part at least), at 12 times the read
+ * price or more, so a small batch never pays for itself.
+ */
+export const CLEAR_WARM_BATCH_TOKENS = 100_000;
 /** Results and payloads at most this long are never cleared. */
 export const CLEAR_MIN_CHARS = 2_000;
 /** Results the model needs whole for as long as they are in context. */
@@ -39,6 +46,20 @@ export interface ClearOptions {
   minChars?: number;
   /** The model's context window: the default protect and batch sizes shrink below 200K so clearing runs before compaction. */
   contextWindow?: number;
+  /** The history is in the prompt cache and compaction is not near (clearsWarm): the default batch is larger. */
+  warm?: boolean;
+}
+
+/**
+ * True when a batch now would cost a cache rewrite and buy nothing else: the
+ * same model answered within the cache's lifetime, and the context is not yet
+ * near compaction, which a batch can put off.
+ */
+export function clearsWarm(o: { ttl: '5m' | '1h' | undefined; lastReplyAt?: number; sameModel: boolean; usedTokens?: number; compactAtTokens: number }, now = Date.now()): boolean {
+  // without the last call's real size nobody knows how near compaction is
+  if (!o.ttl || !o.lastReplyAt || !o.sameModel || !o.usedTokens) return false;
+  if (now - o.lastReplyAt >= (o.ttl === '1h' ? 60 : 5) * 60_000) return false;
+  return o.usedTokens < o.compactAtTokens * 0.85;
 }
 
 /** What one batch clears: tool_result ids, and tool_use ids whose input is stubbed. */
@@ -90,7 +111,7 @@ export function planClearing(active: Message[], opts: ClearOptions = {}): ClearP
   // a quarter and 15% of the window, the defaults at 200K
   const window = opts.contextWindow && Number.isFinite(opts.contextWindow) ? opts.contextWindow : Infinity;
   const protect = (opts.protectTokens ?? Math.min(CLEAR_PROTECT_TOKENS, Math.floor(window / 4))) * 4;
-  const batch = (opts.batchTokens ?? Math.min(CLEAR_BATCH_TOKENS, Math.floor(window * 0.15))) * 4;
+  const batch = (opts.batchTokens ?? (opts.warm ? Math.min(CLEAR_WARM_BATCH_TOKENS, Math.floor(window / 2)) : Math.min(CLEAR_BATCH_TOKENS, Math.floor(window * 0.15)))) * 4;
   const minChars = opts.minChars ?? CLEAR_MIN_CHARS;
   const plan: ClearPlan = { results: new Map(), inputs: new Map() };
 

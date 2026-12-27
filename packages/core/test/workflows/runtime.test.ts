@@ -87,6 +87,25 @@ return { a, b, c, bad, bad2 }`,
   expect(calls.find((c) => c.prompt === 'structured-never')?.error).toContain('no valid StructuredOutput');
 });
 
+test('a run whose every agent failed is failed, whatever its script returned; one that kept some is done', async () => {
+  const head = `export const meta = { name: 'lost', description: 'agents that fail' }
+const schema = { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] }
+`;
+  const lost = await runScript(t, `${head}return { built: await parallel([() => agent('structured-never', { schema }), () => agent('structured-never again', { schema })]) }`);
+  expect(lost.status).toBe('failed');
+  expect(lost.error).toContain('all 2 agents failed: no valid StructuredOutput');
+  expect(lost.result).toEqual({ built: [null, null] });
+  expect(svcOf(t.engine).resultText(lost)).toContain('Error: all 2 agents failed');
+  // the script's own words never hide the reason
+  expect(svcOf(t.engine).resultText({ ...lost, result: 'Error: no usable results' })).toContain('Error: all 2 agents failed');
+
+  const some = await runScript(t, `${head}return { built: await parallel([() => agent('structured-never', { schema }), () => agent('say two')]) }`);
+  expect([some.status, some.error]).toEqual(['done', undefined]);
+  const none = await runScript(t, `export const meta = { name: 'quiet', description: 'no agents' }
+return null`);
+  expect(none.status).toBe('done');
+});
+
 test('the token budget is a hard ceiling: agent() throws once it is spent', async () => {
   const run = await runScript(
     t,

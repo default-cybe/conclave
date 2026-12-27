@@ -30,17 +30,20 @@
  *   end through SubagentStop (engine/subagent.ts), so the gate is also a
  *   SubagentStop function hook there.
  * - A learned skill loaded in a turn gets that turn's first check result
- *   counted on it (extensions/learned.ts recordCheck). The counts are
- *   outcomes, not the skill's effect.
+ *   counted on it (extensions/learned.ts recordCheck). One the message plainly
+ *   fits that was not loaded gets it on the other side, to compare with.
  */
 import type { Engine } from '../engine/engine';
 import type { Hooks } from '../extensions/hooks';
 import type { HookInput, HookOutcome } from '../extensions/types';
-import type { Session } from '../types';
+import { resolveName } from '../extensions/registry';
+import type { Message, Session } from '../types';
 import type { Machine } from '../machine/types';
 import type { RunnerExtension } from './runner-ext';
 import { wantsVerifyGate, agentHooksAllowed } from '../extensions/agent-hooks';
 import { checkPermission, machineShell } from './permissions';
+import { closeMatches } from './skill-list';
+import { activeStored, isReminder } from './transcript';
 import { BashTool } from '../tools/bash';
 import { logger } from '../util/log';
 
@@ -66,8 +69,8 @@ interface GateState {
   skippedNoticed: boolean;
   /** The "could not run" notice went out (once per session). */
   unrunNoticed?: boolean;
-  /** Learned skills loaded this turn, waiting for the next check's result. */
-  learned?: Set<string>;
+  /** The message whose first check was counted for learned skills. */
+  counted?: string;
 }
 
 export interface VerifyResult {
@@ -237,12 +240,34 @@ export class VerifyGate {
     s.noticed = false;
     // a failure from an earlier turn says nothing about this one
     s.last = undefined;
-    s.learned = undefined;
   }
 
-  /** A learned skill was loaded in this session's turn. */
-  noteLearned(sessionId: string, name: string): void {
-    (this.state(sessionId).learned ??= new Set()).add(name);
+  /**
+   * Count the first check after a message for the learned skills loaded since
+   * it, and on the other side for the ones it fits that are not in the chat.
+   * A skill loaded for an earlier message counts on neither: it is still read.
+   * Taken from the transcript, so a retried or resumed turn is counted once.
+   */
+  private countCheck(session: Session, ok: boolean): void {
+    try {
+      const acct = this.engine.accountOf(session);
+      const skills = this.engine.skillsFor(acct, session.cwd).filter((k) => k.learned);
+      if (!skills.length) return;
+      const s = this.state(session.id);
+      const all = activeStored(this.engine.repos.messages, session.id);
+      const textOf = (m: Message) => m.content.map((b) => (b.type === 'text' && !isReminder(b) ? b.text : '')).join('\n').trim();
+      const at = all.findLastIndex((m) => m.role === 'user' && m.kind !== 'summary' && textOf(m));
+      if (at < 0 || s.counted === all[at].id) return;
+      s.counted = all[at].id;
+      const loadedIn = (msgs: Message[]) =>
+        new Set(msgs.flatMap((m) => m.content).flatMap((b) => (b.type === 'tool_use' && b.name === 'Skill' && typeof b.input?.skill === 'string' ? [resolveName(skills, b.input.skill)?.name] : [])));
+      const [now, ever] = [loadedIn(all.slice(at)), loadedIn(all)];
+      const store = this.engine.learnedSkillsFor(acct);
+      for (const name of now) if (name) store.recordCheck(name, ok);
+      for (const k of closeMatches(skills.filter((x) => !ever.has(x.name)), textOf(all[at]))) store.recordCheck(k.name, ok, false);
+    } catch (err) {
+      log.warn('could not count the check for learned skills', err);
+    }
   }
 
   /**
@@ -299,12 +324,7 @@ export class VerifyGate {
       return undefined;
     }
     s.last = { command, ok: res.ok };
-    if (s.learned?.size) {
-      // shortcut: counts the first check only, so the gate's retries do not count a pass the agent was sent back for
-      const store = this.engine.learnedSkillsFor(this.engine.accountOf(session));
-      for (const name of s.learned) store.recordCheck(name, res.ok);
-      s.learned = undefined;
-    }
+    this.countCheck(session, res.ok);
     if (res.ok) return undefined;
     s.failures++;
     if (s.failures >= VERIFY_GATE_MAX && !s.noticed) {
@@ -324,11 +344,6 @@ export class VerifyGate {
       },
       afterTool: (ctx, _toolCtx, output) => {
         if (output.isError) return;
-        const skill = output.meta?.skill;
-        if (ctx.tool.name === 'Skill' && typeof skill === 'string') {
-          if (this.enabled(ctx.session) && this.engine.skillNamed(skill, ctx.session.cwd, this.engine.accountOf(ctx.session))?.learned) this.noteLearned(ctx.sessionId, skill);
-          return;
-        }
         if (!ctx.tool.editsFiles) return;
         // the path the tool wrote: an old path from before a move is mapped to the current folder
         const path = [output.meta?.path, ctx.input.file_path, ctx.input.notebook_path].find((p): p is string => typeof p === 'string');

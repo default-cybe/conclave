@@ -135,7 +135,7 @@ export interface SkillDef {
   /** A shipped skill for one agent group (security): listed only in prompts of agents that name it in skills. */
   group?: string;
   /** Set for a skill an agent wrote (extensions/learned.ts): where it came from. */
-  learned?: { sessionId?: string; project?: string; created?: string; updated?: string };
+  learned?: { sessionId?: string; project?: string; created?: string; updated?: string; /** How its results rank it (skillWeight). */ weight?: number };
 }
 
 /**

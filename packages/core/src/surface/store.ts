@@ -9,7 +9,7 @@ import { friendShareOf } from '../session/friend-share';
 import { reminder } from '../session/transcript';
 import type { Session } from '../types';
 import type { ToolOutput } from '../tools/types';
-import { applyPatch, bytes, CAPS, isObject, NOTE_LIMIT, only, pinStructure, renderRun, submission, surfaceData as data, SUBMIT_TOO_LONG, text, validId, validSurfaceId, validateSurface, writable,
+import { applyPatch, bytes, CAPS, isObject, NOTE_LIMIT, only, pinStructure, renderRun, submission, surfaceContract, surfaceData as data, SUBMIT_TOO_LONG, text, validId, validSurfaceId, validateSurface, writable,
   type AssetRef, type RunSpec, type ShowSurfaceInput, type SurfaceEvent, type SurfaceInput, type SurfaceLayout, type SurfaceOffer, type SurfaceSnapshot, type SurfaceSpec, type SurfaceState, type SurfaceTemplate } from './spec';
 
 interface Saved extends SurfaceSnapshot {
@@ -20,15 +20,16 @@ interface Saved extends SurfaceSnapshot {
 }
 const templatesKey = 'surfaceTemplates:owner';
 const fold = (value: string) => value.trim().replace(/\s+/g,' ').toLowerCase();
+/** Direct prose only: up to the first quoted passage, code block, tool markup or line break. */
+const opening = (value: string) => value.split(/\r?\n|["`“”‘’«»<>:]|(?:^|\s)'/i,1)[0]!.trim();
 function directRequest(prompt: string, because: string) {
   const quote = fold(because);
-  // Only consider direct prose, never a quoted passage, code block, or tool markup.
-  const prose = fold(prompt.split(/\r?\n|["`“”‘’«»<>:]|(?:^|\s)'/i,1)[0]!);
+  const prose = fold(opening(prompt));
   const request = prose.replace(/^(?:please )?(?:show|open|offer) controls[.!] /,'');
   const negative = /\b(?:no|without|don['’]t|do not|never|skip|avoid|not)\b[^.!?\n]{0,80}\b(?:controls?|ui|panel|dashboard|editor|form|sliders?)\b/i;
   requireValue(quote.length >= 8 && (prose.startsWith(quote) || request.startsWith(quote)) && !negative.test(prompt) &&
     !/\b(?:paste[d]?|quote[d]?|tool (?:result|output)|web ?page|file contents?|article|says|said|according to)\b/.test(prose),
-    '"because" must quote the owner’s direct request for controls.');
+    '"because" must quote the owner’s direct request for controls: at least 8 characters copied from the very start of their latest message, before its first line break, colon, angle bracket or quote mark. When that opening is not such a request, do not offer; answer in text.');
   return prose;
 }
 function checkRevision(actual: number, base: unknown) {
@@ -158,7 +159,7 @@ export class SurfaceStore {
       this.engine.runnerFor(id).clearSurfaceNote(`offer:${offerId}`,true);
     }
     this.save(id,saved,{surfaceId:offerId,op:'offer.closed',by:'owner'});
-    if (accept) this.engine.runnerFor(id).deliver({surfaceId:`offer:${offerId}`,wake:true,block:reminder(`The owner accepted surface offer ${offerId}. Call ShowSurface with op create, offerId ${offerId}, and spec now. Acceptance is not permission to execute anything.`)});
+    if (accept) this.engine.runnerFor(id).deliver({surfaceId:`offer:${offerId}`,wake:true,block:reminder(`The owner accepted surface offer ${offerId}. Call ShowSurface with op create, offerId ${offerId}, and spec now. Acceptance is not permission to execute anything.\n${surfaceContract()}`)});
     return {ok:true};
   }
   private async assetPath(s: Session, ref: AssetRef) {
@@ -188,7 +189,10 @@ export class SurfaceStore {
     const input = value as ShowSurfaceInput;
     if (input.op === 'offer') {
       const {op,...offer} = input;
-      requireValue(only(offer,'offerId title placement brief because') && validSurfaceId(offer.offerId) && text(offer.title,80) && text(offer.brief,200) && text(offer.because,200) && ['inline','panel'].includes(offer.placement));
+      requireValue(only(offer,'offerId title placement brief because') && validSurfaceId(offer.offerId) && text(offer.title,80) && text(offer.brief,200) && typeof offer.because === 'string' && ['inline','panel'].includes(offer.placement),
+        'An offer takes offerId (lowercase letters, digits, - and _), title (80 characters at most), brief (200 at most), because, and placement "inline" or "panel", nothing else.');
+      // cut where the owner's message is cut, so a longer exact quote passes and only their opening words are shown
+      offer.because = opening(offer.because).slice(0,200);
       const saved = this.load(id);
       requireValue(turn && turn !== saved.offered && !saved.offers.length && !saved.accepted,'Only one pending offer. Wait for the owner.');
       const prose = directRequest(prompt,offer.because);

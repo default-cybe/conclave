@@ -750,7 +750,7 @@ export function codexModels(json: unknown): CodexModel[] {
   return out;
 }
 
-/** GET {root}/v1/models with a client key: the ids and who owns them. */
+/** GET {root}/v1/models with a client key: the ids and who owns them, by id, since CLIProxyAPI lists them in a new order each time and an order is no change. */
 export async function listModels(root: string, key: string, f: typeof fetch = fetch, timeoutMs = 10_000): Promise<Array<{ id: string; ownedBy?: string }>> {
   let res: Response;
   try {
@@ -761,5 +761,5 @@ export async function listModels(root: string, key: string, f: typeof fetch = fe
   if (res.status === 401 || res.status === 403) throw new ManagementError('CLIProxyAPI refused the client key. Copy one from access.api-keys in its config.yaml.', res.status);
   if (!res.ok) throw new ManagementError(`CLIProxyAPI answered ${res.status} for its model list.`, res.status);
   const data = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: unknown; owned_by?: unknown }> };
-  return (data.data ?? []).filter((m) => typeof m.id === 'string' && m.id).map((m) => ({ id: m.id as string, ownedBy: str(m.owned_by) }));
+  return (data.data ?? []).filter((m) => typeof m.id === 'string' && m.id).map((m) => ({ id: m.id as string, ownedBy: str(m.owned_by) })).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

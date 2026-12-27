@@ -46,7 +46,9 @@ export interface LearnedSkill {
   lastUsedAt?: number;
   uses?: number;
   /** The verify gate's first check in turns that loaded it: passed and failed counts. */
-  checks?: { pass: number; fail: number };
+  checks?: CheckCount;
+  /** The same for turns that fit it but did not load it. */
+  without?: CheckCount;
 }
 
 export class LearnedSkillError extends Error {
@@ -71,14 +73,50 @@ export interface UseStore {
 const USE_KEY = 'skills.learned.used';
 const CHECK_KEY = 'skills.learned.checks';
 
+/** Checked turns that fit the skill but did not load it: what its own turns are compared with. */
+const WITHOUT_KEY = 'skills.learned.without';
+
+export interface CheckCount {
+  pass: number;
+  fail: number;
+}
+
+/** Checked turns needed on each side before a skill gets a grade. */
+const GRADE_MIN = 5;
+/** Difference in first-check pass rate that counts as an effect. */
+const GRADE_STEP = 0.15;
+const rate = (c: CheckCount) => c.pass / (c.pass + c.fail);
+
 /**
- * What the check counts say about a skill. They are outcomes of turns that
- * loaded it, not its effect: no turn ran the same task without it, so the
- * line never says helped, hurt or no effect.
+ * Turns that loaded the skill against turns that fit it and did not. Nobody
+ * picked those turns at random, so a grade is a sign, not a proof.
  */
-export function checkLine(c: { pass: number; fail: number } | undefined): string {
-  if (!c || c.pass + c.fail === 0) return 'no checked turns yet';
-  return `check passed first time in ${c.pass} of ${c.pass + c.fail} checked turns; effect not graded (no runs without it to compare)`;
+export function gradeOf(used?: CheckCount, without?: CheckCount): 'helps' | 'hurts' | 'no clear effect' | undefined {
+  if (!used || !without || used.pass + used.fail < GRADE_MIN || without.pass + without.fail < GRADE_MIN) return undefined;
+  const diff = rate(used) - rate(without);
+  return diff >= GRADE_STEP ? 'helps' : diff <= -GRADE_STEP ? 'hurts' : 'no clear effect';
+}
+
+/** What the check counts say about a skill. */
+export function checkLine(used?: CheckCount, without?: CheckCount): string {
+  const n = used ? used.pass + used.fail : 0;
+  if (!n) return 'no checked turns yet';
+  const m = without ? without.pass + without.fail : 0;
+  const grade = gradeOf(used, without);
+  return `check passed first time in ${used!.pass} of ${n} checked turns with it${m ? ` and ${without!.pass} of ${m} like it without` : ''}; ${grade ? `result: ${grade}` : 'too few to grade'}`;
+}
+
+/**
+ * How far a skill's results move it in a search (session/skill-list.ts): 1 is
+ * unproven, failed checks and a bad grade push it down, use and a good grade
+ * up. It only orders skills that match, so a new skill is still found.
+ */
+export function skillWeight(s: { uses?: number; checks?: CheckCount; without?: CheckCount }): number {
+  const c = s.checks ?? { pass: 0, fail: 0 };
+  const passed = (c.pass + 3) / (c.pass + c.fail + 3);
+  const known = 1 + Math.min(0.5, Math.log2(1 + (s.uses ?? 0)) / 12);
+  const grade = gradeOf(s.checks, s.without);
+  return passed * known * (grade === 'helps' ? 1.25 : grade === 'hurts' ? 0.5 : 1);
 }
 
 function day(ms: number): string {
@@ -163,7 +201,15 @@ export function addToSection(body: string, heading: string, text: string): strin
   return `${[...lines.slice(0, at), line, ...lines.slice(at)].join('\n').trim()}\n`;
 }
 
-function readSkill(dir: string, name: string, uses: Record<string, { at: number; n: number }>, checks: Record<string, { pass: number; fail: number }> = {}): LearnedSkill | undefined {
+/** The results kept for every skill, by name. */
+interface Results {
+  uses: Record<string, { at: number; n: number }>;
+  checks: Record<string, CheckCount>;
+  without: Record<string, CheckCount>;
+}
+const readResults = (kv?: UseStore): Results => ({ uses: kv?.get(USE_KEY, {}) ?? {}, checks: kv?.get(CHECK_KEY, {}) ?? {}, without: kv?.get(WITHOUT_KEY, {}) ?? {} });
+
+function readSkill(dir: string, name: string, { uses, checks, without }: Results): LearnedSkill | undefined {
   const path = join(dir, name, 'SKILL.md');
   let text: string;
   try {
@@ -187,6 +233,7 @@ function readSkill(dir: string, name: string, uses: Record<string, { at: number;
     path,
     ...(u ? { lastUsedAt: u.at, uses: u.n } : {}),
     ...(checks[name] ? { checks: checks[name] } : {}),
+    ...(without[name] ? { without: without[name] } : {}),
   };
 }
 
@@ -201,15 +248,18 @@ export function fitsFolder(project: string | undefined, cwd: string | undefined)
 /**
  * The enabled learned skills as the registry loads them: global ones, and
  * project ones whose folder holds cwd. No allowed-tools, whatever the file says.
+ * The weight is read here and kept until the registry loads again: the skills
+ * section is in the cached prompt, so a new result must not reorder it mid-chat.
  */
-export function loadLearnedSkills(home: string, cwd?: string): SkillDef[] {
+export function loadLearnedSkills(home: string, cwd?: string, kv?: UseStore): SkillDef[] {
   const dir = join(home, LEARNED_DIR);
   if (!existsSync(dir)) return [];
   const out: SkillDef[] = [];
+  const results = readResults(kv);
   for (const name of safeList(dir)) {
-    const s = readSkill(dir, name, {});
+    const s = readSkill(dir, name, results);
     if (!s || !s.enabled || !fitsFolder(s.project, cwd)) continue;
-    out.push({ name: s.name, description: s.description, dir: s.dir, path: s.path, source: 'user', learned: { ...(s.sessionId ? { sessionId: s.sessionId } : {}), ...(s.project ? { project: s.project } : {}), created: s.created, updated: s.updated } });
+    out.push({ name: s.name, description: s.description, dir: s.dir, path: s.path, source: 'user', learned: { weight: skillWeight(s), ...(s.sessionId ? { sessionId: s.sessionId } : {}), ...(s.project ? { project: s.project } : {}), created: s.created, updated: s.updated } });
   }
   return out;
 }
@@ -234,26 +284,17 @@ export class LearnedSkills {
     this.dir = join(home, LEARNED_DIR);
   }
 
-  private useMap(): Record<string, { at: number; n: number }> {
-    return this.uses?.get<Record<string, { at: number; n: number }>>(USE_KEY, {}) ?? {};
-  }
-
-  private checkMap(): Record<string, { pass: number; fail: number }> {
-    return this.uses?.get<Record<string, { pass: number; fail: number }>>(CHECK_KEY, {}) ?? {};
-  }
-
   list(): LearnedSkill[] {
-    const uses = this.useMap();
-    const checks = this.checkMap();
+    const results = readResults(this.uses);
     return safeList(this.dir)
-      .map((n) => readSkill(this.dir, n, uses, checks))
+      .map((n) => readSkill(this.dir, n, results))
       .filter((s): s is LearnedSkill => !!s)
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
   get(name: string): LearnedSkill | undefined {
     if (!NAME_RE.test(name)) return undefined;
-    return readSkill(this.dir, name, this.useMap(), this.checkMap());
+    return readSkill(this.dir, name, readResults(this.uses));
   }
 
   private write(s: Pick<LearnedSkill, 'name' | 'description' | 'body' | 'sessionId' | 'project' | 'created' | 'enabled' | 'disabledReason'>): LearnedSkill {
@@ -326,19 +367,19 @@ export class LearnedSkills {
   /** An agent loaded it with Skill. */
   recordUse(name: string): void {
     if (!this.uses) return;
-    const map = this.useMap();
+    const map = readResults(this.uses).uses;
     const prev = map[name];
     map[name] = { at: this.now(), n: (prev?.n ?? 0) + 1 };
     this.uses.set(USE_KEY, map);
   }
 
-  /** The verify gate's first check after the skill was loaded in a turn. */
-  recordCheck(name: string, ok: boolean): void {
+  /** The verify gate's first check in a turn that loaded the skill, or (used false) in one that fit it and did not. */
+  recordCheck(name: string, ok: boolean, used = true): void {
     if (!this.uses || !this.get(name)) return;
-    const map = this.checkMap();
+    const map = readResults(this.uses)[used ? 'checks' : 'without'];
     const prev = map[name] ?? { pass: 0, fail: 0 };
     map[name] = { pass: prev.pass + (ok ? 1 : 0), fail: prev.fail + (ok ? 0 : 1) };
-    this.uses.set(CHECK_KEY, map);
+    this.uses.set(used ? CHECK_KEY : WITHOUT_KEY, map);
   }
 
   private require(name: string): LearnedSkill {

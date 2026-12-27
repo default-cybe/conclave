@@ -11,7 +11,8 @@ import { defaultModelMapper, loadAgentsFromDir, loadCommandsFromDir, loadSkillsF
 import { PluginManager, type PluginInstallOptions } from './plugins';
 import { loadCompatScopes, type CompatHomes } from './compat';
 import type { McpManager } from './mcp';
-import { loadLearnedSkills } from './learned';
+import { loadLearnedSkills, type UseStore } from './learned';
+import { accountKey } from '../people/store';
 import { refusalEntryText } from '../session/refusal-entries';
 
 const CWD_NONE = '\u0000none';
@@ -36,6 +37,8 @@ export interface ExtensionsOptions {
   defaultMarketplaces?: string[];
   /** Override where the Codex, OpenCode, Gemini and ~/.agents folders are (tests). */
   compatHomes?: CompatHomes;
+  /** Where the results of learned skills are kept; without it they all rank the same. */
+  kv?: UseStore;
 }
 
 export type ComponentKind = 'agent' | 'skill' | 'command';
@@ -77,9 +80,11 @@ export class Extensions implements ExtensionRegistry {
   private pluginMgr: PluginManager;
   private cache = new Map<string, Loaded>();
   private compatHomes?: CompatHomes;
+  private kv?: UseStore;
 
   constructor(opts: ExtensionsOptions) {
     this.config = opts.config;
+    this.kv = opts.kv;
     this.mcp = opts.mcp;
     this.compatHomes = opts.compatHomes;
     this.pluginMgr =
@@ -172,7 +177,7 @@ export class Extensions implements ExtensionRegistry {
     overlay(this.pluginMgr.loadComponents(mapModel), 'plugins');
 
     // 5. skills agents wrote (learned-skills/), under the owner's own so a hand-written skill wins
-    overlay({ agents: [], skills: loadLearnedSkills(paths.home, cwd), commands: [] }, 'learned');
+    overlay({ agents: [], skills: loadLearnedSkills(paths.home, cwd, this.kv), commands: [] }, 'learned');
 
     // 6. user (.conclave)
     overlay(
@@ -206,7 +211,9 @@ export class Extensions implements ExtensionRegistry {
     const skills = new Map(base.skills.filter((s) => SHARED.has(s.source)).map((s) => [s.name, s]));
     const commands = new Map(base.commands.filter((c) => SHARED.has(c.source)).map((c) => [c.name, c]));
     const home = accountHome(this.config.paths.home, accountId);
-    for (const s of loadLearnedSkills(home, cwd)) skills.set(s.name, { ...s, source: 'account' });
+    const kv = this.kv;
+    const theirs: UseStore | undefined = kv && { get: (k, d) => kv.get(accountKey(accountId, k), d), set: (k, v) => kv.set(accountKey(accountId, k), v) };
+    for (const s of loadLearnedSkills(home, cwd, theirs)) skills.set(s.name, { ...s, source: 'account' });
     const own = this.scan(home, 'account', this.mapper());
     for (const a of own.agents) agents.set(a.name, a);
     for (const s of own.skills) skills.set(s.name, s);

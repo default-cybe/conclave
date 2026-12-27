@@ -250,7 +250,7 @@ function checkComponents(s: SurfaceSpec, check: (ok: unknown, path: string) => v
     if (component === 'Text') check('text' in props, path + '/text');
     if (component === 'Metric') check('value' in props, path + '/value');
     if (component === 'Progress') check('follow' in props || 'done' in props && 'total' in props, path + '/done');
-    for (const key of ['source','before','after','rows','cards','nodes','items','stream']) if (key in kit.props) check(key in props,path + '/' + key);
+    for (const key of REQUIRED) if (key in kit.props) check(key in props,path + '/' + key);
     if (kit.children) {
       if (Array.isArray(children)) {
         check(children.length && children.every(validId) && (component !== 'Split' || children.length === 2),path + '/children');
@@ -271,9 +271,55 @@ function checkComponents(s: SurfaceSpec, check: (ok: unknown, path: string) => v
   check(seen.size === list.length, '/components');
 }
 
+/** A valid field of each type with a value it takes. The model reads them; test/surface.test.ts validates them. */
+export const FIELD_EXAMPLES: Record<FieldType, { field: FieldSpec; value: unknown }> = {
+  number: { field: { type: 'number', min: 0, max: 10, step: 1, writable: true }, value: 3 },
+  range: { field: { type: 'range', min: 0, max: 10, writable: true }, value: [2, 5] },
+  boolean: { field: { type: 'boolean', writable: true }, value: true },
+  enum: { field: { type: 'enum', options: [{ id: 'a', label: 'A' }], writable: true }, value: 'a' },
+  string: { field: { type: 'string', maxLength: 80, writable: true }, value: 'text' },
+  color: { field: { type: 'color', writable: true }, value: '#336699' },
+  points: { field: { type: 'points', maxPoints: 8, x: [0, 1], y: [0, 1], writable: true }, value: [{ x: 0, y: 0 }, { x: 1, y: 1 }] },
+  ids: { field: { type: 'ids', writable: true }, value: ['row1'] },
+  records: { field: { type: 'records', key: 'id' }, value: [{ id: 'row1', name: 'First' }] },
+  media: { field: { type: 'media' }, value: { asset: 'photo', revision: 0 } },
+  json: { field: { type: 'json' }, value: { any: 1 } },
+};
+const REQUIRED = ['source','before','after','rows','cards','nodes','items','stream'];
+function componentShape(name: KitName): string {
+  const { props, binds, children, live } = KIT[name];
+  const list = Object.entries(props).map(([k,kind]) => binds && k === 'value' ? `value bound to a writable ${binds.join(' or ')} field` : `${k} ${kind}${REQUIRED.includes(k) ? ' (required)' : ''}`);
+  return `${name}: ${[...(children ? ['children ids'] : []), ...list].join(', ')}${live ? `; adjust keys ${live.join(' ')}` : ''}`;
+}
+/** What create accepts, written from the tables the validator uses. Sent once an offer is accepted, so only a chat that builds one pays for it. */
+export function surfaceContract(): string {
+  return `spec has v 1, catalogId "${SURFACE_CATALOG}", surfaceId (lowercase), title, placement (inline or panel), fields, dataModel and components; assets, actions, runs and tellAgent only when used. No other keys.
+Fields and a starting value of each type: ${Object.values(FIELD_EXAMPLES).map(({field,value}) => `${JSON.stringify(field)} takes ${JSON.stringify(value)}`).join('; ')}. Every writable field needs a starting value in dataModel. Limits, steps and options go on the field, never on the component.
+Components are a flat list and form one tree from id "root": each child id exists and is used once. Every component may have label, help, disabled and visibleWhen; controls and Button need a label. Bind with {"@path":"/field"}; an array prop takes a list or a bound records field.
+${(Object.keys(KIT) as KitName[]).map(componentShape).join('\n')}
+Values the owner changes stay on the surface; an action is needed only to run a command or to send them to you. When create is refused, fix what the error names and call it again.`;
+}
+function expected(path: string, value: unknown): string {
+  const [,part,key] = path.split('/');
+  const spec: Record<string, any> = isObject(value) ? value : {};
+  if (part === 'components') {
+    if (!key || !/^\d+$/.test(key)) return 'components must form one tree from id "root": each child id exists, is used once, and nothing is left out';
+    const name = spec.components?.[key]?.component;
+    return typeof name === 'string' && Object.hasOwn(KIT,name)
+      ? `expected ${componentShape(name as KitName)}. Limits, steps and options go on the field, and a control needs a label`
+      : `each component needs its own id and a component from: ${Object.keys(KIT).join(', ')}`;
+  }
+  if (part === 'fields') return `expected one of these shapes: ${Object.values(FIELD_EXAMPLES).map(e => JSON.stringify(e.field)).join(' ')}`;
+  if (part === 'dataModel') return key ? `the value must fit the field ${JSON.stringify(spec.fields?.[key])}, and a writable field needs one` : 'dataModel holds a value only for names declared in fields';
+  if (part === 'actions') return 'expected {label, run or submit:true, intent?, confirm?}; run names an entry in runs, and intent "danger" needs confirm';
+  if (part === 'html') return 'give components, or html, not both';
+  if (part) return 'invalid value';
+  return `spec needs v 1, catalogId "${SURFACE_CATALOG}", a lowercase surfaceId, title (80 characters at most), placement inline or panel, fields, dataModel and components, and no other keys than assets, actions, runs, tellAgent and need`;
+}
+
 export function validateSurface(value: unknown): { ok: true; spec: SurfaceSpec } | { ok: false; errors: {path: string; message: string}[] } {
   let at = '/';
-  function check(ok: unknown, path: string) { if (!ok) { at = path; throw new Error('Invalid surface value'); } }
+  function check(ok: unknown, path: string) { if (!ok) { at = path; throw new Error(expected(path,value)); } }
   try {
     check(only(value,'v surfaceId catalogId title need placement components dataModel fields assets actions runs tellAgent template html'),'/');
     const s = value as SurfaceSpec;

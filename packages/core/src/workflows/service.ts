@@ -1035,7 +1035,9 @@ export class WorkflowService {
     const counts = `${count(calls.length, 'agent')} (${n('done')} done, ${n('cached')} cached, ${n('failed')} failed, ${n('skipped')} skipped), ${row.inputTokens + row.outputTokens} tokens, $${row.costUsd.toFixed(2)}.`;
     const body = row.result === undefined || row.result === null ? (row.error ? `Error: ${row.error}` : '(no result)') : typeof row.result === 'string' ? row.result : JSON.stringify(row.result, null, 2);
     const cut = truncateMiddle(body, max, 'omitted');
-    return `${head} ${counts}\n\n${cut.text}${cut.truncated ? `\n\n[The result was ${body.length} chars and was cut; the full result is in run ${row.id}.]` : ''}`;
+    // a failed run can still have a result; the error says what went wrong
+    const why = row.error && row.result !== undefined && row.result !== null ? `\n\nError: ${row.error}` : '';
+    return `${head} ${counts}${why}\n\n${cut.text}${cut.truncated ? `\n\n[The result was ${body.length} chars and was cut; the full result is in run ${row.id}.]` : ''}`;
   }
 
   /** A background run's result reaches its session; a run the app started posts it in its own session. */
@@ -1044,6 +1046,10 @@ export class WorkflowService {
     const session = this.engine.getSession(row.sessionId);
     if (!session || session.archived) return;
     const text = this.resultText(row);
+    const agents = this.store.calls(row.id).filter((c) => c.kind === 'agent');
+    const lost = agents.filter((c) => c.state === 'failed').length;
+    // a run that finished without some of its agents says so
+    const short = row.status === 'done' && lost ? `, ${lost} of ${count(agents.length, 'agent')} failed` : '';
     if (row.hostSession) {
       this.engine.addMessage(row.sessionId, { role: 'assistant', kind: 'aside', author: `Workflow ${row.name}`, content: [{ type: 'text', text }], meta: { workflowRunId: row.id } });
     } else if (row.background) {
@@ -1052,10 +1058,10 @@ export class WorkflowService {
       // the line the apps draw as the run's row ("Message from workflow ..."), its report from the message that carries it;
       // stored as a notice message only, since notifyEvent below already tells the owner's devices
       const words = row.status === 'done' ? 'finished' : row.status === 'stopped' ? 'stopped' : row.status === 'budget' ? 'stopped at its budget' : 'failed';
-      this.engine.addMessage(row.sessionId, { role: 'assistant', kind: 'notice', content: [{ type: 'text', text: `Workflow ${words}: ${row.name}` }], meta: { level: row.status === 'done' ? 'info' : 'warning', kind: 'agent-result', agentResult: result } });
+      this.engine.addMessage(row.sessionId, { role: 'assistant', kind: 'notice', content: [{ type: 'text', text: `Workflow ${words}${short}: ${row.name}` }], meta: { level: row.status === 'done' ? 'info' : 'warning', kind: 'agent-result', agentResult: result } });
     }
     const level = row.status === 'done' ? 'success' : row.status === 'stopped' ? 'info' : 'warning';
-    this.engine.notifyEvent(row.status === 'done' ? 'sessionDone' : 'errors', { title: `Workflow ${row.name}`, body: `${row.status === 'done' ? 'Finished' : row.status === 'budget' ? 'Stopped at its budget' : row.status === 'stopped' ? 'Stopped' : 'Failed'}: ${oneLine(row.error ?? (typeof row.result === 'string' ? row.result : ''), 120)}`, level, sessionId: row.sessionId, link: `/workflows/runs/${row.id}`, thread: this.engine.askOrigin(row.sessionId).rootSessionId });
+    this.engine.notifyEvent(row.status === 'done' ? 'sessionDone' : 'errors', { title: `Workflow ${row.name}`, body: `${row.status === 'done' ? `Finished${short}` : row.status === 'budget' ? 'Stopped at its budget' : row.status === 'stopped' ? 'Stopped' : 'Failed'}: ${oneLine(row.error ?? (typeof row.result === 'string' ? row.result : ''), 120)}`, level, sessionId: row.sessionId, link: `/workflows/runs/${row.id}`, thread: this.engine.askOrigin(row.sessionId).rootSessionId });
   }
 
   /** The account of a run: its host session's (a run always has one). */
